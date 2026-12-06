@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -453,4 +454,19 @@ func TestUnquoteWord_ReversesQuote(t *testing.T) {
 			assert.Equal(t, s, UnquoteWord(sh, quote(sh, s)), "%s %q", sh, s)
 		}
 	}
+}
+
+func TestBashHook_SurvivesNounset(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	code, err := GenerateHookCode(Bash, "/bin/true")
+	require.NoError(t, err)
+
+	// A user with set -u in their bashrc and no PROMPT_COMMAND yet
+	cmd := exec.Command(bash, "--norc", "--noprofile", "-c", "set -u; unset PROMPT_COMMAND; eval \"$1\"; echo \"$PROMPT_COMMAND\"", "bash", code)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Equal(t, "__dirvana_hook\n", string(out))
 }

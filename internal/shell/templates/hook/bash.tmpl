@@ -18,7 +18,7 @@ __dirvana_hook() {
 export DIRVANA_SHELL=bash
 
 # Add to PROMPT_COMMAND
-if [[ -z "${PROMPT_COMMAND}" ]]; then
+if [[ -z "${PROMPT_COMMAND:-}" ]]; then
   PROMPT_COMMAND="__dirvana_hook"
 elif [[ ! "${PROMPT_COMMAND}" =~ __dirvana_hook ]]; then
   PROMPT_COMMAND="__dirvana_hook;${PROMPT_COMMAND}"
