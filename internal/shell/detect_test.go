@@ -304,7 +304,7 @@ func TestParseShellFromPath(t *testing.T) {
 	}
 }
 
-func TestParseShellName_Cmdline(t *testing.T) {
+func TestShellFromCmdline(t *testing.T) {
 	tests := []struct {
 		name    string
 		cmdline string
@@ -321,6 +321,21 @@ func TestParseShellName_Cmdline(t *testing.T) {
 			want:    Bash,
 		},
 		{
+			name:    "login shell",
+			cmdline: "-fish\x00",
+			want:    Fish,
+		},
+		{
+			name:    "script path naming another shell",
+			cmdline: "bash\x00/home/u/fishing/x.sh\x00",
+			want:    Bash,
+		},
+		{
+			name:    "not a shell, arguments naming one",
+			cmdline: "/usr/bin/python3\x00/home/u/zsh-tools/run.py\x00",
+			want:    "",
+		},
+		{
 			name:    "unknown shell",
 			cmdline: "/bin/sh",
 			want:    "",
@@ -329,7 +344,7 @@ func TestParseShellName_Cmdline(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parseShellName(tt.cmdline)
+			got := shellFromCmdline(tt.cmdline)
 			assert.Equal(t, tt.want, got)
 		})
 	}
