@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // Logger wraps logrus logger
@@ -36,9 +38,15 @@ func New(level string, output io.Writer) *Logger {
 	}
 	log.SetLevel(logLevel)
 
-	// Use simple text formatter with colors
+	// Colours only where a person reads them, by the same rules as the rest of
+	// dirvana's output: logrus alone would ignore NO_COLOR
+	colors := false
+	if f, ok := output.(*os.File); ok {
+		colors = tui.ColorEnabledFor(f)
+	}
 	log.SetFormatter(&logrus.TextFormatter{
-		ForceColors:      true,
+		ForceColors:      colors,
+		DisableColors:    !colors,
 		DisableTimestamp: true,
 		PadLevelText:     true,
 	})
