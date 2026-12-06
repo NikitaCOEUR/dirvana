@@ -382,3 +382,47 @@ func splitLines(out string) []string {
 	}
 	return lines
 }
+
+// subcommandTool answers __complete according to the words it is given, the
+// way docker does once "compose" is among them
+const subcommandTool = `#!/usr/bin/env bash
+if [ "$1" != "__complete" ]; then
+  exit 1
+fi
+shift
+case "$*" in
+  "compose "*) printf "down\tStop services\nup\tStart services\n" ;;
+  "--context prod "*) printf "prod-pod\n" ;;
+  *) printf "compose\tDocker Compose\ncontext\tManage contexts\n" ;;
+esac
+printf ":4\n"
+`
+
+func TestCompletion_AliasArgumentsArePartOfTheCompletedLine(t *testing.T) {
+	// An alias stands for its whole command, so "dc <TAB>" for
+	// "dc: docker compose" completes after "docker compose", and
+	// "k: kubectl --context prod" lists the pods of that context
+	tests := []struct {
+		name   string
+		args   string
+		expect []string
+	}{
+		{name: "subcommand", args: "compose", expect: []string{"down\tStop services", "up\tStart services"}},
+		{name: "flags", args: "--context prod", expect: []string{"prod-pod"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newTestEnv(t)
+			tool := env.mockTool(t, "mock-docker", subcommandTool)
+			env.writeConfig(t, "aliases:\n  dc: "+tool+" "+tt.args+"\n")
+			env.allow(t)
+
+			out := captureStdout(t, func() {
+				require.NoError(t, Completion(env.completionParams([]string{"dc", ""}, 1)))
+			})
+
+			assert.Equal(t, tt.expect, splitLines(out))
+		})
+	}
+}

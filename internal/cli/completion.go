@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -156,8 +157,10 @@ func Completion(params CompletionParams) error {
 		log.Debug().Str("cmd", baseCmd).Msg("Skipping LookPath (detection cache hit)")
 	}
 
-	// Prepare completion arguments
-	args := prepareCompletionArgs(params, log)
+	// Prepare completion arguments. The alias stands for its whole command,
+	// so the words it carries come first: "dc" for "docker compose" completes
+	// compose's subcommands, not docker's.
+	args := slices.Concat(cmdParts[1:], prepareCompletionArgs(params, log))
 	currentWord := getCurrentWord(params)
 
 	log.Debug().
