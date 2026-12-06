@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // DetectionInfo contains information about the detection cache
@@ -31,9 +29,9 @@ type ScriptInfo struct {
 
 // GetDetectionCacheInfo returns information about the detection cache
 func GetDetectionCacheInfo(cacheDir string) (*DetectionInfo, error) {
-	detectionCachePath := filepath.Join(cacheDir, "completion-detection.json")
+	path := detectionCachePath(cacheDir)
 
-	info, err := os.Stat(detectionCachePath)
+	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil // No cache yet
@@ -42,21 +40,18 @@ func GetDetectionCacheInfo(cacheDir string) (*DetectionInfo, error) {
 	}
 
 	result := &DetectionInfo{
-		Path:     detectionCachePath,
+		Path:     path,
 		Size:     info.Size(),
 		Commands: make(map[string]string),
 	}
 
 	// Load detected commands
-	data, err := os.ReadFile(detectionCachePath)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return result, nil // Return partial info
 	}
 
-	type cacheEntry struct {
-		CompleterType string `json:"completer_type"`
-	}
-	var detections map[string]cacheEntry
+	var detections map[string]CacheEntry
 	if err := json.Unmarshal(data, &detections); err != nil {
 		return result, nil // Return partial info
 	}
@@ -70,7 +65,7 @@ func GetDetectionCacheInfo(cacheDir string) (*DetectionInfo, error) {
 
 // GetRegistryInfo returns information about the completion registry
 func GetRegistryInfo(cacheDir string) (*RegistryInfo, error) {
-	registryPath := filepath.Join(cacheDir, "completion-registry-v1.yml")
+	registryPath := getRegistryPath(cacheDir, DefaultRegistryVersion)
 
 	info, err := os.Stat(registryPath)
 	if err != nil {
@@ -85,29 +80,17 @@ func GetRegistryInfo(cacheDir string) (*RegistryInfo, error) {
 		Size: info.Size(),
 	}
 
-	// Load registry to count tools
-	data, err := os.ReadFile(registryPath)
-	if err != nil {
-		return result, nil // Return partial info
+	// An unreadable registry still gets its path and size reported
+	if reg, _, err := readRegistryFile(registryPath); err == nil {
+		result.ToolsCount = len(reg.Tools)
 	}
-
-	type registryConfig struct {
-		Tools map[string]interface{} `yaml:"tools"`
-	}
-	var reg registryConfig
-	if err := yaml.Unmarshal(data, &reg); err != nil {
-		return result, nil // Return partial info
-	}
-
-	result.ToolsCount = len(reg.Tools)
 
 	return result, nil
 }
 
 // GetDownloadedScripts returns information about downloaded completion scripts
 func GetDownloadedScripts(cacheDir string) ([]ScriptInfo, error) {
-	scriptsPath := filepath.Join(cacheDir, "completion-scripts")
-	bashScriptsPath := filepath.Join(scriptsPath, "bash")
+	bashScriptsPath := completionScriptsDir(cacheDir, "bash")
 
 	entries, err := os.ReadDir(bashScriptsPath)
 	if err != nil {

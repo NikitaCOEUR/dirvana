@@ -26,6 +26,11 @@ type DetectionCache struct {
 	ttl      time.Duration
 }
 
+// detectionCachePath is where the detection cache of a cache directory lives
+func detectionCachePath(cacheDir string) string {
+	return filepath.Join(cacheDir, "completion-detection.json")
+}
+
 // NewDetectionCache creates or loads a detection cache with a 24h TTL.
 // A missing, unreadable or corrupt cache file yields an empty cache —
 // detection results are always recomputable, so this never fails.

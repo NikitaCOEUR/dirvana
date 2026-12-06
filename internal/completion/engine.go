@@ -2,7 +2,6 @@ package completion
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -31,7 +30,7 @@ func NewEngine(cacheDir string) *Engine {
 			{"Env", NewEnvCompleter()},               // terraform, consul, vault, nomad, etc.
 			{"Script", NewScriptCompleter(cacheDir)}, // git, docker, systemctl, etc.
 		},
-		detectionCache: NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json")),
+		detectionCache: NewDetectionCache(detectionCachePath(cacheDir)),
 	}
 }
 

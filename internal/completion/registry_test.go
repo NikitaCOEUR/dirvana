@@ -226,11 +226,6 @@ func TestSaveCachedRegistry(t *testing.T) {
 		registryPath := getRegistryPath(tmpDir, "v1")
 		_, err = os.Stat(registryPath)
 		assert.NoError(t, err)
-
-		// Verify hash was created
-		hashPath := getRegistryHashPath(tmpDir, "v1")
-		_, err = os.Stat(hashPath)
-		assert.NoError(t, err)
 	})
 
 	t.Run("fails with invalid YAML", func(t *testing.T) {
@@ -299,90 +294,33 @@ func TestTryLoadLocalRegistry(t *testing.T) {
 	})
 }
 
-// TestTryLoadCachedRegistry tests loading from cache
-func TestTryLoadCachedRegistry(t *testing.T) {
-	t.Run("loads valid cached registry", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Cached",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
+// TestReadRegistryFile tests reading a registry file and its age
+func TestReadRegistryFile(t *testing.T) {
+	t.Run("parses the file and reports when it was written", func(t *testing.T) {
+		registryPath := getRegistryPath(t.TempDir(), "v1")
+		data, err := yaml.Marshal(RegistryConfig{Version: "v1", Description: "Cached"})
 		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(registryPath, data, 0o644))
+		written := time.Now().Add(-8 * 24 * time.Hour)
+		require.NoError(t, os.Chtimes(registryPath, written, written))
 
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
+		config, modTime, err := readRegistryFile(registryPath)
 		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		config, ok := tryLoadCachedRegistry(registryPath)
-		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
+		assert.Equal(t, "Cached", config.Description)
+		assert.WithinDuration(t, written, modTime, time.Second)
 	})
 
-	t.Run("returns false for expired cache", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{Version: "v1"}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Make file old
-		oldTime := time.Now().Add(-8 * 24 * time.Hour) // 8 days ago
-		err = os.Chtimes(registryPath, oldTime, oldTime)
-		require.NoError(t, err)
-
-		config, ok := tryLoadCachedRegistry(registryPath)
-		assert.False(t, ok)
-		assert.Nil(t, config)
+	t.Run("fails when the file does not exist", func(t *testing.T) {
+		_, _, err := readRegistryFile("/nonexistent/path")
+		assert.Error(t, err)
 	})
 
-	t.Run("returns false when file doesn't exist", func(t *testing.T) {
-		config, ok := tryLoadCachedRegistry("/nonexistent/path")
-		assert.False(t, ok)
-		assert.Nil(t, config)
-	})
-}
+	t.Run("fails on invalid YAML", func(t *testing.T) {
+		registryPath := getRegistryPath(t.TempDir(), "v1")
+		require.NoError(t, os.WriteFile(registryPath, []byte("not: valid: yaml: {{{}}"), 0o644))
 
-// TestTryLoadExpiredCache tests loading expired cache as fallback
-func TestTryLoadExpiredCache(t *testing.T) {
-	t.Run("loads expired cache successfully", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Expired",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		config, ok := tryLoadExpiredCache(registryPath)
-		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
-	})
-
-	t.Run("returns false when file doesn't exist", func(t *testing.T) {
-		config, ok := tryLoadExpiredCache("/nonexistent/path")
-		assert.False(t, ok)
-		assert.Nil(t, config)
+		_, _, err := readRegistryFile(registryPath)
+		assert.Error(t, err)
 	})
 }
 
@@ -520,39 +458,6 @@ func TestLoadRegistry(t *testing.T) {
 		// Note: This test would require making RegistryBaseURL configurable
 		// For now, we skip as it requires network access or significant refactoring
 		t.Skip("Skipping download test - requires configurable registry URL")
-	})
-
-	t.Run("uses expired cache when download fails", func(t *testing.T) {
-		tmpDir := t.TempDir()
-
-		// Create an expired cached registry
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Expired cache",
-			Tools:       map[string]RegistryTool{},
-		}
-
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		registryPath := getRegistryPath(tmpDir, "v1")
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Set file modification time to past (expired)
-		pastTime := time.Now().Add(-8 * 24 * time.Hour)
-		err = os.Chtimes(registryPath, pastTime, pastTime)
-		require.NoError(t, err)
-
-		// Note: This test would require network failure simulation
-		// For now, we just verify the cache is read
-		config, err := NewRegistry(tmpDir).Load()
-		if err == nil {
-			// If it succeeded (either from download or cache), verify it's valid
-			assert.NotNil(t, config)
-		}
 	})
 
 	t.Run("dev mode uses local registry", func(t *testing.T) {
@@ -808,12 +713,6 @@ func TestRegistryPaths(t *testing.T) {
 		path := getRegistryPath(testCacheDir, version)
 		assert.Equal(t, "/tmp/cache/completion-registry-v1.yml", path)
 	})
-
-	t.Run("getRegistryHashPath generates correct path", func(t *testing.T) {
-		version := "v1"
-		path := getRegistryHashPath(testCacheDir, version)
-		assert.Equal(t, "/tmp/cache/completion-registry-v1.hash", path)
-	})
 }
 
 // TestDownloadRegistry tests registry downloading (integration-like)
@@ -881,9 +780,8 @@ func TestLoadRegistry_DownloadPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Downloaded registry", config.Description)
 
-		// The download is persisted, along with its checksum
+		// The download is persisted
 		assert.FileExists(t, getRegistryPath(tmpDir, DefaultRegistryVersion))
-		assert.FileExists(t, getRegistryHashPath(tmpDir, DefaultRegistryVersion))
 	})
 
 	t.Run("falls back to the expired cache when the download fails", func(t *testing.T) {

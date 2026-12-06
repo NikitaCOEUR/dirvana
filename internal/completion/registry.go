@@ -254,11 +254,6 @@ func getRegistryPath(cacheDir, version string) string {
 	return filepath.Join(cacheDir, fmt.Sprintf("completion-registry-%s.yml", version))
 }
 
-// getRegistryHashPath returns the path to store the registry hash
-func getRegistryHashPath(cacheDir, version string) string {
-	return filepath.Join(cacheDir, fmt.Sprintf("completion-registry-%s.hash", version))
-}
-
 // downloadRegistry downloads the registry from GitHub
 //
 //nolint:unparam // version parameter is kept for future registry format versioning
@@ -327,18 +322,19 @@ func (r *Registry) Load() (*RegistryConfig, error) {
 
 	// Try to load from cache
 	registryPath := getRegistryPath(r.cacheDir, version)
-	if config, ok := tryLoadCachedRegistry(registryPath); ok {
-		r.updateMemoryCache(config)
-		return config, nil
+	cached, cachedAt, cacheErr := readRegistryFile(registryPath)
+	if cacheErr == nil && time.Since(cachedAt) < RegistryTTL {
+		r.updateMemoryCache(cached)
+		return cached, nil
 	}
 
 	// Download fresh registry
 	data, err := r.downloadRegistry(version)
 	if err != nil {
-		// If download fails, try to use expired cache
-		if config, ok := tryLoadExpiredCache(registryPath); ok {
-			r.updateMemoryCache(config)
-			return config, nil
+		// An expired registry still beats none
+		if cacheErr == nil {
+			r.updateMemoryCache(cached)
+			return cached, nil
 		}
 		return nil, err
 	}
@@ -380,63 +376,32 @@ func tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
 		return nil, false
 	}
 
-	data, err := os.ReadFile(localPath)
+	config, _, err := readRegistryFile(localPath)
+	return config, err == nil
+}
+
+// readRegistryFile parses a registry file and reports when it was written,
+// which is what its freshness is judged on
+func readRegistryFile(path string) (*RegistryConfig, time.Time, error) {
+	info, err := os.Stat(path)
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 
 	var config RegistryConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, false
+		return nil, time.Time{}, err
 	}
-
-	return &config, true
-}
-
-// tryLoadCachedRegistry attempts to load valid (non-expired) cache
-func tryLoadCachedRegistry(registryPath string) (*RegistryConfig, bool) {
-	data, err := os.ReadFile(registryPath)
-	if err != nil {
-		return nil, false
-	}
-
-	// Check if cache is still valid (based on TTL)
-	info, err := os.Stat(registryPath)
-	if err != nil || time.Since(info.ModTime()) >= RegistryTTL {
-		return nil, false
-	}
-
-	// Cache is valid, parse and return
-	var config RegistryConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, false
-	}
-
-	return &config, true
-}
-
-// tryLoadExpiredCache attempts to load expired cache as fallback
-func tryLoadExpiredCache(registryPath string) (*RegistryConfig, bool) {
-	cachedData, err := os.ReadFile(registryPath)
-	if err != nil {
-		return nil, false
-	}
-
-	var config RegistryConfig
-	if err := yaml.Unmarshal(cachedData, &config); err != nil {
-		return nil, false
-	}
-
-	return &config, true
+	return &config, info.ModTime(), nil
 }
 
 // saveCachedRegistry saves registry data to cache and parses it
 func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig, error) {
 	registryPath := getRegistryPath(cacheDir, version)
-	hashPath := getRegistryHashPath(cacheDir, version)
-
-	// Compute and store hash
-	hash := computeHash(data)
 
 	// Create cache dir if needed
 	if err := os.MkdirAll(filepath.Dir(registryPath), fsutil.StateDirPerm); err != nil {
@@ -447,9 +412,6 @@ func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig,
 	if err := fsutil.AtomicWrite(registryPath, data, fsutil.StateFilePerm); err != nil {
 		return nil, fmt.Errorf("failed to cache registry: %w", err)
 	}
-
-	// Save hash
-	_ = fsutil.AtomicWrite(hashPath, []byte(hash), fsutil.StateFilePerm)
 
 	// Parse registry
 	var config RegistryConfig
@@ -462,7 +424,12 @@ func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig,
 
 // GetCompletionScriptPath returns the cache path for a completion script
 func GetCompletionScriptPath(cacheDir, tool, shell string) string {
-	return filepath.Join(cacheDir, "completion-scripts", shell, tool)
+	return filepath.Join(completionScriptsDir(cacheDir, shell), tool)
+}
+
+// completionScriptsDir is where downloaded completion scripts for a shell live
+func completionScriptsDir(cacheDir, shell string) string {
+	return filepath.Join(cacheDir, "completion-scripts", shell)
 }
 
 // DownloadScript downloads a completion script from the registry config.
