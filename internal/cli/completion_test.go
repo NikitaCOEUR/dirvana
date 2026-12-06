@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -9,6 +11,37 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// mockToolEnv makes the test binary hand its arguments to the script beside
+// the link it was run by (see mockNativeTool)
+const mockToolEnv = "DIRVANA_TEST_MOCK_TOOL"
+
+func init() {
+	if os.Getenv(mockToolEnv) == "" {
+		return
+	}
+	cmd := exec.Command(os.Args[0]+".sh", os.Args[1:]...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// mockNativeTool installs a tool that runs script behind a native binary,
+// and returns its path. Completion never probes a script: only a binary
+// carrying a protocol's marker, as the test binary does.
+func (e *testEnv) mockNativeTool(t *testing.T, name, script string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	path := strings.TrimSuffix(e.mockTool(t, name+".sh", script), ".sh")
+	require.NoError(t, os.Symlink(exe, path))
+	t.Setenv(mockToolEnv, "1")
+	// A race-enabled binary otherwise lingers a second on exit
+	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	return path
+}
 
 // cobraTool answers the Cobra __complete protocol: it echoes one suggestion
 // per known subcommand plus the trailing directive line.
@@ -54,7 +87,7 @@ func TestCompletion_NoContext(t *testing.T) {
 
 func TestCompletion_UnauthorizedConfigIsIgnored(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	// Deliberately not authorized
 
@@ -110,7 +143,7 @@ func TestCompletion_CommandNotFound(t *testing.T) {
 
 func TestCompletion_SuggestionsAreSortedWithDescriptions(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	env.allow(t)
 
@@ -128,7 +161,7 @@ func TestCompletion_SuggestionsAreSortedWithDescriptions(t *testing.T) {
 
 func TestCompletion_FiltersOnCurrentWord(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	env.allow(t)
 
@@ -144,10 +177,11 @@ func TestCompletion_FiltersOnCurrentWord(t *testing.T) {
 
 func TestCompletion_CompletionOverrideDrivesSuggestions(t *testing.T) {
 	env := newTestEnv(t)
-	// The alias runs a command with no completion support, but completion is
-	// delegated to another tool
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
-	env.writeConfig(t, "aliases:\n  k:\n    command: echo\n    completion: "+tool+"\n")
+	// The alias runs a wrapper script, which completion never probes, and
+	// names the tool it wraps for completion
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
+	wrapper := env.mockTool(t, "wrapper", "#!/bin/sh\nexec "+tool+" \"$@\"\n")
+	env.writeConfig(t, "aliases:\n  k:\n    command: "+wrapper+"\n    completion: "+tool+"\n")
 	env.allow(t)
 
 	out := captureStdout(t, func() {
@@ -160,7 +194,7 @@ func TestCompletion_CompletionOverrideDrivesSuggestions(t *testing.T) {
 func TestCompletion_ToolWithoutSuggestions(t *testing.T) {
 	env := newTestEnv(t)
 	// A tool that speaks no completion protocol at all
-	tool := env.mockTool(t, "mock-mute", "#!/usr/bin/env bash\nexit 1\n")
+	tool := env.mockNativeTool(t, "mock-mute", "#!/usr/bin/env bash\nexit 1\n")
 	env.writeConfig(t, "aliases:\n  m: "+tool+"\n")
 	env.allow(t)
 
@@ -173,7 +207,7 @@ func TestCompletion_ToolWithoutSuggestions(t *testing.T) {
 
 func TestCompletion_SecondCallUsesDetectionCache(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	env.allow(t)
 
@@ -195,7 +229,7 @@ func TestCompletion_SecondCallUsesDetectionCache(t *testing.T) {
 
 func TestCompletion_PrefixMatchingNothing(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	env.allow(t)
 
@@ -208,7 +242,7 @@ func TestCompletion_PrefixMatchingNothing(t *testing.T) {
 
 func TestCompletion_SuggestionsWithoutDescription(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-plain", `#!/usr/bin/env bash
+	tool := env.mockNativeTool(t, "mock-plain", `#!/usr/bin/env bash
 if [ "$1" != "__complete" ]; then
   exit 1
 fi
@@ -228,7 +262,7 @@ printf ":4\n"
 
 func TestCompletion_CommandWithArgumentsUsesBaseCommand(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	// Extra arguments in the command must not break the lookup: only the
 	// first field is the executable
 	env.writeConfig(t, "aliases:\n  k: "+tool+" --context prod\n")
@@ -243,7 +277,7 @@ func TestCompletion_CommandWithArgumentsUsesBaseCommand(t *testing.T) {
 
 func TestCompletion_InheritsParentConfig(t *testing.T) {
 	env := newTestEnv(t)
-	tool := env.mockTool(t, "mock-cobra", cobraTool)
+	tool := env.mockNativeTool(t, "mock-cobra", cobraTool)
 	env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
 	env.allow(t)
 
@@ -414,7 +448,7 @@ func TestCompletion_AliasArgumentsArePartOfTheCompletedLine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := newTestEnv(t)
-			tool := env.mockTool(t, "mock-docker", subcommandTool)
+			tool := env.mockNativeTool(t, "mock-docker", subcommandTool)
 			env.writeConfig(t, "aliases:\n  dc: "+tool+" "+tt.args+"\n")
 			env.allow(t)
 

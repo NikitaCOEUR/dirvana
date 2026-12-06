@@ -57,6 +57,28 @@ Auto-completion works for commands with built-in completion support (Cobra CLI, 
 - **helm** - Charts, releases
 - **And many more!**
 
+### How a command's completion is found
+
+A bash completion script installed on the system, or an entry of the
+registry below, is used as is. Otherwise Dirvana asks the command itself,
+through the protocol it speaks: Cobra's `__complete` (kubectl, helm…),
+urfave/cli v3's `--generate-shell-completion`, or the `COMP_LINE`
+variable (terraform, vault…).
+
+Asking means running the command, so Dirvana first reads its file and only
+tries a protocol when the command is a compiled binary containing that
+protocol's keyword. A script, or a binary such as `make` or `mkdir`, is
+never run to complete its arguments. The tries run in an empty temporary
+directory; once a protocol has answered, it is remembered for 24 hours and
+completion runs in your current directory.
+
+Tools installed by [aqua](https://aquaproj.github.io/) are all links to
+`aqua-proxy`: Dirvana asks `aqua which` for the binary it runs in the
+current directory and reads that one.
+
+A wrapper script around a tool gets the tool's completion with the
+`completion` field (see [Completion for Wrapper Commands](#completion-for-wrapper-commands)).
+
 ---
 
 ## Completion Registry

@@ -14,6 +14,7 @@ type Suggestion struct {
 // The engine races the completers and cancels ctx as soon as one of them
 // answers, so the tool runs they start must be bound to it: that is what
 // lets the first answer be returned without waiting for the slower probes.
+// ctx also carries the directory those runs start in (see withWorkDir).
 type Completer interface {
 	// Supports returns true if this completer can handle the given tool
 	Supports(ctx context.Context, tool string, args []string) bool

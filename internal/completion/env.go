@@ -60,6 +60,9 @@ func (e *EnvCompleter) Supports(ctx context.Context, tool string, _ []string) bo
 	return validLines > 0 && invalidLines == 0
 }
 
+// probeMarker is the variable a program speaking this protocol reads
+func (e *EnvCompleter) probeMarker() string { return "COMP_LINE" }
+
 // Complete uses the environment variable protocol to get suggestions
 func (e *EnvCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Build the COMP_LINE (the full command line)

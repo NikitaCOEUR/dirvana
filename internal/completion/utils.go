@@ -43,6 +43,7 @@ func execWithTimeoutAndEnv(ctx context.Context, env []string, tool string, args 
 
 	cmd := exec.CommandContext(ctx, tool, args...)
 	cmd.WaitDelay = commandWaitDelay
+	cmd.Dir = workDir(ctx)
 	if env != nil {
 		cmd.Env = env
 	}
@@ -62,6 +63,21 @@ func execWithTimeoutAndEnv(ctx context.Context, env []string, tool string, args 
 	}
 
 	return output, nil
+}
+
+// workDirKey carries the directory the tool runs bound to a context start in
+type workDirKey struct{}
+
+// withWorkDir makes the tool runs bound to the returned context start in
+// dir rather than in the current directory
+func withWorkDir(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, workDirKey{}, dir)
+}
+
+// workDir is the directory set by withWorkDir, or "" for the current one
+func workDir(ctx context.Context) string {
+	dir, _ := ctx.Value(workDirKey{}).(string)
+	return dir
 }
 
 // parseCompletionOutput parses completion output into suggestions

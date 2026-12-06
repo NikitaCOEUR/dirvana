@@ -29,6 +29,10 @@ func (f *FlagCompleter) Supports(ctx context.Context, tool string, _ []string) b
 	return validateSimpleOutput(output, 1)
 }
 
+// probeMarker is the flag urfave/cli v3 answers. v2 programs answer
+// --generate-bash-completion instead, which Supports does not try.
+func (f *FlagCompleter) probeMarker() string { return "generate-shell-completion" }
+
 // Complete uses --generate-shell-completion to get suggestions
 func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Build command: tool [args...] --generate-shell-completion

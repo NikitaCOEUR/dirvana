@@ -55,6 +55,9 @@ func (c *CobraCompleter) Supports(ctx context.Context, tool string, _ []string) 
 	return false
 }
 
+// probeMarker is the hidden command Cobra adds to every program it builds
+func (c *CobraCompleter) probeMarker() string { return "__complete" }
+
 // Complete executes the tool's __complete command and parses the output
 func (c *CobraCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Build the __complete command

@@ -279,10 +279,7 @@ func TestEngine_Complete_KillsLosingToolRuns(t *testing.T) {
 	// The same race with real tool runs: the tool answers __complete at
 	// once but hangs when probed any other way (no argument, or the
 	// --generate-shell-completion flag), as an interactive tool would.
-	tool := filepath.Join(t.TempDir(), "hangs-unless-complete")
-	require.NoError(t, os.WriteFile(tool, []byte("#!/bin/sh\n"+
-		"if [ \"$1\" = __complete ]; then printf 'get\\n:4\\n'; exit 0; fi\n"+
-		"sleep 5\n"), 0o755))
+	tool := filepath.Join(installTestTool(t, "hangs-unless-complete", "hang"), "hangs-unless-complete")
 
 	engine := NewEngine(t.TempDir())
 	start := time.Now()

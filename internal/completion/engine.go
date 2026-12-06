@@ -2,6 +2,7 @@ package completion
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 
@@ -84,17 +85,40 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Only the probes the tool's binary gives a reason to try may run it,
+	// and away from the user's files in case it was a false hope
+	probeTool, markers := inspectTool(ctx, tool, e.probeMarkers())
+	probeCtx := ctx
+	if len(markers) > 0 {
+		dir, err := os.MkdirTemp("", "dirvana-probe-")
+		if err != nil {
+			markers = nil
+		} else {
+			// Every probe is over by the time Complete returns
+			defer func() { _ = os.RemoveAll(dir) }()
+			probeCtx = withWorkDir(ctx, dir)
+		}
+	}
+
 	resultChan := make(chan completerResult, len(e.completers))
 	var wg sync.WaitGroup
 
 	// Start a goroutine for each completer
 	for _, completer := range e.completers {
+		supportsCtx, supportsTool := ctx, tool
+		if p, ok := completer.Completer.(prober); ok {
+			if !markers[p.probeMarker()] {
+				continue
+			}
+			supportsCtx, supportsTool = probeCtx, probeTool
+		}
+
 		wg.Add(1)
 		go func(c namedCompleter) {
 			defer wg.Done()
 
 			// Check if this completer supports the tool
-			if !c.Supports(ctx, tool, args) {
+			if !c.Supports(supportsCtx, supportsTool, args) {
 				return
 			}
 
@@ -161,6 +185,18 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 		Suggestions: []Suggestion{},
 		Source:      "none",
 	}, nil
+}
+
+// probeMarkers lists the markers of the completers that run the tool to
+// detect it
+func (e *Engine) probeMarkers() []string {
+	var markers []string
+	for _, c := range e.completers {
+		if p, ok := c.Completer.(prober); ok {
+			markers = append(markers, p.probeMarker())
+		}
+	}
+	return markers
 }
 
 // HasCachedDetection returns true if we have a valid cached detection for this tool
