@@ -66,10 +66,10 @@ func (s *FishHookStrategy) Install() error {
 			// Create config.fish with proper structure
 			content := fmt.Sprintf(`if status is-interactive
     # Commands to run in interactive sessions can go here
-    # Dirvana
+    %s
 %s
 end
-`, sourceLine)
+`, DirvanaComment, sourceLine)
 			if err := os.MkdirAll(filepath.Dir(s.rcFile), 0o755); err != nil {
 				return fmt.Errorf("failed to create fish config directory: %w", err)
 			}
@@ -109,40 +109,21 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 	var result bytes.Buffer
 	scanner := bufio.NewScanner(strings.NewReader(content))
 
-	foundInteractiveBlock := false
 	insertedHook := false
-	inInteractiveBlock := false
-	blockIndent := 0
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-
-		// Detect start of is-interactive block
-		if strings.HasPrefix(trimmed, "if status is-interactive") || strings.HasPrefix(trimmed, "if status --is-interactive") {
-			foundInteractiveBlock = true
-			inInteractiveBlock = true
-			result.WriteString(line + "\n")
-
-			// Detect indentation of next line (usually 4 spaces)
-			blockIndent = 4
-			continue
-		}
-
-		// Detect end of is-interactive block
-		if inInteractiveBlock && trimmed == "end" {
-			// Insert hook before the 'end'
-			if !insertedHook {
-				result.WriteString(strings.Repeat(" ", blockIndent) + "# Dirvana\n")
-				result.WriteString(sourceLine + "\n")
-				insertedHook = true
-			}
-			inInteractiveBlock = false
-			result.WriteString(line + "\n")
-			continue
-		}
-
 		result.WriteString(line + "\n")
+
+		// Right after the opening line, and nowhere else: the block's first
+		// "end" may close a nested if or function, and an else branch may sit
+		// before its own
+		if !insertedHook && (strings.HasPrefix(trimmed, "if status is-interactive") || strings.HasPrefix(trimmed, "if status --is-interactive")) {
+			result.WriteString("    " + DirvanaComment + "\n")
+			result.WriteString(sourceLine + "\n")
+			insertedHook = true
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -150,7 +131,7 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 	}
 
 	// If no is-interactive block found, create one at the end
-	if !foundInteractiveBlock {
+	if !insertedHook {
 		if !strings.HasSuffix(result.String(), "\n\n") {
 			if !strings.HasSuffix(result.String(), "\n") {
 				result.WriteString("\n")
@@ -159,14 +140,9 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 		}
 		result.WriteString("if status is-interactive\n")
 		result.WriteString("    # Commands to run in interactive sessions can go here\n")
-		result.WriteString("    # Dirvana\n")
+		result.WriteString("    " + DirvanaComment + "\n")
 		result.WriteString(sourceLine + "\n")
 		result.WriteString("end\n")
-		insertedHook = true
-	}
-
-	if !insertedHook {
-		return "", fmt.Errorf("failed to find appropriate location to insert hook")
 	}
 
 	return result.String(), nil
