@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -160,12 +161,19 @@ func TestValidateWithSchema_InvalidTOML(t *testing.T) {
 	assert.Contains(t, result.Errors[0].Message, "TOML")
 }
 
+// Load reads an upper-case extension; validate must accept the same files.
+func TestValidateWithSchema_UpperCaseExtension(t *testing.T) {
+	result, err := ValidateWithSchema("test.YML", []byte("aliases:\n  ll: ls -la\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid)
+}
+
 func TestValidateWithSchema_UnsupportedFormat(t *testing.T) {
 	content := []byte(`some content`)
 
 	_, err := ValidateWithSchema("test.txt", content)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported file format")
+	assert.Contains(t, err.Error(), "unsupported config format")
 }
 
 func TestValidateWithSchema_InvalidYAMLSchema(t *testing.T) {
@@ -188,4 +196,39 @@ func TestGetSchemaJSON(t *testing.T) {
 	assert.Contains(t, schema, "aliases")
 	assert.Contains(t, schema, "functions")
 	assert.Contains(t, schema, "env")
+}
+
+func TestValidateWithSchema_ScalarEnvValues(t *testing.T) {
+	result, err := ValidateWithSchema("test.yml", []byte("env:\n  PORT: 8080\n  DEBUG: true\n  N:\n    value: 3\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+
+	// A decimal fits the schema; whether its spelling survived depends on
+	// the format, which Validate checks
+	result, err = ValidateWithSchema("test.yml", []byte("env:\n  GO_VERSION: 1.20\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+
+	result, err = ValidateWithSchema("test.yml", []byte("env:\n  LIST: [a, b]\n"))
+	require.NoError(t, err)
+	assert.False(t, result.Valid)
+}
+
+// Each mistake reads once, as what to fix: the missing property itself,
+// not a "Value is null" for it, nor the summaries of the branches below
+func TestValidateWithSchema_ReportsTheActualMistakes(t *testing.T) {
+	result, err := ValidateWithSchema("test.yml", []byte("aliases:\n  k:\n    comand: kubectl\nlocal_only: \"yes\"\nenv:\n  A:\n    sh: 1\n"))
+	require.NoError(t, err)
+	require.False(t, result.Valid)
+
+	var lines []string
+	for _, e := range result.Errors {
+		lines = append(lines, e.Message)
+	}
+	all := strings.Join(lines, "\n")
+	assert.Contains(t, all, "/aliases/k: Required property 'command' is missing")
+	assert.Contains(t, all, "/local_only: Value is string but should be boolean")
+	assert.Contains(t, all, "/env/A/sh: Value is integer but should be string")
+	assert.NotContains(t, all, "null")
+	assert.NotContains(t, all, "does not match the")
 }

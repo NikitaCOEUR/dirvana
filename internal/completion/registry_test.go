@@ -8,12 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 const testCacheDir = "/tmp/cache"
@@ -142,38 +143,40 @@ func TestComputeHash(t *testing.T) {
 	})
 }
 
-// TestGetLocalRegistryPath tests local registry path detection
-func TestGetLocalRegistryPath(t *testing.T) {
-	t.Run("finds registry in current directory", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		err := os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, []byte("test"), 0o644)
-		require.NoError(t, err)
+// writeLocalRegistry writes the registry/ of a source tree rooted at root
+func writeLocalRegistry(t *testing.T, root string, config RegistryConfig) {
+	t.Helper()
+	path := filepath.Join(root, "registry", "v1", "completion-scripts.yml")
+	data, err := yaml.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+}
 
-		// Change to tmpDir to test
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
+// TestRegistry_LocalRegistryPath tests where a dev build finds its registry
+func TestRegistry_LocalRegistryPath(t *testing.T) {
+	t.Run("finds the registry of the source tree", func(t *testing.T) {
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1"})
 
-		path := getLocalRegistryPath("v1")
-		assert.NotEmpty(t, path)
-		assert.Contains(t, path, "completion-scripts.yml")
+		assert.Equal(t, filepath.Join(r.sourceRoot, "registry", "v1", "completion-scripts.yml"), r.localRegistryPath("v1"))
 	})
 
-	t.Run("returns empty when no registry exists", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		oldWd, err := os.Getwd()
+	t.Run("returns empty when the source tree has none", func(t *testing.T) {
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+
+		assert.Empty(t, r.localRegistryPath("v1"))
+	})
+
+	t.Run("the source tree is the one above the binary", func(t *testing.T) {
+		exe, err := os.Executable()
 		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
+		exe, err = filepath.EvalSymlinks(exe)
 		require.NoError(t, err)
 
-		path := getLocalRegistryPath("v1")
-		assert.Empty(t, path)
+		assert.Equal(t, filepath.Dir(filepath.Dir(exe)), executableSourceRoot())
 	})
 }
 
@@ -225,11 +228,6 @@ func TestSaveCachedRegistry(t *testing.T) {
 		registryPath := getRegistryPath(tmpDir, "v1")
 		_, err = os.Stat(registryPath)
 		assert.NoError(t, err)
-
-		// Verify hash was created
-		hashPath := getRegistryHashPath(tmpDir, "v1")
-		_, err = os.Stat(hashPath)
-		assert.NoError(t, err)
 	})
 
 	t.Run("fails with invalid YAML", func(t *testing.T) {
@@ -244,144 +242,58 @@ func TestSaveCachedRegistry(t *testing.T) {
 
 // TestTryLoadLocalRegistry tests loading from local filesystem
 func TestTryLoadLocalRegistry(t *testing.T) {
+	oldDevMode := DevMode
+	DevMode = "true"
+	t.Cleanup(func() { DevMode = oldDevMode })
+
 	t.Run("loads local registry in dev mode", func(t *testing.T) {
-		// Create a temporary local registry
-		tmpDir := t.TempDir()
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		err := os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local test"})
 
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Local test",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Change to tmpDir
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
-
-		// Set dev mode
-		oldDevMode := DevMode
-		DevMode = "true"
-		defer func() { DevMode = oldDevMode }()
-
-		config, ok := tryLoadLocalRegistry("v1")
+		config, ok := r.tryLoadLocalRegistry("v1")
 		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
+		require.NotNil(t, config)
+		assert.Equal(t, "Local test", config.Description)
 	})
 
 	t.Run("returns false when no local registry", func(t *testing.T) {
-		// Create a temp dir and change to it to ensure no local registry is found
-		tmpDir := t.TempDir()
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
 
-		oldDevMode := DevMode
-		DevMode = "true"
-		defer func() { DevMode = oldDevMode }()
-
-		config, ok := tryLoadLocalRegistry("v1")
+		config, ok := r.tryLoadLocalRegistry("v1")
 		assert.False(t, ok)
 		assert.Nil(t, config)
 	})
 }
 
-// TestTryLoadCachedRegistry tests loading from cache
-func TestTryLoadCachedRegistry(t *testing.T) {
-	t.Run("loads valid cached registry", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Cached",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
+// TestReadRegistryFile tests reading a registry file and its age
+func TestReadRegistryFile(t *testing.T) {
+	t.Run("parses the file and reports when it was written", func(t *testing.T) {
+		registryPath := getRegistryPath(t.TempDir(), "v1")
+		data, err := yaml.Marshal(RegistryConfig{Version: "v1", Description: "Cached"})
 		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(registryPath, data, 0o644))
+		written := time.Now().Add(-8 * 24 * time.Hour)
+		require.NoError(t, os.Chtimes(registryPath, written, written))
 
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
+		config, modTime, err := readRegistryFile(registryPath)
 		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		config, ok := tryLoadCachedRegistry(registryPath)
-		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
+		assert.Equal(t, "Cached", config.Description)
+		assert.WithinDuration(t, written, modTime, time.Second)
 	})
 
-	t.Run("returns false for expired cache", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{Version: "v1"}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Make file old
-		oldTime := time.Now().Add(-8 * 24 * time.Hour) // 8 days ago
-		err = os.Chtimes(registryPath, oldTime, oldTime)
-		require.NoError(t, err)
-
-		config, ok := tryLoadCachedRegistry(registryPath)
-		assert.False(t, ok)
-		assert.Nil(t, config)
+	t.Run("fails when the file does not exist", func(t *testing.T) {
+		_, _, err := readRegistryFile("/nonexistent/path")
+		assert.Error(t, err)
 	})
 
-	t.Run("returns false when file doesn't exist", func(t *testing.T) {
-		config, ok := tryLoadCachedRegistry("/nonexistent/path")
-		assert.False(t, ok)
-		assert.Nil(t, config)
-	})
-}
+	t.Run("fails on invalid YAML", func(t *testing.T) {
+		registryPath := getRegistryPath(t.TempDir(), "v1")
+		require.NoError(t, os.WriteFile(registryPath, []byte("not: valid: yaml: {{{}}"), 0o644))
 
-// TestTryLoadExpiredCache tests loading expired cache as fallback
-func TestTryLoadExpiredCache(t *testing.T) {
-	t.Run("loads expired cache successfully", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := getRegistryPath(tmpDir, "v1")
-
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Expired",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		config, ok := tryLoadExpiredCache(registryPath)
-		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
-	})
-
-	t.Run("returns false when file doesn't exist", func(t *testing.T) {
-		config, ok := tryLoadExpiredCache("/nonexistent/path")
-		assert.False(t, ok)
-		assert.Nil(t, config)
+		_, _, err := readRegistryFile(registryPath)
+		assert.Error(t, err)
 	})
 }
 
@@ -521,70 +433,16 @@ func TestLoadRegistry(t *testing.T) {
 		t.Skip("Skipping download test - requires configurable registry URL")
 	})
 
-	t.Run("uses expired cache when download fails", func(t *testing.T) {
-		tmpDir := t.TempDir()
-
-		// Create an expired cached registry
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Expired cache",
-			Tools:       map[string]RegistryTool{},
-		}
-
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		registryPath := getRegistryPath(tmpDir, "v1")
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Set file modification time to past (expired)
-		pastTime := time.Now().Add(-8 * 24 * time.Hour)
-		err = os.Chtimes(registryPath, pastTime, pastTime)
-		require.NoError(t, err)
-
-		// Note: This test would require network failure simulation
-		// For now, we just verify the cache is read
-		config, err := NewRegistry(tmpDir).Load()
-		if err == nil {
-			// If it succeeded (either from download or cache), verify it's valid
-			assert.NotNil(t, config)
-		}
-	})
-
 	t.Run("dev mode uses local registry", func(t *testing.T) {
-		if DevMode == "" {
-			t.Skip("Skipping dev mode test - not in dev build")
-		}
+		oldDevMode := DevMode
+		DevMode = "dev"
+		t.Cleanup(func() { DevMode = oldDevMode })
 
-		tmpDir := t.TempDir()
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local dev registry"})
 
-		// Create a local registry
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Local dev registry",
-			Tools:       map[string]RegistryTool{},
-		}
-
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Change to directory for local detection
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
-
-		config, err := NewRegistry(tmpDir).Load()
+		config, err := r.Load()
 		require.NoError(t, err)
 		assert.Equal(t, "Local dev registry", config.Description)
 	})
@@ -807,12 +665,6 @@ func TestRegistryPaths(t *testing.T) {
 		path := getRegistryPath(testCacheDir, version)
 		assert.Equal(t, "/tmp/cache/completion-registry-v1.yml", path)
 	})
-
-	t.Run("getRegistryHashPath generates correct path", func(t *testing.T) {
-		version := "v1"
-		path := getRegistryHashPath(testCacheDir, version)
-		assert.Equal(t, "/tmp/cache/completion-registry-v1.hash", path)
-	})
 }
 
 // TestDownloadRegistry tests registry downloading (integration-like)
@@ -880,9 +732,8 @@ func TestLoadRegistry_DownloadPaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Downloaded registry", config.Description)
 
-		// The download is persisted, along with its checksum
+		// The download is persisted
 		assert.FileExists(t, getRegistryPath(tmpDir, DefaultRegistryVersion))
-		assert.FileExists(t, getRegistryHashPath(tmpDir, DefaultRegistryVersion))
 	})
 
 	t.Run("falls back to the expired cache when the download fails", func(t *testing.T) {
@@ -1214,4 +1065,93 @@ func TestRegistry_NoMarkerMeansNoRecentFailure(t *testing.T) {
 
 	// Nothing written yet: os.Stat fails and that is not a failure to honour
 	assert.False(t, r.downloadRecentlyFailed())
+}
+
+// TestRegistry_UnusableAnswerIsRemembered covers the answers that are not
+// network failures but would fail the same way on the next keypress: an HTTP
+// error or a script that does not match its checksum. Each completion is a
+// new process, so without a note on disk every TAB downloaded them again.
+func TestRegistry_UnusableAnswerIsRemembered(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{name: "HTTP error", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}},
+		{name: "checksum mismatch", handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("not the script the registry vouches for"))
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				tt.handler(w, r)
+			}))
+			defer server.Close()
+
+			cacheDir := t.TempDir()
+			config := &RegistryConfig{Tools: map[string]RegistryTool{
+				"tool": {Script: RegistryScript{URL: server.URL + "/tool.sh", SHA256: computeHash([]byte("expected"))}},
+			}}
+
+			// Two registries over the same cache dir, as two completions would be
+			require.Error(t, newTestRegistry(cacheDir, server).DownloadScript("tool", "bash", config))
+			require.Error(t, newTestRegistry(cacheDir, server).DownloadScript("tool", "bash", config))
+
+			assert.Equal(t, int32(1), hits.Load(), "the second completion must not download it again")
+		})
+	}
+}
+
+func TestRegistry_UnusableAnswerDoesNotPauseOtherDownloads(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken.sh" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("script"))
+	}))
+	defer server.Close()
+
+	cacheDir := t.TempDir()
+	config := &RegistryConfig{Tools: map[string]RegistryTool{
+		"broken": {Script: RegistryScript{URL: server.URL + "/broken.sh", SHA256: computeHash([]byte("script"))}},
+		"fine":   {Script: RegistryScript{URL: server.URL + "/fine.sh", SHA256: computeHash([]byte("script"))}},
+	}}
+
+	r := newTestRegistry(cacheDir, server)
+	require.Error(t, r.DownloadScript("broken", "bash", config))
+	require.NoError(t, r.DownloadScript("fine", "bash", config))
+}
+
+// TestRegistry_WorkingDirectoryNeverProvidesTheRegistry: a dev build used to
+// look for registry/ in the working directory and its parents. Any cloned
+// repository could then ship a registry of its own, checksums included, and
+// choose which script gets downloaded and sourced on the next TAB.
+func TestRegistry_WorkingDirectoryNeverProvidesTheRegistry(t *testing.T) {
+	oldDevMode := DevMode
+	DevMode = "dev"
+	t.Cleanup(func() { DevMode = oldDevMode })
+
+	repo := t.TempDir()
+	planted := filepath.Join(repo, "registry", "v1", "completion-scripts.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(planted), 0o755))
+	require.NoError(t, os.WriteFile(planted, []byte("description: planted\n"), 0o644))
+	t.Chdir(repo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("description: remote\n"))
+	}))
+	defer server.Close()
+
+	r := NewRegistry(t.TempDir())
+	r.baseURL = server.URL
+
+	config, err := r.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "remote", config.Description)
 }

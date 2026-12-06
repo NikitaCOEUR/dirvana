@@ -41,26 +41,29 @@ func needsExtraShellArg(shellType string) bool {
 	return shellType != Fish
 }
 
-// BuildArgs builds the argument list to execute command through the given shell
+// BuildArgs builds the argument list to execute command through the given
+// shell, with args appended to it: "kubectl" run with "get pods" is
+// kubectl get pods.
 func BuildArgs(shellExec, shellType, command string, args []string) []string {
-	flags := invokeFlags(shellType)
-	syntax := argSyntax(shellType)
-	needsExtra := needsExtraShellArg(shellType)
-
-	var argv []string
-	argv = append(argv, shellExec)
-	argv = append(argv, flags...)
-
 	if len(args) > 0 {
-		argv = append(argv, "-c", command+syntax)
-		if needsExtra {
-			argv = append(argv, shellExec) // bash/zsh: $0 separator
-		} else {
-			argv = append(argv, "--") // fish: end-of-options marker
-		}
-		argv = append(argv, args...)
-	} else {
-		argv = append(argv, "-c", command)
+		command += argSyntax(shellType)
 	}
-	return argv
+	return BuildScriptArgs(shellExec, shellType, command, args)
+}
+
+// BuildScriptArgs builds the argument list to run script through the given
+// shell with args as its positional parameters ($1... in bash and zsh,
+// $argv in fish), the way a function body reads them.
+func BuildScriptArgs(shellExec, shellType, script string, args []string) []string {
+	argv := append([]string{shellExec}, invokeFlags(shellType)...)
+	argv = append(argv, "-c", script)
+	if len(args) == 0 {
+		return argv
+	}
+	if needsExtraShellArg(shellType) {
+		argv = append(argv, shellExec) // bash/zsh: $0
+	} else {
+		argv = append(argv, "--") // fish: end-of-options marker
+	}
+	return append(argv, args...)
 }

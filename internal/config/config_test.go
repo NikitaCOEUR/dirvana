@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -174,20 +175,29 @@ func TestConfig_Merge(t *testing.T) {
 	assert.Equal(t, "child", merged.Env["SHARED"])
 }
 
-func TestConfig_MergeWithLocalOnly(t *testing.T) {
-	parent := &Config{
-		Aliases: map[string]interface{}{"ll": "ls -la"},
-	}
+// local_only drops the parent directories' configs, not the global one:
+// that is ignore_global's job, and the two flags are documented apart
+func TestLoadHierarchy_LocalOnlyKeepsGlobal(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	globalPath, err := GetGlobalConfigPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(globalPath), 0o755))
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo global\n"), 0o644))
 
-	child := &Config{
-		Aliases:   map[string]interface{}{"gs": "git status"},
-		LocalOnly: true,
-	}
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	require.NoError(t, os.MkdirAll(child, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".dirvana.yml"), []byte("aliases:\n  p: echo parent\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(child, ".dirvana.yml"), []byte("local_only: true\naliases:\n  c: echo child\n"), 0o644))
 
-	// When child has local_only, parent should be ignored
-	merged := Merge(parent, child)
-	assert.Equal(t, "git status", merged.Aliases["gs"])
-	assert.NotContains(t, merged.Aliases, "ll")
+	merged, files, err := New().LoadHierarchyWithAuth(child, nil)
+	require.NoError(t, err)
+
+	assert.Contains(t, merged.Aliases, "c")
+	assert.Contains(t, merged.Aliases, "g", "the global config still applies")
+	assert.NotContains(t, merged.Aliases, "p", "the parent directory's config does not")
+	assert.Equal(t, []string{globalPath, filepath.Join(child, ".dirvana.yml")}, files)
 }
 
 func TestFindConfigFiles(t *testing.T) {
@@ -1146,4 +1156,103 @@ func TestLoader_HashThenLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg, "Load after Hash must parse the file, not return the hash-only cache entry")
 	assert.Contains(t, cfg.Aliases, "test")
+}
+
+// IsLocalOnly kept the first answer per directory forever, while Load
+// reloads a config whose file changed.
+func TestLoader_IsLocalOnly_FollowsFileChanges(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("local_only: true\n"), 0o644))
+
+	loader := New()
+	require.True(t, loader.IsLocalOnly(tmpDir))
+
+	require.NoError(t, os.WriteFile(configPath, []byte("local_only: false\naliases:\n  ll: ls\n"), 0o644))
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(configPath, later, later))
+
+	assert.False(t, loader.IsLocalOnly(tmpDir))
+}
+
+// Hash on a changed file must record the stat it hashed, or every later
+// Hash call misses the cache and re-reads the file.
+func TestLoader_Hash_RefreshesStaleEntry(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("aliases:\n  a: b\n"), 0o644))
+
+	loader := New()
+	_, err := loader.Load(configPath)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(configPath, []byte("aliases:\n  a: bc\n"), 0o644))
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(configPath, later, later))
+
+	hash, err := loader.Hash(configPath)
+	require.NoError(t, err)
+
+	info, err := os.Stat(configPath)
+	require.NoError(t, err)
+	entry := loader.parsedCache[configPath]
+	require.NotNil(t, entry)
+	assert.Equal(t, hash, entry.hash)
+	assert.True(t, entry.modTime.Equal(info.ModTime()))
+	assert.Equal(t, info.Size(), entry.size)
+
+	cfg, err := loader.Load(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, "bc", cfg.Aliases["a"])
+}
+
+// Unquoted numbers and booleans are ordinary env values; they used to be
+// dropped without a word.
+func TestConfig_Load_ScalarEnvValues(t *testing.T) {
+	for name, content := range map[string]string{
+		".dirvana.yml":  "env:\n  PORT: 8080\n  DEBUG: true\n  REPLICAS:\n    value: 3\n",
+		".dirvana.toml": "[env]\nPORT = 8080\nDEBUG = true\n[env.REPLICAS]\nvalue = 3\n",
+		".dirvana.json": `{"env": {"PORT": 8080, "DEBUG": true, "REPLICAS": {"value": 3}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), name)
+			require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+			cfg, err := New().Load(configPath)
+			require.NoError(t, err)
+
+			static, _ := cfg.GetEnvVars()
+			assert.Equal(t, map[string]string{"PORT": "8080", "DEBUG": "true", "REPLICAS": "3"}, static)
+		})
+	}
+}
+
+// An unquoted value reaches the shell as it is written: the YAML parser
+// alone would turn 0755 into 493 and 1.20 into 1.2
+func TestLoad_YAMLEnvKeepsUnquotedValuesAsWritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(path, []byte(`env:
+  MODE: 0755
+  HEX: 0x10
+  ZIP: 01234
+  GO_VERSION: 1.20
+  PORT: 8080
+  DEBUG: true
+  NESTED:
+    value: 0755
+  QUOTED: "0755"
+`), 0o644))
+
+	cfg, err := New().Load(path)
+	require.NoError(t, err)
+	static, _ := cfg.GetEnvVars()
+	assert.Equal(t, map[string]string{
+		"MODE": "0755", "HEX": "0x10", "ZIP": "01234", "GO_VERSION": "1.20",
+		"PORT": "8080", "DEBUG": "true", "NESTED": "0755", "QUOTED": "0755",
+	}, static)
+
+	result, err := Validate(path)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
 }

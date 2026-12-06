@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/NikitaCOEUR/dirvana/internal/status"
-	"github.com/charmbracelet/x/term"
+	"golang.org/x/term"
 )
 
 // StatusParams contains parameters for the Status command
@@ -24,7 +24,7 @@ type StatusParams struct {
 // so `dirvana status > /dev/null` would take over the terminal and draw into
 // the void until interrupted.
 var isTerminal = func(f *os.File) bool {
-	return term.IsTerminal(f.Fd())
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // runInteractive is a variable for the same reason as isTerminal: a test can

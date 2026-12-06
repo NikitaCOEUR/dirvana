@@ -45,7 +45,21 @@ func TestDecodeKeys(t *testing.T) {
 
 		{"a sequence then a letter", "\x1b[Aq", []string{"up", "q"}},
 		{"two sequences", "\x1b[A\x1b[B", []string{"up", "down"}},
-		{"an unknown sequence degrades to esc", "\x1b[Z", []string{"esc", "[", "Z"}},
+		// Home and End as tmux and the Linux console send them, and as rxvt does
+		{"home as tmux sends it", "\x1b[1~", []string{"home"}},
+		{"end as tmux sends it", "\x1b[4~", []string{"end"}},
+		{"home in rxvt", "\x1b[7~", []string{"home"}},
+		{"end in rxvt", "\x1b[8~", []string{"end"}},
+
+		// A key the view has no use for must not read as Esc, which closes it
+		{"shift+tab is ignored", "\x1b[Z", nil},
+		{"delete is ignored", "\x1b[3~", nil},
+		{"insert is ignored", "\x1b[2~", nil},
+		{"ctrl+up is ignored", "\x1b[1;5A", nil},
+		{"f1 is ignored", "\x1bOP", nil},
+		{"f5 is ignored", "\x1b[15~", nil},
+		{"an ignored sequence then a key", "\x1b[3~q", []string{"q"}},
+		{"an ignored sequence then an arrow", "\x1b[1;5A\x1b[B", []string{"down"}},
 
 		{"a multi-byte rune", "é", []string{"é"}},
 		{"an emoji", "📂", []string{"📂"}},

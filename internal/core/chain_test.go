@@ -94,60 +94,6 @@ func TestConfigChainCalculation(t *testing.T) {
 	}
 }
 
-// TestCleanupCalculation tests what needs to be cleaned up when moving between directories
-func TestCleanupCalculation(t *testing.T) {
-	tests := []struct {
-		name            string
-		prevChain       []string
-		currentChain    []string
-		expectedCleanup []string // Directories whose configs should be cleaned up
-	}{
-		{
-			name:            "Moving from A to A/B - no cleanup needed",
-			prevChain:       []string{"/A"},
-			currentChain:    []string{"/A", "/A/B"},
-			expectedCleanup: []string{},
-		},
-		{
-			name:            "Moving from A/B/C to A/B - cleanup C only",
-			prevChain:       []string{"/A", "/A/B/C"},
-			currentChain:    []string{"/A"},
-			expectedCleanup: []string{"/A/B/C"},
-		},
-		{
-			name:            "Moving from A/B/C to A - cleanup B and C",
-			prevChain:       []string{"/A", "/A/B", "/A/B/C"},
-			currentChain:    []string{"/A"},
-			expectedCleanup: []string{"/A/B", "/A/B/C"},
-		},
-		{
-			name:            "Moving to different hierarchy - cleanup everything",
-			prevChain:       []string{"/A", "/A/B"},
-			currentChain:    []string{"/E", "/E/F"},
-			expectedCleanup: []string{"/A", "/A/B"},
-		},
-		{
-			name:            "Moving from A/B/C to A (C has local_only) - cleanup C only",
-			prevChain:       []string{"/A/B/C"}, // C had local_only, so only C was active
-			currentChain:    []string{"/A"},
-			expectedCleanup: []string{"/A/B/C"},
-		},
-		{
-			name:            "Same directory - no cleanup",
-			prevChain:       []string{"/A", "/A/B"},
-			currentChain:    []string{"/A", "/A/B"},
-			expectedCleanup: []string{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := CalculateCleanup(tt.prevChain, tt.currentChain)
-			assert.Equal(t, tt.expectedCleanup, result, "Cleanup calculation mismatch")
-		})
-	}
-}
-
 // Mock implementations for testing
 
 type mockAuthChecker struct {

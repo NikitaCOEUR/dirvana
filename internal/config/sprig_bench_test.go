@@ -5,24 +5,25 @@ import (
 )
 
 func BenchmarkExpandTemplate_SingleCall(b *testing.B) {
-	cfg := &Config{ConfigDir: "/tmp/test"}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		cfg.expandTemplate("hello {{.DIRVANA_DIR}}")
+	vars := (&Config{ConfigDir: "/tmp/test"}).templateVars()
+	for b.Loop() {
+		expandTemplate("hello {{.DIRVANA_DIR}}", vars)
 	}
 }
 
-func BenchmarkExpandTemplate_Realistic10Calls(b *testing.B) {
-	cfg := &Config{ConfigDir: "/tmp/test"}
+// BenchmarkExpandVars_Realistic expands a config shaped like a real one:
+// mostly plain commands, a couple of templates.
+func BenchmarkExpandVars_Realistic(b *testing.B) {
 	templates := []string{
 		"git", "git status", "kubectl", "kubecolor",
 		"helm", "packer", "task", "terraform",
 		"echo hello {{.DIRVANA_DIR}}", "{{.USER_WORKING_DIR}}/bin",
 	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		for _, t := range templates {
-			cfg.expandTemplate(t)
+	for b.Loop() {
+		cfg := &Config{ConfigDir: "/tmp/test", Aliases: map[string]interface{}{}}
+		for i, t := range templates {
+			cfg.Aliases[string(rune('a'+i))] = t
 		}
+		cfg.ExpandVars()
 	}
 }

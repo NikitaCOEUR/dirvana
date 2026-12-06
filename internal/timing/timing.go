@@ -3,30 +3,30 @@ package timing
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
 // Timer tracks execution time of operations
 type Timer struct {
 	start time.Time
-	marks map[string]time.Duration
-	order []string // Track order of marks for consistent output
+	marks []mark
+}
+
+type mark struct {
+	label   string
+	elapsed time.Duration
 }
 
 // NewTimer creates a new timer
 func NewTimer() *Timer {
-	return &Timer{
-		start: time.Now(),
-		marks: make(map[string]time.Duration),
-		order: make([]string, 0),
-	}
+	return &Timer{start: time.Now()}
 }
 
 // Mark records a checkpoint with a label
 func (t *Timer) Mark(label string) time.Duration {
 	elapsed := time.Since(t.start)
-	t.marks[label] = elapsed
-	t.order = append(t.order, label)
+	t.marks = append(t.marks, mark{label: label, elapsed: elapsed})
 	return elapsed
 }
 
@@ -35,35 +35,21 @@ func (t *Timer) Elapsed() time.Duration {
 	return time.Since(t.start)
 }
 
-// Get returns the duration for a specific mark
-func (t *Timer) Get(label string) (time.Duration, bool) {
-	d, ok := t.marks[label]
-	return d, ok
-}
-
-// Summary returns a formatted summary of all timings
+// Summary returns a formatted summary of all timings, marks in the order
+// they were recorded
 func (t *Timer) Summary() string {
-	total := t.Elapsed()
-	summary := fmt.Sprintf("Total: %.3fms", float64(total.Microseconds())/1000.0)
-
-	if len(t.marks) > 0 {
-		summary += " ("
-		for i, label := range t.order {
-			dur := t.marks[label]
-			if i > 0 {
-				summary += ", "
-			}
-			summary += fmt.Sprintf("%s: %.3fms", label, float64(dur.Microseconds())/1000.0)
-		}
-		summary += ")"
+	summary := "Total: " + milliseconds(t.Elapsed())
+	if len(t.marks) == 0 {
+		return summary
 	}
 
-	return summary
+	parts := make([]string, len(t.marks))
+	for i, m := range t.marks {
+		parts[i] = m.label + ": " + milliseconds(m.elapsed)
+	}
+	return summary + " (" + strings.Join(parts, ", ") + ")"
 }
 
-// Reset resets the timer
-func (t *Timer) Reset() {
-	t.start = time.Now()
-	t.marks = make(map[string]time.Duration)
-	t.order = make([]string, 0)
+func milliseconds(d time.Duration) string {
+	return fmt.Sprintf("%.3fms", float64(d.Microseconds())/1000.0)
 }

@@ -387,16 +387,18 @@ EOF
 dirvana allow /test/project/subglobal >/dev/null
 cd /test/project/subglobal
 SHELL_CODE=$(echo y | DIRVANA_TEST_MODE=1 dirvana export --prev /test/project)
-if [[ "$SHELL_CODE" == *"globalcmd"* ]]; then
-    echo "✗ ignore_global still emitted the global alias"
-    exit 1
-fi
 if [[ "$SHELL_CODE" != *"sgcmd"* ]] || [[ "$SHELL_CODE" != *"testcmd"* ]]; then
     echo "✗ ignore_global dropped local hierarchy definitions"
     exit 1
 fi
-echo "✓ ignore_global skips the global config but keeps the hierarchy"
 eval "$SHELL_CODE"
+# The code mentions globalcmd to remove it: only whether it is still
+# defined tells
+if whence globalcmd &>/dev/null; then
+    echo "✗ ignore_global left the global alias defined"
+    exit 1
+fi
+echo "✓ ignore_global skips the global config but keeps the hierarchy"
 rm -f ~/.config/dirvana/global.yml
 echo ""
 
@@ -432,6 +434,11 @@ if [[ -n "$PROJECT_NAME" ]]; then
     exit 1
 fi
 echo "✓ Aliases, functions and env vars cleaned up"
+echo ""
+
+# Test 19: the hook dirvana setup installed, in an interactive session
+echo "Test 19: Installed hook in an interactive zsh..."
+/test-hook.sh zsh "Dirvana alias works in zsh"
 echo ""
 
 echo "================================================"

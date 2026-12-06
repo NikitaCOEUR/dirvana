@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -21,12 +22,10 @@ type FishHookStrategy struct {
 
 // NewFishHookStrategy creates a new Fish hook strategy
 func NewFishHookStrategy() (*FishHookStrategy, error) {
-	home, err := os.UserHomeDir()
+	configDir, err := config.Dir()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get home directory: %w", err)
+		return nil, err
 	}
-
-	configDir := filepath.Join(home, ".config", "dirvana")
 	hookPath := filepath.Join(configDir, "hook-fish.sh")
 
 	rcFile, err := GetRCFilePath(shell.Fish)
@@ -66,10 +65,10 @@ func (s *FishHookStrategy) Install() error {
 			// Create config.fish with proper structure
 			content := fmt.Sprintf(`if status is-interactive
     # Commands to run in interactive sessions can go here
-    # Dirvana
+    %s
 %s
 end
-`, sourceLine)
+`, DirvanaComment, sourceLine)
 			if err := os.MkdirAll(filepath.Dir(s.rcFile), 0o755); err != nil {
 				return fmt.Errorf("failed to create fish config directory: %w", err)
 			}
@@ -109,40 +108,21 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 	var result bytes.Buffer
 	scanner := bufio.NewScanner(strings.NewReader(content))
 
-	foundInteractiveBlock := false
 	insertedHook := false
-	inInteractiveBlock := false
-	blockIndent := 0
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
-
-		// Detect start of is-interactive block
-		if strings.HasPrefix(trimmed, "if status is-interactive") || strings.HasPrefix(trimmed, "if status --is-interactive") {
-			foundInteractiveBlock = true
-			inInteractiveBlock = true
-			result.WriteString(line + "\n")
-
-			// Detect indentation of next line (usually 4 spaces)
-			blockIndent = 4
-			continue
-		}
-
-		// Detect end of is-interactive block
-		if inInteractiveBlock && trimmed == "end" {
-			// Insert hook before the 'end'
-			if !insertedHook {
-				result.WriteString(strings.Repeat(" ", blockIndent) + "# Dirvana\n")
-				result.WriteString(sourceLine + "\n")
-				insertedHook = true
-			}
-			inInteractiveBlock = false
-			result.WriteString(line + "\n")
-			continue
-		}
-
 		result.WriteString(line + "\n")
+
+		// Right after the opening line, and nowhere else: the block's first
+		// "end" may close a nested if or function, and an else branch may sit
+		// before its own
+		if !insertedHook && (strings.HasPrefix(trimmed, "if status is-interactive") || strings.HasPrefix(trimmed, "if status --is-interactive")) {
+			result.WriteString("    " + DirvanaComment + "\n")
+			result.WriteString(sourceLine + "\n")
+			insertedHook = true
+		}
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -150,7 +130,7 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 	}
 
 	// If no is-interactive block found, create one at the end
-	if !foundInteractiveBlock {
+	if !insertedHook {
 		if !strings.HasSuffix(result.String(), "\n\n") {
 			if !strings.HasSuffix(result.String(), "\n") {
 				result.WriteString("\n")
@@ -159,14 +139,9 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 		}
 		result.WriteString("if status is-interactive\n")
 		result.WriteString("    # Commands to run in interactive sessions can go here\n")
-		result.WriteString("    # Dirvana\n")
+		result.WriteString("    " + DirvanaComment + "\n")
 		result.WriteString(sourceLine + "\n")
 		result.WriteString("end\n")
-		insertedHook = true
-	}
-
-	if !insertedHook {
-		return "", fmt.Errorf("failed to find appropriate location to insert hook")
 	}
 
 	return result.String(), nil
@@ -174,90 +149,27 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 
 // Uninstall removes the hook
 func (s *FishHookStrategy) Uninstall() error {
-	// Step 1: Remove hook file
-	if err := os.Remove(s.hookPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove hook file: %w", err)
-	}
-
-	// Step 2: Remove lines from config file
-	data, err := os.ReadFile(s.rcFile)
+	message, err := uninstallSourcedHook(s.hookPath, s.rcFile, "config file")
 	if err != nil {
-		if os.IsNotExist(err) {
-			s.message = "✓ Nothing to uninstall"
-			return nil
-		}
-		return fmt.Errorf("failed to read config file: %w", err)
+		return err
 	}
-
-	lines := strings.Split(string(data), "\n")
-	var newLines []string
-	skipNext := false
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Skip Dirvana comment
-		if trimmed == "# Dirvana" {
-			skipNext = true
-			continue
-		}
-
-		// Skip source line
-		if skipNext && strings.Contains(line, s.hookPath) {
-			skipNext = false
-			continue
-		}
-
-		skipNext = false
-		newLines = append(newLines, line)
-	}
-
-	newContent := strings.Join(newLines, "\n")
-	if err := atomicWrite(s.rcFile, []byte(newContent)); err != nil {
-		return fmt.Errorf("failed to update config file: %w", err)
-	}
-
-	s.message = fmt.Sprintf("✓ Removed hook file: %s\n✓ Removed line from %s", s.hookPath, s.rcFile)
+	s.message = message
 	return nil
 }
 
-// IsInstalled checks if the hook is installed
+// IsInstalled checks if the hook file exists and the config file sources it
 func (s *FishHookStrategy) IsInstalled() bool {
-	// Check if hook file exists
-	if _, err := os.Stat(s.hookPath); os.IsNotExist(err) {
-		return false
-	}
-
-	// Check if config file references it
-	data, err := os.ReadFile(s.rcFile)
-	if err != nil {
-		return false
-	}
-
-	return strings.Contains(string(data), s.hookPath)
+	return sourcedHookInstalled(s.hookPath, s.rcFile)
 }
 
 // NeedsUpdate checks if the hook needs to be updated
 func (s *FishHookStrategy) NeedsUpdate() bool {
-	// Check if hook file content matches current version
-	currentHook, err := os.ReadFile(s.hookPath)
-	if err != nil {
-		return true
-	}
-
-	expectedHook, err := shell.GenerateHookCode(shell.Fish, shell.BinaryPath())
-	if err != nil {
-		return true
-	}
-	return string(currentHook) != expectedHook
+	return hookNeedsUpdate(shell.Fish, s.hookPath)
 }
 
 // GetMessage returns a user-friendly message
 func (s *FishHookStrategy) GetMessage() string {
-	if s.message == "" {
-		return MsgHookUpToDate
-	}
-	return s.message
+	return messageOrUpToDate(s.message)
 }
 
 // GetRCFile returns the config file path

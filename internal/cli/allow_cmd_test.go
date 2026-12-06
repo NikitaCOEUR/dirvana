@@ -105,8 +105,30 @@ func TestAllowWithParams_AlreadyAuthorizedIsIdempotent(t *testing.T) {
 		}))
 	})
 
-	// Second authorization is a no-op, down to the absence of output
-	assert.Empty(t, out)
+	// Second authorization changes nothing, but says so
+	assert.Equal(t, "Already authorized: "+env.Dir+"\n", out)
+}
+
+func TestAllowWithParams_AlreadyAuthorizedSettlesShellCommands(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "env:\n  WHO:\n    sh: whoami\n")
+	env.allow(t)
+
+	// What the message after a declined prompt tells the user to run
+	out := captureStdout(t, func() {
+		require.NoError(t, AllowWithParams(AllowParams{
+			AuthPath:         env.AuthPath,
+			PathToAllow:      env.Dir,
+			AutoApproveShell: true,
+			LogLevel:         "error",
+		}))
+	})
+	assert.Contains(t, out, "auto-approved")
+
+	authMgr, err := auth.New(env.AuthPath)
+	require.NoError(t, err)
+	assert.False(t, authMgr.RequiresShellApproval(env.Dir, map[string]string{"WHO": "whoami"}))
 }
 
 func TestAllowWithParams_InvalidatesCache(t *testing.T) {
@@ -117,10 +139,10 @@ func TestAllowWithParams_InvalidatesCache(t *testing.T) {
 	cacheStore, err := cache.New(env.CachePath)
 	require.NoError(t, err)
 	require.NoError(t, cacheStore.Set(&cache.Entry{
-		Path:      env.Dir,
-		Hash:      "stale",
-		Timestamp: time.Now(),
-		Version:   version.Version,
+		Path:          env.Dir,
+		HierarchyHash: "stale",
+		Timestamp:     time.Now(),
+		Version:       version.Version,
 	}))
 
 	out := captureStdout(t, func() {
@@ -197,10 +219,10 @@ func TestRevokeWithParams_InvalidatesCacheOfSubdirectories(t *testing.T) {
 	require.NoError(t, err)
 	for _, dir := range []string{env.Dir, child} {
 		require.NoError(t, cacheStore.Set(&cache.Entry{
-			Path:      dir,
-			Hash:      "hash",
-			Timestamp: time.Now(),
-			Version:   version.Version,
+			Path:          dir,
+			HierarchyHash: "hash",
+			Timestamp:     time.Now(),
+			Version:       version.Version,
 		}))
 	}
 

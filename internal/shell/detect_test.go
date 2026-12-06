@@ -2,6 +2,7 @@ package shell
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,9 +56,6 @@ func TestDetectShell(t *testing.T) {
 			// Sanitize the environment: the test process may itself run
 			// under a dirvana-enabled shell
 			t.Setenv("DIRVANA_SHELL", "")
-			t.Setenv("FISH_VERSION", "")
-			t.Setenv("ZSH_VERSION", "")
-			t.Setenv("BASH_VERSION", "")
 			t.Setenv("SHELL", tt.shellEnv)
 
 			got := Detect(tt.flag)
@@ -158,88 +156,21 @@ func TestDetectShell_FallbackOrder(t *testing.T) {
 	_ = os.Unsetenv("DIRVANA_SHELL")
 	_ = os.Unsetenv("SHELL")
 	_ = os.Unsetenv("PSModulePath")
-	_ = os.Unsetenv("FISH_VERSION")
-	_ = os.Unsetenv("ZSH_VERSION")
-	_ = os.Unsetenv("BASH_VERSION")
 
 	// With no environment variables, should default to bash
 	shell := Detect("auto")
 	assert.Equal(t, Bash, shell, "Should default to bash when no detection works")
 }
 
-func TestDetectShell_VersionVariables(t *testing.T) {
-	tests := []struct {
-		name   string
-		envVar string
-		envVal string
-		want   string
-	}{
-		{
-			name:   "detect fish via FISH_VERSION",
-			envVar: "FISH_VERSION",
-			envVal: "3.6.0",
-			want:   Fish,
-		},
-		{
-			name:   "detect zsh via ZSH_VERSION",
-			envVar: "ZSH_VERSION",
-			envVal: "5.9",
-			want:   Zsh,
-		},
-		{
-			name:   "detect bash via BASH_VERSION",
-			envVar: "BASH_VERSION",
-			envVal: "5.1.16",
-			want:   Bash,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Clear all detection env vars
-			_ = os.Unsetenv("DIRVANA_SHELL")
-			_ = os.Unsetenv("FISH_VERSION")
-			_ = os.Unsetenv("ZSH_VERSION")
-			_ = os.Unsetenv("BASH_VERSION")
-			_ = os.Unsetenv("SHELL")
-
-			// Set the specific version variable
-			t.Setenv(tt.envVar, tt.envVal)
-
-			shell := Detect("auto")
-			assert.Equal(t, tt.want, shell)
-		})
-	}
-}
-
 func TestDetectShell_PriorityOrder(t *testing.T) {
-	// DIRVANA_SHELL should take priority over version variables
-	t.Run("DIRVANA_SHELL overrides version variables", func(t *testing.T) {
+	t.Run("DIRVANA_SHELL overrides SHELL", func(t *testing.T) {
 		_ = os.Unsetenv("DIRVANA_SHELL")
-		_ = os.Unsetenv("FISH_VERSION")
-		_ = os.Unsetenv("ZSH_VERSION")
-		_ = os.Unsetenv("BASH_VERSION")
 
 		t.Setenv("DIRVANA_SHELL", "bash")
-		t.Setenv("FISH_VERSION", "3.6.0")
 		t.Setenv("SHELL", "/bin/zsh")
 
 		shell := Detect("auto")
 		assert.Equal(t, Bash, shell, "DIRVANA_SHELL should take priority")
-	})
-
-	// Version variables should take priority over SHELL env var
-	t.Run("version variables override SHELL env var", func(t *testing.T) {
-		_ = os.Unsetenv("DIRVANA_SHELL")
-		_ = os.Unsetenv("FISH_VERSION")
-		_ = os.Unsetenv("ZSH_VERSION")
-		_ = os.Unsetenv("BASH_VERSION")
-
-		t.Setenv("ZSH_VERSION", "5.9")
-		t.Setenv("SHELL", "/bin/bash")
-
-		shell := Detect("auto")
-		assert.Equal(t, Zsh, shell, "ZSH_VERSION should take priority over SHELL")
 	})
 }
 
@@ -304,7 +235,7 @@ func TestParseShellFromPath(t *testing.T) {
 	}
 }
 
-func TestParseShellName_Cmdline(t *testing.T) {
+func TestShellFromCmdline(t *testing.T) {
 	tests := []struct {
 		name    string
 		cmdline string
@@ -321,6 +252,21 @@ func TestParseShellName_Cmdline(t *testing.T) {
 			want:    Bash,
 		},
 		{
+			name:    "login shell",
+			cmdline: "-fish\x00",
+			want:    Fish,
+		},
+		{
+			name:    "script path naming another shell",
+			cmdline: "bash\x00/home/u/fishing/x.sh\x00",
+			want:    Bash,
+		},
+		{
+			name:    "not a shell, arguments naming one",
+			cmdline: "/usr/bin/python3\x00/home/u/zsh-tools/run.py\x00",
+			want:    "",
+		},
+		{
 			name:    "unknown shell",
 			cmdline: "/bin/sh",
 			want:    "",
@@ -329,7 +275,7 @@ func TestParseShellName_Cmdline(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := parseShellName(tt.cmdline)
+			got := shellFromCmdline(tt.cmdline)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -366,12 +312,9 @@ func TestGetBinaryPath_Fallback(t *testing.T) {
 
 func TestDetectShell_ParentProcessDetection(t *testing.T) {
 	// This test verifies that detectShellFromParentProcess is called
-	// Clear DIRVANA_SHELL, SHELL, and version variables to force parent process detection
+	// Clear DIRVANA_SHELL and SHELL to force parent process detection
 	_ = os.Unsetenv("DIRVANA_SHELL")
 	_ = os.Unsetenv("SHELL")
-	_ = os.Unsetenv("FISH_VERSION")
-	_ = os.Unsetenv("ZSH_VERSION")
-	_ = os.Unsetenv("BASH_VERSION")
 
 	// Call DetectShell with auto
 	shell := Detect("auto")
@@ -398,4 +341,27 @@ func TestGenerateHookCode_ContainsBinaryPath(t *testing.T) {
 			assert.True(t, containsPath, "Hook code should contain binary path reference")
 		})
 	}
+}
+
+// A package manager's link survives upgrades, the versioned file behind it
+// does not: what dirvana was started by is what the hook must call
+func TestBinaryPath_KeepsTheLinkItWasStartedBy(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Cellar", "dirvana", "1.0", "dirvana")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	require.NoError(t, os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755))
+	bin := filepath.Join(root, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	link := filepath.Join(bin, "dirvana")
+	require.NoError(t, os.Symlink(target, link))
+
+	assert.Equal(t, link, binaryPath(link, target), "started by its path")
+
+	t.Setenv("PATH", bin)
+	assert.Equal(t, link, binaryPath("dirvana", target), "started through $PATH")
+
+	other := filepath.Join(root, "other")
+	require.NoError(t, os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755))
+	assert.Equal(t, target, binaryPath(other, target), "a name that is not the running file is not trusted")
+	assert.Equal(t, target, binaryPath("not-on-path", target))
 }

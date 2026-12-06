@@ -28,8 +28,13 @@ func newHookCmd() *cli.Command {
 				return fmt.Errorf("failed to generate hook code: %w", err)
 			}
 
-			fmt.Println("# Add this to your shell config file:")
-			fmt.Printf("# For %s: add to ~/.%src\n\n", sh, sh)
+			// The file the shell actually reads: ZDOTDIR and XDG_CONFIG_HOME
+			// move it, and fish has no ~/.fishrc
+			rcFile, err := setup.GetRCFilePath(sh)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("# Add this to %s:\n\n", rcFile)
 			fmt.Println(hookCode)
 
 			return nil

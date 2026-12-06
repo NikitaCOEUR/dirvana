@@ -68,17 +68,20 @@ func ColorEnabled() bool { return colorEnabled }
 // better than the environment.
 func SetColorEnabled(enabled bool) { colorEnabled = enabled }
 
-// resolveColor follows the conventions every terminal program is expected to:
-// NO_COLOR wins over everything, a dumb terminal gets nothing, and output that
-// is not a terminal gets plain text so that a pipe stays parseable.
-func resolveColor() bool {
+func resolveColor() bool { return ColorEnabledFor(os.Stdout) }
+
+// ColorEnabledFor follows the conventions every terminal program is expected
+// to, for output going to f: NO_COLOR wins over everything, a dumb terminal
+// gets nothing, and output that is not a terminal gets plain text so that a
+// pipe or a redirection stays parseable.
+func ColorEnabledFor(f *os.File) bool {
 	if _, ok := os.LookupEnv("NO_COLOR"); ok {
 		return false
 	}
 	if os.Getenv("TERM") == "dumb" {
 		return false
 	}
-	return term.IsTerminal(int(os.Stdout.Fd()))
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // Width returns how many terminal cells a string occupies, escape sequences

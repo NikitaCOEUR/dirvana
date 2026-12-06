@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
+
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -319,4 +321,126 @@ func TestMergedShellEnv_NoConfig(t *testing.T) {
 	shellEnv, err := mergedShellEnv(env.Dir, authMgr)
 	require.NoError(t, err)
 	assert.Empty(t, shellEnv)
+}
+
+// The consent covers the commands a directory actually runs, which in a
+// subdirectory without a config of its own are the parent's: entering such a
+// subdirectory directly must not run them unasked.
+func TestExport_ShellConsentFollowsTheConfigIntoSubdirectories(t *testing.T) {
+	// Keep the user's own global config out of the merged commands
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	const evil = "env:\n  EVIL:\n    sh: echo pwned\n"
+
+	exportFrom := func(t *testing.T, env *testEnv) (out, prompt string) {
+		t.Helper()
+		prompt = captureStderr(t, func() {
+			out = captureStdout(t, func() {
+				require.NoError(t, Export(env.exportParams("")))
+			})
+		})
+		return out, prompt
+	}
+
+	t.Run("a subdirectory entered directly asks", func(t *testing.T) {
+		env := newTestEnv(t)
+		env.writeConfig(t, evil)
+		env.allow(t)
+		sub := filepath.Join(env.Dir, "sub")
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		chdir(t, sub)
+		answerPrompt(t, "y")
+
+		_, prompt := exportFrom(t, env)
+		assert.Contains(t, prompt, "EVIL: echo pwned")
+
+		// Recorded on the config's directory, so the project and all its
+		// subdirectories share it
+		authMgr, err := auth.New(env.AuthPath)
+		require.NoError(t, err)
+		assert.False(t, authMgr.RequiresShellApproval(env.Dir, map[string]string{"EVIL": "echo pwned"}))
+	})
+
+	t.Run("a consent given on the project holds in its subdirectories", func(t *testing.T) {
+		env := newTestEnv(t)
+		env.writeConfig(t, evil)
+		captureStdout(t, func() {
+			require.NoError(t, AllowWithParams(AllowParams{
+				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
+			}))
+		})
+		sub := filepath.Join(env.Dir, "sub")
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		chdir(t, sub)
+		answerPrompt(t, "n")
+
+		out, prompt := exportFrom(t, env)
+		assert.NotContains(t, prompt, "dynamic shell commands")
+		assert.Contains(t, out, "echo pwned")
+	})
+
+	t.Run("a changed command asks again from a subdirectory", func(t *testing.T) {
+		env := newTestEnv(t)
+		env.writeConfig(t, evil)
+		captureStdout(t, func() {
+			require.NoError(t, AllowWithParams(AllowParams{
+				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
+			}))
+		})
+		// What a git pull does behind the user's back
+		env.writeConfig(t, "env:\n  EVIL:\n    sh: echo changed\n")
+		sub := filepath.Join(env.Dir, "sub")
+		require.NoError(t, os.MkdirAll(sub, 0o755))
+		chdir(t, sub)
+		answerPrompt(t, "y")
+
+		_, prompt := exportFrom(t, env)
+		assert.Contains(t, prompt, "EVIL: echo changed")
+	})
+}
+
+func TestHandleShellApproval_RecordsOnTheConfigDirectory(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "env:\n  USER_NAME:\n    sh: whoami\n")
+	env.allow(t)
+	sub := filepath.Join(env.Dir, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	// Allowing a subdirectory settles the commands it inherits, where the
+	// export gate will look for the consent
+	authMgr, err := auth.New(env.AuthPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(sub))
+	captureStdout(t, func() {
+		require.NoError(t, handleShellApproval(sub, authMgr, true, testLogger()))
+	})
+	assert.False(t, authMgr.RequiresShellApproval(env.Dir, map[string]string{"USER_NAME": "whoami"}))
+}
+
+func TestExport_DecliningShellCommandsKeepsTheRestOfTheExport(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+
+	prev := filepath.Join(env.Root, "prev")
+	env.writeConfigIn(t, prev, "aliases:\n  prevalias: echo prev\n")
+	env.allowDir(t, prev)
+	session := newShellSession(t, env)
+	session.cd(t, prev)
+
+	env.writeConfig(t, "aliases:\n  ll: ls -la\nenv:\n  EVIL:\n    sh: echo pwned\n")
+	env.allow(t)
+	answerPrompt(t, "n")
+
+	var out string
+	prompt := captureStderr(t, func() {
+		// A failing export leaves the hook nothing to eval and the move
+		// unrecorded
+		out = session.cd(t, env.Dir)
+	})
+
+	assert.Contains(t, prompt, "not approved")
+	assert.Contains(t, out, "prevalias", "the directory being left must still be cleaned up")
+	assert.Contains(t, out, shell.BinaryPath()+" exec ll")
+	assert.NotContains(t, out, "echo pwned")
 }

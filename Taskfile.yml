@@ -14,7 +14,6 @@ vars:
   # Single source of truth for the Go version: go.mod
   GO_VERSION:
     sh: awk '/^go /{print $2}' go.mod
-  TEST_SHELL: "bash"
   IMAGE_TEST_COMPLETION: "dirvana-completion-test"
 
 tasks:
@@ -98,7 +97,7 @@ tasks:
     desc: Run integration tests for Bash only
     cmds:
       - echo "Running Bash integration tests..."
-      - docker build -t dirvana-test-bash -f tests/integration/shells/Dockerfile.bash .
+      - docker build --build-arg GO_VERSION={{.GO_VERSION}} -t dirvana-test-bash -f tests/integration/shells/Dockerfile.bash .
       - docker run --rm dirvana-test-bash
       - docker rmi dirvana-test-bash
 
@@ -106,7 +105,7 @@ tasks:
     desc: Run integration tests for Zsh only
     cmds:
       - echo "Running Zsh integration tests..."
-      - docker build -t dirvana-test-zsh -f tests/integration/shells/Dockerfile.zsh .
+      - docker build --build-arg GO_VERSION={{.GO_VERSION}} -t dirvana-test-zsh -f tests/integration/shells/Dockerfile.zsh .
       - docker run --rm dirvana-test-zsh
       - docker rmi dirvana-test-zsh
 
@@ -114,7 +113,7 @@ tasks:
     desc: Run integration tests for Fish only
     cmds:
       - echo "Running Fish integration tests..."
-      - docker build -t dirvana-test-fish -f tests/integration/shells/Dockerfile.fish .
+      - docker build --build-arg GO_VERSION={{.GO_VERSION}} -t dirvana-test-fish -f tests/integration/shells/Dockerfile.fish .
       - docker run --rm dirvana-test-fish
       - docker rmi dirvana-test-fish
 

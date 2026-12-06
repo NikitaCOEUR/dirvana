@@ -1,20 +1,15 @@
 package config
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
-	"github.com/knadh/koanf/parsers/toml/v2"
-	"github.com/santhosh-tekuri/jsonschema/v6"
-	"golang.org/x/text/language"
-	"golang.org/x/text/message"
-	"gopkg.in/yaml.v3"
+	"github.com/kaptinlin/jsonschema"
 )
 
 //go:embed schema.json
@@ -27,62 +22,25 @@ func GetSchemaJSON() string {
 
 // compiledSchema compiles the embedded schema once
 var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(schemaJSON))
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse embedded schema: %w", err)
-	}
-
-	compiler := jsonschema.NewCompiler()
-	if err := compiler.AddResource("dirvana.schema.json", doc); err != nil {
-		return nil, fmt.Errorf("failed to load embedded schema: %w", err)
-	}
-	return compiler.Compile("dirvana.schema.json")
+	return jsonschema.NewCompiler().Compile([]byte(schemaJSON))
 })
 
 // ValidateWithSchema validates a config file against the JSON Schema
 func ValidateWithSchema(path string, content []byte) (*ValidationResult, error) {
-	result := &ValidationResult{
-		Valid:  true,
-		Errors: []ValidationError{},
+	result := &ValidationResult{Valid: true, Errors: []ValidationError{}}
+
+	parser, format, err := parserFor(path)
+	if err != nil {
+		return nil, err
 	}
-
-	// Determine file format and convert to JSON-compatible structure.
-	// All formats are parsed into a generic map so the schema sees the
-	// document as written, not a round-trip through typed config structs.
-	var data interface{}
-
-	switch filepath.Ext(path) {
-	case ".yml", ".yaml":
-		if err := yaml.Unmarshal(content, &data); err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid YAML syntax: %v", err),
-			})
-			return result, nil
-		}
-	case ".json":
-		if err := json.Unmarshal(content, &data); err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid JSON syntax: %v", err),
-			})
-			return result, nil
-		}
-	case ".toml":
-		parsed, err := toml.Parser().Unmarshal(content)
-		if err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid TOML syntax: %v", err),
-			})
-			return result, nil
-		}
-		data = parsed
-	default:
-		return nil, fmt.Errorf("unsupported file format")
+	data, err := parser.Unmarshal(content)
+	if err != nil {
+		result.Valid = false
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   "syntax",
+			Message: fmt.Sprintf("Invalid %s syntax: %v", format, err),
+		})
+		return result, nil
 	}
 
 	schema, err := compiledSchema()
@@ -90,44 +48,100 @@ func ValidateWithSchema(path string, content []byte) (*ValidationResult, error) 
 		return nil, fmt.Errorf("schema validation error: %w", err)
 	}
 
-	// Round-trip through JSON so YAML/TOML values (e.g. int vs float64)
-	// take the shapes the validator expects
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to normalize document: %w", err)
 	}
-	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
-	if err != nil {
+	var instance any
+	if err := json.Unmarshal(raw, &instance); err != nil {
 		return nil, fmt.Errorf("failed to normalize document: %w", err)
 	}
 
-	if err := schema.Validate(instance); err != nil {
-		var verr *jsonschema.ValidationError
-		if !errors.As(err, &verr) {
-			return nil, fmt.Errorf("schema validation error: %w", err)
-		}
+	if r := schema.Validate(instance); !r.IsValid() {
 		result.Valid = false
-		appendValidationErrors(verr, result)
+		appendValidationErrors(r, "", instance, result)
 	}
-
 	return result, nil
 }
 
-// errorPrinter renders schema validation messages
-var errorPrinter = message.NewPrinter(language.English)
+// appendValidationErrors flattens the evaluation tree into ValidationErrors.
+// Each level holds its location relative to its parent, and value is the
+// part of the document at that level.
+//
+// A keyword whose failing details are reported below only summarises them
+// ("Value does not match the oneOf schema") and is left out. And a branch
+// about a property the document does not have is skipped: the library
+// evaluates a missing required property as null, which would add a
+// "Value is null" next to the "Required property is missing" kept here.
+func appendValidationErrors(r *jsonschema.EvaluationResult, at string, value any, result *ValidationResult) {
+	at += r.InstanceLocation
+	summarised := map[string]bool{}
+	for _, d := range r.Details {
+		if d.IsValid() {
+			continue
+		}
+		// The keyword summarises this detail even when it is skipped below
+		keyword := detailKeyword(d.EvaluationPath)
+		summarised[keyword] = true
+		if strings.HasSuffix(keyword, "Properties") {
+			// patternProperties and additionalProperties report under
+			// "properties"
+			summarised["properties"] = true
+		}
+		child, present := childValue(value, d.InstanceLocation)
+		if !present {
+			continue
+		}
+		appendValidationErrors(d, at, child, result)
+	}
 
-// appendValidationErrors flattens the validation error tree into
-// ValidationErrors, keeping only the leaf causes (the actual violations)
-func appendValidationErrors(verr *jsonschema.ValidationError, result *ValidationResult) {
-	if len(verr.Causes) == 0 {
-		field := "/" + strings.Join(verr.InstanceLocation, "/")
+	field := at
+	if field == "" {
+		field = "/"
+	}
+	keywords := make([]string, 0, len(r.Errors))
+	for k := range r.Errors {
+		if !summarised[k] {
+			keywords = append(keywords, k)
+		}
+	}
+	sort.Strings(keywords)
+	for _, k := range keywords {
 		result.Errors = append(result.Errors, ValidationError{
 			Field:   field,
-			Message: fmt.Sprintf("%s: %s", field, verr.ErrorKind.LocalizedString(errorPrinter)),
+			Message: fmt.Sprintf("%s: %s", field, r.Errors[k].Error()),
 		})
-		return
 	}
-	for _, cause := range verr.Causes {
-		appendValidationErrors(cause, result)
+}
+
+// detailKeyword names the keyword a detail was evaluated under: the first
+// segment of its evaluation path ("/oneOf/1" -> "oneOf"), "$ref" for the
+// referenced schema, which has no segment of its own
+func detailKeyword(evaluationPath string) string {
+	segment, _, _ := strings.Cut(strings.TrimPrefix(evaluationPath, "/"), "/")
+	if segment == "" {
+		return "$ref"
 	}
+	return segment
+}
+
+// childValue follows one location step ("/name", or "" for the same value)
+// into value, reporting whether the document has it
+func childValue(value any, location string) (any, bool) {
+	if location == "" {
+		return value, true
+	}
+	name := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(location, "/"), "~1", "/"), "~0", "~")
+	switch v := value.(type) {
+	case map[string]any:
+		child, ok := v[name]
+		return child, ok
+	case []any:
+		i, err := strconv.Atoi(name)
+		if err != nil || i < 0 || i >= len(v) {
+			return nil, false
+		}
+		return v[i], true
+	}
+	return nil, false
 }

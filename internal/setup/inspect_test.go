@@ -222,3 +222,18 @@ func TestInspectHook_UnreadableHookFile(t *testing.T) {
 	assert.True(t, state.Installed)
 	assert.True(t, state.Outdated)
 }
+
+func TestInspectHook_QuotedBinaryPath(t *testing.T) {
+	for _, sh := range []string{"bash", "zsh", "fish"} {
+		t.Run(sh, func(t *testing.T) {
+			// A path the hook has to quote, a quote of its own included
+			binary := "/opt/My Tools/it's/dirvana"
+			installed, err := shell.GenerateHookCode(sh, binary)
+			require.NoError(t, err)
+
+			path, matches := matchHook(sh, installed)
+			assert.True(t, matches)
+			assert.Equal(t, binary, path)
+		})
+	}
+}

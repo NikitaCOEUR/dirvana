@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -49,6 +50,16 @@ type execveCall struct {
 // command returns what the shell was asked to run
 func (c *execveCall) command() string {
 	return strings.Join(c.argv, " ")
+}
+
+// script returns the argument the shell was given to -c
+func (c *execveCall) script() string {
+	for i, arg := range c.argv[:len(c.argv)-1] {
+		if arg == "-c" {
+			return c.argv[i+1]
+		}
+	}
+	return ""
 }
 
 func TestExec_NoContext(t *testing.T) {
@@ -108,9 +119,28 @@ func TestExec_RunsFunctionBody(t *testing.T) {
 	_ = Exec(env.execParams("greet", "world"))
 
 	require.True(t, call.called)
-	// The function body is passed to the shell, marker prefix included
-	assert.Contains(t, call.command(), "echo hello $1")
-	assert.Contains(t, call.command(), "world")
+	// The body runs as the script itself, with the arguments as its
+	// positional parameters - not appended to it, which would print
+	// "hello world world"
+	assert.Equal(t, "echo hello $1\n", call.script())
+	assert.Equal(t, "world", call.argv[len(call.argv)-1])
+}
+
+func TestExec_FunctionRunsInRealShell(t *testing.T) {
+	// The body is bash syntax; without this the shell dirvana runs under
+	// would decide which one is used
+	t.Setenv("DIRVANA_SHELL", "bash")
+	env := newTestEnv(t)
+	env.writeConfig(t, "functions:\n  greet: |\n    echo hello $1\n")
+	env.allow(t)
+
+	call := stubExecve(t)
+	_ = Exec(env.execParams("greet", "world"))
+	require.True(t, call.called)
+
+	out, err := exec.Command(call.argv0, call.argv[1:]...).Output()
+	require.NoError(t, err)
+	assert.Equal(t, "hello world\n", string(out))
 }
 
 func TestExec_Conditions(t *testing.T) {
@@ -147,7 +177,7 @@ func TestExec_Conditions(t *testing.T) {
 		assert.Contains(t, call.command(), "condition-missing")
 	})
 
-	t.Run("unmet without else keeps the main command", func(t *testing.T) {
+	t.Run("unmet without else refuses to run", func(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, `aliases:
   cond:
@@ -158,13 +188,16 @@ func TestExec_Conditions(t *testing.T) {
 		env.allow(t)
 
 		call := stubExecve(t)
-		_ = Exec(env.execParams("cond"))
+		err := Exec(env.execParams("cond"))
 
-		require.True(t, call.called)
-		assert.Contains(t, call.command(), "condition-met")
+		// The condition guards the command: it must not run anyway
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "condition not met for alias 'cond'")
+		assert.Contains(t, err.Error(), "DIRVANA_TEST_UNSET_VAR", "the error must say which condition failed")
+		assert.False(t, call.called)
 	})
 
-	t.Run("unparsable falls back to the main command", func(t *testing.T) {
+	t.Run("unparsable refuses to run", func(t *testing.T) {
 		env := newTestEnv(t)
 		// Mixing an atomic condition with a composite one is rejected by
 		// the condition parser
@@ -179,10 +212,11 @@ func TestExec_Conditions(t *testing.T) {
 		env.allow(t)
 
 		call := stubExecve(t)
-		_ = Exec(env.execParams("cond"))
+		err := Exec(env.execParams("cond"))
 
-		require.True(t, call.called)
-		assert.Contains(t, call.command(), "main")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid condition for alias 'cond'")
+		assert.False(t, call.called)
 	})
 }
 

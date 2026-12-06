@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -131,7 +133,8 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	}
 
 	// FAST PATH: check cache TTL before loading heavy components (auth, config)
-	if entry, found := cacheStore.Get(dir); found && entryValidFast(entry) {
+	entry, found := cacheStore.Get(dir)
+	if found && entryValidFast(entry) {
 		trace.Log(ctx, "cache", "hit-fast")
 		return NewContext(entry.MergedAliases, entry.MergedFunctions), nil
 	}
@@ -143,10 +146,10 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	}
 	loader := config.New()
 
-	if entry, found := cacheStore.Get(dir); found {
+	if found {
 		var valid bool
-		trace.WithRegion(ctx, "validateEntry", func() {
-			valid = validateEntry(entry, dir, loader, authMgr)
+		trace.WithRegion(ctx, "EntryUpToDate", func() {
+			valid = EntryUpToDate(entry, dir, loader, authMgr)
 		})
 		if valid {
 			trace.Log(ctx, "cache", "hit-validated")
@@ -171,41 +174,52 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	c := NewContext(merged.GetAliases(), merged.Functions)
 
 	// Write the refreshed snapshot back so the next exec/completion hits
-	// the fast path, preserving any cleanup bookkeeping written by export.
-	e.writeBack(cacheStore, loader, authMgr, dir, c)
+	// the fast path
+	e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
 
 	return c, nil
 }
 
-// writeBack refreshes the cached merged snapshot for dir
-func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context) {
-	chain := ActiveConfigChain(dir, authMgr, loader)
-	hierarchyHash, hierarchyPaths, err := HierarchyHash(chain, loader)
-	if err != nil || hierarchyHash == "" {
-		return
+// StoreMerged caches the merged snapshot of dir, unless the cache already
+// holds it: the same hierarchy hash under the same version is the same
+// snapshot, and every write rewrites the whole cache file. Without a
+// hierarchy hash nothing could tell the entry is stale, so nothing is stored.
+func StoreMerged(cacheStore *cache.Cache, dir, hierarchyHash string, c *Context, localOnly bool) error {
+	if hierarchyHash == "" {
+		return nil
 	}
-
-	entry := &cache.Entry{
+	// The content is compared too: the same files can expand to other
+	// values, through a template reading the environment ({{ env "FOO" }})
+	if old, found := cacheStore.Get(dir); found &&
+		old.Version == version.Version &&
+		old.HierarchyHash == hierarchyHash &&
+		old.LocalOnly == localOnly &&
+		old.MergedAliases != nil &&
+		reflect.DeepEqual(old.MergedAliases, c.Aliases) &&
+		reflect.DeepEqual(old.MergedFunctions, c.Functions) {
+		return nil
+	}
+	return cacheStore.Set(&cache.Entry{
 		Path:            dir,
-		Hash:            hierarchyHash,
 		Timestamp:       time.Now(),
 		Version:         version.Version,
+		LocalOnly:       localOnly,
 		MergedAliases:   c.Aliases,
 		MergedFunctions: c.Functions,
 		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
-	}
+	})
+}
 
-	// Preserve the cleanup bookkeeping maintained by export
-	if old, found := cacheStore.Get(dir); found {
-		entry.Aliases = old.Aliases
-		entry.Functions = old.Functions
-		entry.EnvVars = old.EnvVars
-		entry.LocalOnly = old.LocalOnly
+// writeBack refreshes the cached merged snapshot for dir
+func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context, localOnly bool) {
+	chain := ActiveConfigChain(dir, authMgr, loader)
+	hierarchyHash, err := HierarchyHash(chain, loader)
+	if err != nil {
+		return
 	}
 
 	// Best effort: a failed write only costs the next call a slow path
-	_ = cacheStore.Set(entry)
+	_ = StoreMerged(cacheStore, dir, hierarchyHash, c, localOnly)
 }
 
 // entryValidFast performs quick validation without file I/O:
@@ -217,15 +231,16 @@ func entryValidFast(entry *cache.Entry) bool {
 		time.Since(entry.Timestamp) < cacheValidationTTL
 }
 
-// validateEntry checks an expired entry against the config files on disk:
-// the entry stays valid while the hierarchy hash matches
-func validateEntry(entry *cache.Entry, dir string, loader *config.Loader, authMgr *auth.Auth) bool {
+// EntryUpToDate checks an entry against the config files on disk: it stays
+// valid while the hierarchy hash matches. Everything that reports on the
+// cache must ask this, so it agrees with what export and exec will serve.
+func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMgr *auth.Auth) bool {
 	if entry.Version != version.Version || entry.MergedAliases == nil || entry.HierarchyHash == "" {
 		return false
 	}
 
 	activeChain := ActiveConfigChain(dir, authMgr, loader)
-	currentHash, _, err := HierarchyHash(activeChain, loader)
+	currentHash, err := HierarchyHash(activeChain, loader)
 	if err != nil {
 		return false
 	}
@@ -233,27 +248,34 @@ func validateEntry(entry *cache.Entry, dir string, loader *config.Loader, authMg
 	return currentHash == entry.HierarchyHash
 }
 
-// HierarchyHash computes a composite hash from all configs in the chain.
-// Returns the colon-joined per-file hashes and the config file paths,
-// making the result sensitive to changes in any file of the hierarchy.
-func HierarchyHash(configDirs []string, loader *config.Loader) (string, []string, error) {
-	var hashes []string
-	var paths []string
-
+// HierarchyHash computes a composite hash from the global config and all
+// configs in the chain: the colon-joined per-file hashes, sensitive to
+// changes in any file the merged context can come from.
+//
+// The global config is hashed whether or not the chain opts out of it with
+// ignore_global: telling would mean loading every config of the chain, and
+// an opted-out project only pays a needless rebuild when global changes.
+func HierarchyHash(configDirs []string, loader *config.Loader) (string, error) {
+	configPaths := make([]string, 0, len(configDirs)+1)
+	if globalPath, err := config.GetGlobalConfigPath(); err == nil {
+		if _, err := os.Stat(globalPath); err == nil {
+			configPaths = append(configPaths, globalPath)
+		}
+	}
 	for _, configDir := range configDirs {
-		configPath := config.FindConfigInDir(configDir)
-		if configPath == "" {
-			continue
+		if configPath := config.FindConfigInDir(configDir); configPath != "" {
+			configPaths = append(configPaths, configPath)
 		}
-
-		hash, err := loader.Hash(configPath)
-		if err != nil {
-			return "", nil, fmt.Errorf("failed to hash %s: %w", configPath, err)
-		}
-
-		hashes = append(hashes, hash)
-		paths = append(paths, configPath)
 	}
 
-	return strings.Join(hashes, ":"), paths, nil
+	hashes := make([]string, 0, len(configPaths))
+	for _, configPath := range configPaths {
+		hash, err := loader.Hash(configPath)
+		if err != nil {
+			return "", fmt.Errorf("failed to hash %s: %w", configPath, err)
+		}
+		hashes = append(hashes, hash)
+	}
+
+	return strings.Join(hashes, ":"), nil
 }

@@ -117,22 +117,18 @@ func TestHierarchyHash(t *testing.T) {
 
 	// Test: compute hash for hierarchy
 	configDirs := []string{rootDir, childDir}
-	hierarchyHash, paths, err := HierarchyHash(configDirs, loader)
+	hierarchyHash, err := HierarchyHash(configDirs, loader)
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, hierarchyHash)
-	assert.Len(t, paths, 2)
-	assert.Equal(t, rootConfigPath, paths[0])
-	assert.Equal(t, childConfigPath, paths[1])
 
 	// Hash should be in format "hash1:hash2"
 	assert.Contains(t, hierarchyHash, ":")
 
 	// Test: same hierarchy should produce same hash
-	hierarchyHash2, paths2, err := HierarchyHash(configDirs, loader)
+	hierarchyHash2, err := HierarchyHash(configDirs, loader)
 	require.NoError(t, err)
 	assert.Equal(t, hierarchyHash, hierarchyHash2)
-	assert.Equal(t, paths, paths2)
 
 	// Test: change a config file, hash should change
 	modifiedChildConfig := `aliases:
@@ -140,7 +136,7 @@ func TestHierarchyHash(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(childConfigPath, []byte(modifiedChildConfig), 0o644))
 
-	hierarchyHash3, _, err := HierarchyHash(configDirs, loader)
+	hierarchyHash3, err := HierarchyHash(configDirs, loader)
 	require.NoError(t, err)
 	assert.NotEqual(t, hierarchyHash, hierarchyHash3, "Hash should change when config changes")
 }
@@ -148,11 +144,10 @@ func TestHierarchyHash(t *testing.T) {
 func TestHierarchyHash_EmptyHierarchy(t *testing.T) {
 	loader := config.New()
 
-	hierarchyHash, paths, err := HierarchyHash([]string{}, loader)
+	hierarchyHash, err := HierarchyHash([]string{}, loader)
 
 	require.NoError(t, err)
 	assert.Empty(t, hierarchyHash)
-	assert.Empty(t, paths)
 }
 
 func TestHierarchyHash_NoConfigFiles(t *testing.T) {
@@ -168,11 +163,10 @@ func TestHierarchyHash_NoConfigFiles(t *testing.T) {
 	loader := config.New()
 
 	// Should not error, just return empty
-	hierarchyHash, paths, err := HierarchyHash([]string{dir1, dir2}, loader)
+	hierarchyHash, err := HierarchyHash([]string{dir1, dir2}, loader)
 
 	require.NoError(t, err)
 	assert.Empty(t, hierarchyHash)
-	assert.Empty(t, paths)
 }
 
 func TestHierarchyHash_SingleConfig(t *testing.T) {
@@ -184,12 +178,10 @@ func TestHierarchyHash_SingleConfig(t *testing.T) {
 
 	loader := config.New()
 
-	hierarchyHash, paths, err := HierarchyHash([]string{tmpDir}, loader)
+	hierarchyHash, err := HierarchyHash([]string{tmpDir}, loader)
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, hierarchyHash)
-	assert.Len(t, paths, 1)
-	assert.Equal(t, configPath, paths[0])
 
 	// Hash should NOT contain ":" for single config
 	assert.NotContains(t, hierarchyHash, ":")
@@ -212,21 +204,19 @@ func TestValidateEntry_Valid(t *testing.T) {
 
 	loader := config.New()
 
-	hierarchyHash, hierarchyPaths, err := HierarchyHash([]string{configDir}, loader)
+	hierarchyHash, err := HierarchyHash([]string{configDir}, loader)
 	require.NoError(t, err)
 
 	entry := &cache.Entry{
 		Path:            configDir,
-		Hash:            hierarchyHash,
 		Version:         version.Version,
 		Timestamp:       time.Now(),
 		MergedAliases:   map[string]config.AliasConfig{"test": {Command: "echo test"}},
 		MergedFunctions: map[string]string{},
 		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
 	}
 
-	assert.True(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.True(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_InvalidVersion(t *testing.T) {
@@ -248,7 +238,7 @@ func TestValidateEntry_InvalidVersion(t *testing.T) {
 		HierarchyHash:   "somehash",
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NoMergedSnapshot(t *testing.T) {
@@ -270,7 +260,7 @@ func TestValidateEntry_NoMergedSnapshot(t *testing.T) {
 		HierarchyHash: "somehash",
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NoHierarchyHash(t *testing.T) {
@@ -292,7 +282,7 @@ func TestValidateEntry_NoHierarchyHash(t *testing.T) {
 		HierarchyHash:   "", // Missing hierarchy hash
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_HierarchyChanged(t *testing.T) {
@@ -312,18 +302,16 @@ func TestValidateEntry_HierarchyChanged(t *testing.T) {
 
 	loader := config.New()
 
-	hierarchyHash, hierarchyPaths, err := HierarchyHash([]string{configDir}, loader)
+	hierarchyHash, err := HierarchyHash([]string{configDir}, loader)
 	require.NoError(t, err)
 
 	entry := &cache.Entry{
 		Path:            configDir,
-		Hash:            hierarchyHash,
 		Version:         version.Version,
 		Timestamp:       time.Now(),
 		MergedAliases:   map[string]config.AliasConfig{"test": {Command: "echo test"}},
 		MergedFunctions: map[string]string{},
 		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
 	}
 
 	// Modify config file (this will change the hash)
@@ -332,7 +320,7 @@ func TestValidateEntry_HierarchyChanged(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(modifiedConfig), 0o644))
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NewConfigAdded(t *testing.T) {
@@ -355,7 +343,7 @@ func TestValidateEntry_NewConfigAdded(t *testing.T) {
 
 	loader := config.New()
 
-	hierarchyHash, hierarchyPaths, err := HierarchyHash([]string{childDir}, loader)
+	hierarchyHash, err := HierarchyHash([]string{childDir}, loader)
 	require.NoError(t, err)
 
 	entry := &cache.Entry{
@@ -364,7 +352,6 @@ func TestValidateEntry_NewConfigAdded(t *testing.T) {
 		MergedAliases:   map[string]config.AliasConfig{"child": {Command: "echo child"}},
 		MergedFunctions: map[string]string{},
 		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
 	}
 
 	// Add parent config (changes hierarchy)
@@ -376,7 +363,7 @@ func TestValidateEntry_NewConfigAdded(t *testing.T) {
 
 	// Now the hierarchy includes both root and child:
 	// the entry must be invalid because the hierarchy changed
-	assert.False(t, validateEntry(entry, childDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, childDir, loader, authMgr))
 }
 
 func TestEngine_Load_FastPathAndInvalidation(t *testing.T) {
@@ -543,7 +530,46 @@ func TestHierarchyHash_UnreadableConfig(t *testing.T) {
 	// A directory named like a config file cannot be hashed
 	require.NoError(t, os.MkdirAll(filepath.Join(projectDir, ".dirvana.yml"), 0o755))
 
-	_, _, err := HierarchyHash([]string{projectDir}, config.New())
+	_, err := HierarchyHash([]string{projectDir}, config.New())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to hash")
+}
+
+func TestEngine_Load_SeesGlobalConfigEditsAfterTTL(t *testing.T) {
+	tmpDir := t.TempDir()
+	xdg := filepath.Join(tmpDir, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	globalPath, err := config.GetGlobalConfigPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(globalPath), 0o755))
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo one\n"), 0o644))
+
+	cachePath := filepath.Join(tmpDir, "cache.json")
+	authPath := filepath.Join(tmpDir, "auth.json")
+	projectDir := filepath.Join(tmpDir, "project")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, ".dirvana.yml"), []byte(testAliasConfig), 0o644))
+
+	authMgr, err := auth.New(authPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(projectDir))
+
+	engine := NewEngine(cachePath, authPath)
+	ctx1, err := engine.Load(projectDir)
+	require.NoError(t, err)
+	assert.Equal(t, "echo one", ctx1.Aliases["g"].Command)
+
+	// Edit the global config only, then expire the TTL
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo two\n"), 0o644))
+	cacheStore, err := cache.New(cachePath)
+	require.NoError(t, err)
+	entry, found := cacheStore.Get(projectDir)
+	require.True(t, found)
+	entry.Timestamp = time.Now().Add(-2 * cacheValidationTTL)
+	require.NoError(t, cacheStore.Set(entry))
+
+	ctx2, err := engine.Load(projectDir)
+	require.NoError(t, err)
+	assert.Equal(t, "echo two", ctx2.Aliases["g"].Command,
+		"a global config edit must be seen once the TTL expired, not on the next cd")
 }

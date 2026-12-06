@@ -60,9 +60,16 @@ func Validate(path string) (*ValidationResult, error) {
 			// Static value - nothing special to validate
 			continue
 		case map[string]interface{}:
+			if val, ok := v["value"].(float64); ok {
+				result.Valid = false
+				result.Errors = append(result.Errors, unquotedEnvValueError(name, val))
+			}
 			// Shell-based env var
 			if sh, ok := v["sh"].(string); ok {
-				if strings.TrimSpace(sh) == "" {
+				// A folded block scalar (sh: >) ends with a newline that is
+				// not part of the command
+				sh = strings.TrimSpace(sh)
+				if sh == "" {
 					result.Valid = false
 					result.Errors = append(result.Errors, ValidationError{
 						Field:   "env/" + name,
@@ -78,6 +85,10 @@ func Validate(path string) (*ValidationResult, error) {
 					})
 				}
 			}
+		case float64:
+			// Load turns integers and booleans into strings, not decimals
+			result.Valid = false
+			result.Errors = append(result.Errors, unquotedEnvValueError(name, v))
 		}
 	}
 
@@ -113,4 +124,13 @@ func Validate(path string) (*ValidationResult, error) {
 	}
 
 	return result, nil
+}
+
+// unquotedEnvValueError reports an env value Load could not turn into the
+// string the user meant (a decimal such as 1.20, which parses as 1.2)
+func unquotedEnvValueError(name string, value float64) ValidationError {
+	return ValidationError{
+		Field:   "env/" + name,
+		Message: fmt.Sprintf("Value %v must be quoted to keep it as written (an unquoted 1.20 reads as 1.2)", value),
+	}
 }

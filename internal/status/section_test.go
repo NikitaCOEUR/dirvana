@@ -1,6 +1,7 @@
 package status
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/setup"
@@ -411,6 +412,24 @@ func TestBuildHeader_BrokenHook(t *testing.T) {
 	assert.Contains(t, texts, "bash, hook broken")
 }
 
+func TestShorten_OnlyWholePathComponents(t *testing.T) {
+	t.Setenv("HOME", "/home/al")
+
+	// Another user whose name starts like this one's
+	assert.Equal(t, "/home/alice/project", shorten("/home/alice/project"))
+	assert.Equal(t, "/home/alé", shorten("/home/alé"))
+	// The same path under another root
+	assert.Equal(t, "/mnt/home/al/x", shorten("/mnt/home/al/x"))
+
+	assert.Equal(t, "~", shorten("/home/al"))
+	assert.Equal(t, "cd ~ && ls", shorten("cd /home/al && ls"))
+	assert.Equal(t, "PATH=~/bin:~/.local/bin", shorten("PATH=/home/al/bin:/home/al/.local/bin"))
+	assert.Equal(t, "cat '~/notes' /home/alice", shorten("cat '/home/al/notes' /home/alice"))
+
+	t.Setenv("HOME", "/home/al/")
+	assert.Equal(t, "~/x", shorten("/home/al/x"))
+}
+
 func TestShorten_WithoutAUsableHome(t *testing.T) {
 	// A home of "/" would turn every absolute path into a bare "~"
 	t.Setenv("HOME", "/")
@@ -418,4 +437,17 @@ func TestShorten_WithoutAUsableHome(t *testing.T) {
 
 	t.Setenv("HOME", "")
 	assert.Equal(t, "/etc/hosts", shorten("/etc/hosts"))
+}
+
+// The fix names where the installer writes now, not an old location the
+// outdated hook was found at
+func TestHookFixRow_NamesWhereSetupWrites(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	xdg := filepath.Join(home, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+
+	data := &Data{Shell: "fish", HookFile: filepath.Join(home, ".config", "dirvana", "hook-fish.sh")}
+	row := hookFixRow(data, "Install")
+	assert.Contains(t, row.Value, filepath.Join("xdg", "dirvana", "hook-fish.sh"))
 }

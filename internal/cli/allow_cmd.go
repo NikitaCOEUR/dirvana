@@ -11,6 +11,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 )
 
@@ -41,14 +42,16 @@ func AllowWithParams(params AllowParams) error {
 		return fmt.Errorf("failed to initialize auth: %w", err)
 	}
 
-	// Check if already allowed - idempotent operation
 	alreadyAllowed, err := authMgr.IsAllowed(params.PathToAllow)
 	if err != nil {
 		return fmt.Errorf("failed to check authorization: %w", err)
 	}
 	if alreadyAllowed {
-		log.Debug().Msg("already authorized: " + params.PathToAllow)
-		return nil
+		// Still settle the sh: commands: rerunning allow is how a declined
+		// or since-changed set gets approved, and what the decline message
+		// tells the user to do
+		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
 	}
 
 	if err := authMgr.Allow(params.PathToAllow); err != nil {
@@ -99,12 +102,17 @@ func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log 
 		log.Debug().Msg("No shell commands found in config hierarchy")
 		return nil
 	}
-	if !authMgr.RequiresShellApproval(path, shellEnv) {
+
+	// Recorded where the export gate looks for it, which is not
+	// necessarily path: allowing a directory without a config of its own
+	// settles the commands of the config above it
+	approvalDir := core.ShellApprovalDir(core.ActiveConfigChain(path, authMgr, config.New()))
+	if !authMgr.RequiresShellApproval(approvalDir, shellEnv) {
 		return nil
 	}
 
 	if autoApprove {
-		if err := authMgr.ApproveShellCommands(path, shellEnv); err != nil {
+		if err := authMgr.ApproveShellCommands(approvalDir, shellEnv); err != nil {
 			return fmt.Errorf("failed to auto-approve shell commands: %w", err)
 		}
 		fmt.Println("✓ Shell commands auto-approved")
@@ -123,7 +131,7 @@ func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log 
 		fmt.Println("   (or rerun with: dirvana allow --auto-approve-shell)")
 		return nil
 	}
-	if err := authMgr.ApproveShellCommands(path, shellEnv); err != nil {
+	if err := authMgr.ApproveShellCommands(approvalDir, shellEnv); err != nil {
 		return fmt.Errorf("failed to approve shell commands: %w", err)
 	}
 	fmt.Println("✓ Shell commands approved")

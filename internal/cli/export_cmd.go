@@ -3,83 +3,28 @@ package cli
 import (
 	"fmt"
 	"os"
-	"time"
 
-	"github.com/NikitaCOEUR/dirvana/internal/auth"
-	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/timing"
-	"github.com/NikitaCOEUR/dirvana/pkg/version"
 )
 
 // ExportParams contains parameters for the Export command
 type ExportParams struct {
-	LogLevel  string
+	LogLevel string
+	// PrevDir is the directory the shell left. Installed hooks pass it, but
+	// it is only logged: what to undo comes from the session state, which
+	// knows what was actually defined.
 	PrevDir   string
 	CachePath string
 	AuthPath  string
 }
 
-// activeChains holds previous and current active config chains
-type activeChains struct {
-	prev    []string
-	current []string
-}
-
-// calculateActiveChains computes active config chains for previous and current directories
-func calculateActiveChains(prevDir, currentDir string, authMgr *auth.Auth, configLoader *config.Loader) activeChains {
-	chains := activeChains{}
-
-	if prevDir != "" && prevDir != currentDir {
-		chains.prev = core.ActiveConfigChain(prevDir, authMgr, configLoader)
-		chains.current = core.ActiveConfigChain(currentDir, authMgr, configLoader)
-	} else {
-		// Same directory or no previous directory
-		chains.current = core.ActiveConfigChain(currentDir, authMgr, configLoader)
-	}
-
-	return chains
-}
-
-// generateCleanupCodeForDirs generates cleanup code for directories that need cleanup
-func generateCleanupCodeForDirs(cleanupDirs []string, cacheStorage *cache.Cache, shellName string, log *logger.Logger) string {
-	var cleanupCode string
-
-	if len(cleanupDirs) == 0 {
-		return cleanupCode
-	}
-
-	// Cleanup each directory individually
-	for _, dir := range cleanupDirs {
-		if entry, found := cacheStorage.Get(dir); found {
-			startTime := time.Now()
-			cleanupCode += shell.GenerateCleanupCode(
-				entry.Aliases,
-				entry.Functions,
-				entry.EnvVars,
-				shellName,
-			)
-			duration := time.Since(startTime)
-
-			log.Debug().
-				Str("cleanup_dir", dir).
-				Dur("cleanup_ms", duration).
-				Int("aliases", len(entry.Aliases)).
-				Int("functions", len(entry.Functions)).
-				Int("env_vars", len(entry.EnvVars)).
-				Msg("Cleaning up config")
-		}
-	}
-
-	return cleanupCode
-}
-
 // detectTargetShell determines the target shell for code generation.
-// Returns "" (generate for all shells) when no shell could actually be
-// detected, instead of silently assuming bash.
+// Returns "" when no shell could actually be detected; the generators then
+// write bash, the syntax the cleanup code uses in that case too.
 func detectTargetShell() string {
 	return shell.DetectRaw("auto")
 }
@@ -111,113 +56,30 @@ func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log
 	}
 }
 
-// loadAndMergeConfigs loads all configs in the active chain and caches them
-// Uses LoadHierarchyWithAuth to properly handle global config, ignore_global, and local_only
-func loadAndMergeConfigs(currentActiveChain []string, comps *components, log *logger.Logger, currentDir string) *config.Config {
-	// Load the full hierarchy with proper global, ignore_global, and local_only handling
-	mergedConfig, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
+// stateFromConfig rebuilds what a session that carries no state was given in
+// prevDir, from the config that applies there. Such a session predates the
+// state, or lost it (env -u, a tool resetting the environment): without
+// this, leaving the project would undo nothing, and coming back would take
+// the project's values for the user's own. No variable gets an original
+// value, since what the shell had before cannot be known any more.
+func stateFromConfig(prevDir string, comps *components) shell.State {
+	if len(core.ActiveConfigChain(prevDir, comps.auth, comps.config)) == 0 {
+		return shell.State{}
+	}
+	cfg, _, err := comps.config.LoadHierarchyWithAuth(prevDir, comps.auth)
 	if err != nil {
-		log.Warn().Err(err).Msg("Failed to load config hierarchy")
-		return nil
+		return shell.State{}
 	}
-
-	// Cache individual configs for cleanup purposes
-	// We iterate through the active chain to cache each config separately
-	for _, configDir := range currentActiveChain {
-		// Find config file in this directory
-		configPath := config.FindConfigInDir(configDir)
-		if configPath == "" {
-			continue
-		}
-
-		// Load this specific config (not hierarchy) for caching
-		cfg, err := comps.config.Load(configPath)
-		if err != nil {
-			log.Warn().Err(err).Str("path", configPath).Msg("Failed to load config")
-			continue
-		}
-
-		// Cache individual config definitions for future cleanup
-		hash, _ := comps.config.Hash(configPath)
-		staticEnv, shellEnv := cfg.GetEnvVars()
-		aliases := cfg.GetAliases()
-		aliasKeys := mapKeys(aliases)
-		functions := mapKeys(cfg.Functions)
-		envVars := mergeTwoKeyLists(staticEnv, shellEnv)
-
-		entry := &cache.Entry{
-			Path:      configDir,
-			Hash:      hash,
-			Timestamp: time.Now(),
-			Version:   version.Version,
-			LocalOnly: cfg.LocalOnly,
-			Aliases:   aliasKeys,
-			Functions: functions,
-			EnvVars:   envVars,
-		}
-
-		if err := comps.cache.Set(entry); err != nil {
-			log.Warn().Err(err).Str("dir", configDir).Msg("Failed to update cache")
-		}
-	}
-
-	return mergedConfig
+	staticEnv, shellEnv := cfg.GetEnvVars()
+	return shell.NextState(shell.State{}, mapKeys(cfg.GetAliases()), mapKeys(cfg.Functions), nil).
+		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
 }
 
-// cacheMergedConfig creates and caches the merged configuration for the current directory
-func cacheMergedConfig(currentDir string, hierarchyHash string, hierarchyPaths []string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
-	if hierarchyHash == "" {
-		return
-	}
-
-	// Check if current directory has a local config file
-	hasLocalConfig := config.HasLocalConfig(currentDir)
-
-	// Only extract cleanup data if this directory has a local config
-	// Directories without local config still get cached for performance (completion/exec),
-	// but without cleanup data since they only inherit configs (nothing new to clean up)
-	var aliasKeys, functions, envVars []string
-	if hasLocalConfig {
-		aliasKeys = mapKeys(dctx.Aliases)
-		functions = mapKeys(dctx.Functions)
-		staticEnv, shellEnv := mergedConfig.GetEnvVars()
-		envVars = mergeTwoKeyLists(staticEnv, shellEnv)
-	}
-
-	mergedEntry := &cache.Entry{
-		Path:            currentDir,
-		Hash:            hierarchyHash,
-		Timestamp:       time.Now(),
-		Version:         version.Version,
-		MergedAliases:   dctx.Aliases,
-		MergedFunctions: dctx.Functions,
-		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
-		// Store cleanup data only for directories with local config
-		// This avoids duplicating cleanup data for inherited configs
-		Aliases:   aliasKeys, // nil if !hasLocalConfig
-		Functions: functions, // nil if !hasLocalConfig
-		EnvVars:   envVars,   // nil if !hasLocalConfig
-	}
-
-	if err := comps.cache.Set(mergedEntry); err != nil {
+// cacheMergedConfig caches the merged configuration of the current directory
+// for the exec and completion hot paths
+func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
+	if err := core.StoreMerged(comps.cache, currentDir, hierarchyHash, dctx, mergedConfig.LocalOnly); err != nil {
 		log.Debug().Err(err).Str("dir", currentDir).Msg("Failed to cache merged config")
-	} else {
-		logEvent := log.Debug().
-			Str("dir", currentDir).
-			Bool("has_local_config", hasLocalConfig).
-			Int("merged_aliases", len(dctx.Aliases)).
-			Int("merged_functions", len(dctx.Functions)).
-			Str("hierarchy_hash", hierarchyHash)
-
-		if hasLocalConfig {
-			logEvent.
-				Int("aliases", len(aliasKeys)).
-				Int("functions", len(functions)).
-				Int("env_vars", len(envVars))
-		}
-
-		logEvent.Msg("Cached merged configuration")
 	}
 }
 
@@ -225,8 +87,7 @@ func cacheMergedConfig(currentDir string, hierarchyHash string, hierarchyPaths [
 func Export(params ExportParams) error {
 	// Check if Dirvana is disabled via environment variable
 	if os.Getenv("DIRVANA_ENABLED") == "false" {
-		// Return empty output (no error) so shell hook succeeds silently
-		fmt.Print("")
+		// No output and no error: the shell hook succeeds silently
 		return nil
 	}
 
@@ -246,46 +107,45 @@ func Export(params ExportParams) error {
 	if err != nil {
 		return err
 	}
+	if err := comps.cache.Discarded(); err != nil {
+		log.Debug().Err(err).Msg("Starting over with an empty cache")
+	}
 	timer.Mark("init")
 
 	// Detect current shell early (for cleanup and shell-specific code generation)
 	targetShell := detectTargetShell()
 
-	// Calculate active config chains for cleanup logic
-	chains := calculateActiveChains(params.PrevDir, currentDir, comps.auth, comps.config)
-	timer.Mark("calc_chains")
+	// What the previous export gave this shell session: the hook runs us
+	// as a child of that shell, which exported it
+	prevState, err := shell.ParseState(os.Getenv(shell.StateVar))
+	if err != nil {
+		log.Debug().Err(err).Msg("Ignoring the session state")
+	}
+	if !prevState.Recorded() && params.PrevDir != "" {
+		prevState = stateFromConfig(params.PrevDir, comps)
+	}
 
-	// Determine what needs cleanup
-	cleanupDirs := core.CalculateCleanup(chains.prev, chains.current)
-	cleanupCode := generateCleanupCodeForDirs(cleanupDirs, comps.cache, targetShell, log)
-	timer.Mark("cleanup")
+	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
+	timer.Mark("calc_chain")
 
 	// Check if current directory has a local config but is not in the
 	// active chain. Must run before the empty-chain early return: the most
 	// common case (nothing authorized yet) is exactly an empty chain.
-	checkUnauthorizedConfig(currentDir, chains.current, log)
+	checkUnauthorizedConfig(currentDir, activeChain, log)
 
-	// If no active configs in current directory, just output cleanup and return
-	if len(chains.current) == 0 {
-		if cleanupCode != "" {
-			fmt.Print(cleanupCode)
-		} else {
-			fmt.Print("") // Output empty string so shell hook doesn't fail
+	var mergedConfig *config.Config
+	if len(activeChain) > 0 {
+		mergedConfig, _, err = comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
+		if err != nil {
+			// The hook discards stderr: a log line alone would leave the
+			// user with aliases gone and no idea why
+			notifyUser("dirvana: " + err.Error() + "\n")
+			log.Debug().Err(err).Msg("Failed to load config hierarchy")
 		}
-		return nil
 	}
-
-	// Load each config in the active chain and cache individual definitions
-	// This now uses LoadHierarchyWithAuth to properly handle global config, ignore_global, and local_only
-	mergedConfig := loadAndMergeConfigs(chains.current, comps, log, currentDir)
-
-	// If no valid configs loaded, output cleanup and return
 	if mergedConfig == nil {
-		if cleanupCode != "" {
-			fmt.Print(cleanupCode)
-		} else {
-			fmt.Print("")
-		}
+		// Nothing applies here: undo whatever the session still has
+		fmt.Print(shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
 		return nil
 	}
 	timer.Mark("load_configs")
@@ -294,59 +154,59 @@ func Export(params ExportParams) error {
 	dctx := core.NewContext(mergedConfig.GetAliases(), mergedConfig.Functions)
 
 	// Compute hierarchy hash from all active config paths
-	hierarchyHash, hierarchyPaths, err := core.HierarchyHash(chains.current, comps.config)
+	hierarchyHash, err := core.HierarchyHash(activeChain, comps.config)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
 	}
 
 	// Cache the merged result for the current directory
-	cacheMergedConfig(currentDir, hierarchyHash, hierarchyPaths, mergedConfig, dctx, comps, log)
+	cacheMergedConfig(currentDir, hierarchyHash, mergedConfig, dctx, comps, log)
 	timer.Mark("cache_merged")
 
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
 	// Shell command approval logic
-	if comps.auth.RequiresShellApproval(currentDir, shellEnv) {
+	approvalDir := core.ShellApprovalDir(activeChain)
+	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
 		// Show shell commands for approval
 		if err := displayShellCommandsForApproval(shellEnv); err != nil {
 			return err
 		}
-		// Prompt user for approval
 		approved, err := promptShellApproval()
-		if err != nil {
-			return err
+		if err != nil || !approved {
+			// Only the commands are withheld. Failing the export instead
+			// would leave the hook with nothing to eval: what the session
+			// had would stay defined, and since the hook does not record
+			// the move, bash would ask again at every prompt
+			notifyUser("⚠️  Shell commands not approved - skipped; you will be asked again on the next cd\n")
+			shellEnv = nil
+		} else {
+			if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
+				return err
+			}
+			notifyUser("\n✓ Shell commands approved and cached\n\n")
 		}
-		if !approved {
-			return fmt.Errorf("shell commands not approved")
-		}
-		// Save approval
-		if err := comps.auth.ApproveShellCommands(currentDir, shellEnv); err != nil {
-			return err
-		}
-
-		notifyUser("\n✓ Shell commands approved and cached\n\n")
 	}
 
 	// Configure shell generator
 	if targetShell != "" {
 		comps.shell.WithShell(targetShell)
 	}
+	comps.shell.WithBinary(shell.BinaryPath())
 
-	// Generate shell code from merged config
-	shellCode := comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
+	// The cleanup comes first and records the new state before anything is
+	// defined: interrupted halfway, the session still knows everything it
+	// may have been given
+	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv))
+	shellCode := shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
 	timer.Mark("generate_shell")
-
-	// Prepend cleanup code if needed
-	if cleanupCode != "" {
-		shellCode = cleanupCode + "\n" + shellCode
-	}
 
 	// Log timing information in debug mode
 	totalDur := timer.Elapsed()
 	log.Debug().
-		Int("active_configs", len(chains.current)).
-		Int("cleanup_configs", len(cleanupDirs)).
+		Int("active_configs", len(activeChain)).
 		Int("aliases", len(dctx.Aliases)).
 		Int("functions", len(dctx.Functions)).
 		Int("static_env", len(staticEnv)).

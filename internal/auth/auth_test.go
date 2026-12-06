@@ -517,3 +517,33 @@ func TestAuth_AllowIsIdempotentAcrossSpellings(t *testing.T) {
 
 	assert.Len(t, a.List(), 1, "one directory, one entry")
 }
+
+func TestAuth_UnreadableFileIsNeverOverwritten(t *testing.T) {
+	for name, content := range map[string]string{
+		"garbage":       "{not json",
+		"other version": `{"_version": 99, "directories": {}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			authPath := filepath.Join(t.TempDir(), "authorized_v2.json")
+			require.NoError(t, os.WriteFile(authPath, []byte(content), 0o600))
+
+			a, err := New(authPath)
+			require.NoError(t, err)
+
+			// Reading fails closed
+			allowed, err := a.IsAllowed("/test/project")
+			require.NoError(t, err)
+			assert.False(t, allowed)
+
+			// Writing would replace whatever the file still holds with the
+			// empty state: refused, with a way out
+			err = a.Allow("/test/project")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), authPath)
+
+			data, err := os.ReadFile(authPath)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(data))
+		})
+	}
+}

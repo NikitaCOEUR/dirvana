@@ -1,12 +1,12 @@
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 # =====================
 # Build variables
 # =====================
-ARG GO_VERSION=1.26.5
+ARG GO_VERSION=1.27.4
 ARG KUBECTL_VERSION=stable
-ARG TERRAFORM_VERSION=1.15.8
-ARG AQUA_VERSION=2.62.3
+ARG TERRAFORM_VERSION=1.17.3
+ARG AQUA_VERSION=2.66.1
 
 # =====================
 # System dependencies
@@ -65,24 +65,29 @@ RUN curl -fsSL \
 # Fish bundles completions for a thousand commands, so every real tool
 # installed above is one fish can complete on its own. This one exists to
 # cover the opposite case - the tool dirvana is actually there for - and
-# it speaks the Cobra __complete protocol, nothing else.
-RUN printf '%s\n' \
-    '#!/usr/bin/env bash' \
-    'if [ "$1" = "__complete" ]; then' \
-    '  shift' \
-    '  if [ $# -le 1 ]; then' \
-    '    printf "alpha\\tThe alpha command\\n"' \
-    '    printf "beta\\tThe beta command\\n"' \
-    '  else' \
-    '    printf "nested-one\\tA nested value\\n"' \
-    '    printf "nested-two\\tAnother nested value\\n"' \
-    '  fi' \
-    '  printf ":4\\n"' \
-    '  exit 0' \
-    'fi' \
-    'echo "Usage: unpackaged-tool [command]"' \
-    > /usr/local/bin/unpackaged-tool \
-    && chmod +x /usr/local/bin/unpackaged-tool
+# it speaks the Cobra __complete protocol, nothing else. It is compiled:
+# dirvana only probes native binaries, never scripts.
+RUN mkdir /tmp/unpackaged-tool && printf '%s\n' \
+    'package main' \
+    'import ("fmt"; "os")' \
+    '// A variable, as in Cobra: a comparison with a constant would be' \
+    '// compiled to immediates and leave no keyword in the binary' \
+    'var completeCmd = "__complete"' \
+    'func main() {' \
+    '    if len(os.Args) < 2 || os.Args[1] != completeCmd {' \
+    '        fmt.Println("Usage: unpackaged-tool [command]")' \
+    '        return' \
+    '    }' \
+    '    if len(os.Args) <= 3 {' \
+    '        fmt.Print("alpha\tThe alpha command\nbeta\tThe beta command\n")' \
+    '    } else {' \
+    '        fmt.Print("nested-one\tA nested value\nnested-two\tAnother nested value\n")' \
+    '    }' \
+    '    fmt.Print(":4\n")' \
+    '}' \
+    > /tmp/unpackaged-tool/main.go \
+    && go build -o /usr/local/bin/unpackaged-tool /tmp/unpackaged-tool/main.go \
+    && rm -rf /tmp/unpackaged-tool /root/.cache/go-build
 
 # =====================
 # Installation of native completions

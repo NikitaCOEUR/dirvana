@@ -10,6 +10,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/completion"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/setup"
 	shellpkg "github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/pkg/version"
@@ -68,17 +69,16 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 	hasConfigs := len(data.LocalConfigs) > 0 || (data.GlobalConfig != nil && data.GlobalConfig.Exists)
 	data.HasAnyConfig = hasConfigs
 
+	loader := config.New()
 	if hasConfigs {
-		allowed, err := authMgr.IsAllowed(currentDir)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check authorization: %w", err)
-		}
-		data.Authorized = allowed
+		// Authorized means what the export does: something of the hierarchy
+		// gets loaded here. Asking about the current directory alone would
+		// call a subdirectory of an authorized project unauthorized.
+		chain := core.ActiveConfigChain(currentDir, authMgr, loader)
+		data.Authorized = len(chain) > 0
 
-		// If authorized and configs exist, collect details
-		if allowed {
-			// Get config details from config module
-			details := GetConfigDetails(hierarchyInfo.MergedConfig, authMgr, currentDir)
+		if data.Authorized {
+			details := GetConfigDetails(hierarchyInfo.MergedConfig, authMgr, core.ShellApprovalDir(chain))
 			data.Aliases = details.Aliases
 			data.Functions = details.Functions
 			data.EnvStatic = details.EnvStatic
@@ -94,7 +94,7 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 	}
 
 	// Always collect cache info
-	collectCacheInfo(data, cacheObj, currentDir)
+	collectCacheInfo(data, cacheObj, currentDir, loader, authMgr)
 
 	// Collect completion info
 	collectCompletionInfo(data)
@@ -127,7 +127,7 @@ func collectSystemInfo(data *Data) {
 	data.HookBinary = hook.BinaryPath
 }
 
-func collectCacheInfo(data *Data, cacheObj *cache.Cache, currentDir string) {
+func collectCacheInfo(data *Data, cacheObj *cache.Cache, currentDir string, loader *config.Loader, authMgr *auth.Auth) {
 	// Get cache file info from cache module
 	cacheInfo, err := cache.GetCacheInfo(data.CachePath)
 	if err == nil && cacheInfo != nil {
@@ -135,21 +135,13 @@ func collectCacheInfo(data *Data, cacheObj *cache.Cache, currentDir string) {
 		data.CacheTotalEntries = cacheInfo.TotalEntries
 	}
 
-	// Check current directory cache status
+	// Check current directory cache status, the way export and exec judge
+	// it: comparing the leaf config alone calls every merged hierarchy stale
 	if len(data.LocalConfigs) > 0 {
-		configHash := ""
-		mainConfig := data.LocalConfigs[len(data.LocalConfigs)-1].Path
-		cfgLoader := config.New()
-		configHash, _ = cfgLoader.Hash(mainConfig)
-
-		cacheValid := cacheObj.IsValid(currentDir, configHash, version.Version)
-		data.CacheValid = cacheValid
-
-		if cacheValid {
-			if entry, ok := cacheObj.Get(currentDir); ok {
-				data.CacheUpdated = entry.Timestamp
-				data.CacheLocalOnly = entry.LocalOnly
-			}
+		if entry, ok := cacheObj.Get(currentDir); ok && core.EntryUpToDate(entry, currentDir, loader, authMgr) {
+			data.CacheValid = true
+			data.CacheUpdated = entry.Timestamp
+			data.CacheLocalOnly = entry.LocalOnly
 		}
 	}
 }

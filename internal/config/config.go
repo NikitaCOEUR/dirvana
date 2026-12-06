@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -16,7 +18,6 @@ import (
 	"github.com/Masterminds/sprig/v3"
 	"github.com/knadh/koanf/parsers/json"
 	"github.com/knadh/koanf/parsers/toml/v2"
-	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
 )
@@ -56,23 +57,19 @@ const (
 	GlobalConfigName = "global.yml"
 )
 
-// EnvVar represents an environment variable that can be static or dynamic (shell command)
-type EnvVar struct {
-	Value string // Static value or result of shell command
-	Sh    string // Shell command to execute (mutually exclusive with Value)
-}
-
-// When represents conditions that must be met for an alias to execute
+// When represents conditions that must be met for an alias to execute.
+// parseWhen builds it from the raw alias map: aliases are not unmarshaled
+// into structs, so it carries no koanf tags.
 type When struct {
 	// Atomic conditions (syntactic sugar for single condition)
-	File    string `koanf:"file"`    // Path to file that must exist (supports env var expansion)
-	Var     string `koanf:"var"`     // Environment variable that must be set and non-empty
-	Dir     string `koanf:"dir"`     // Path to directory that must exist (supports env var expansion)
-	Command string `koanf:"command"` // Command that must exist in PATH
+	File    string // Path to file that must exist (supports env var expansion)
+	Var     string // Environment variable that must be set and non-empty
+	Dir     string // Path to directory that must exist (supports env var expansion)
+	Command string // Command that must exist in PATH
 
 	// Composite conditions
-	All []When `koanf:"all"` // All conditions must be true (AND)
-	Any []When `koanf:"any"` // At least one condition must be true (OR)
+	All []When // All conditions must be true (AND)
+	Any []When // At least one condition must be true (OR)
 }
 
 // AliasConfig represents an alias with optional completion override
@@ -87,7 +84,7 @@ type AliasConfig struct {
 type Config struct {
 	Aliases      map[string]interface{} `koanf:"aliases"` // Can be string or AliasConfig struct
 	Functions    map[string]string      `koanf:"functions"`
-	Env          map[string]interface{} `koanf:"env"` // Can be string or EnvVar struct
+	Env          map[string]interface{} `koanf:"env"` // Can be string or a map with sh/value
 	LocalOnly    bool                   `koanf:"local_only"`
 	IgnoreGlobal bool                   `koanf:"ignore_global"`
 	ConfigDir    string                 // Directory containing the config file (not persisted in YAML)
@@ -107,36 +104,42 @@ func getSprigFuncMap() template.FuncMap {
 	return sprigFuncMap
 }
 
-// expandTemplate expands a template string using Sprig functions and Dirvana variables
-// Available variables in templates (aligned with Taskfile conventions):
+// templateVars returns the variables templates can use, aligned with
+// Taskfile conventions (TASKFILE_DIR, USER_WORKING_DIR):
 //   - {{.DIRVANA_DIR}} - Directory containing the .dirvana.yml file
 //   - {{.USER_WORKING_DIR}} - Directory where the command was invoked
-func (c *Config) expandTemplate(tmplStr string) string {
-	// Get current working directory
+func (c *Config) templateVars() map[string]string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		cwd = "" // Fallback to empty if we can't get CWD
+		cwd = ""
 	}
-
-	// Prepare template variables using a map to allow uppercase names
-	// This aligns with Taskfile's naming convention (TASKFILE_DIR, USER_WORKING_DIR)
-	vars := map[string]string{
+	return map[string]string{
 		"DIRVANA_DIR":      c.ConfigDir,
 		"USER_WORKING_DIR": cwd,
 	}
+}
 
-	// Create template with cached Sprig functions
-	tmpl, err := template.New("dirvana").Funcs(getSprigFuncMap()).Parse(tmplStr)
+// expandTemplate expands a template string using Sprig functions and vars.
+func expandTemplate(tmplStr string, vars map[string]string) string {
+	// Building a template costs ~40µs and ~44KB (Funcs reflects over every
+	// Sprig function), and export pays it for each string of each config on
+	// every cd, while most strings hold no template at all.
+	if !strings.Contains(tmplStr, "{{") {
+		return tmplStr
+	}
+
+	// missingkey=error: a key dirvana does not define belongs to another tool's
+	// template (docker --format "{{.Names}}", kubectl -o go-template=...), so
+	// the string must come back untouched instead of rendering "<no value>".
+	tmpl, err := template.New("dirvana").Funcs(getSprigFuncMap()).Option("missingkey=error").Parse(tmplStr)
 	if err != nil {
 		// If template parsing fails, return original string
 		// This allows non-template strings to pass through
 		return tmplStr
 	}
 
-	// Execute template
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, vars); err != nil {
-		// If execution fails, return original string
 		return tmplStr
 	}
 
@@ -145,100 +148,75 @@ func (c *Config) expandTemplate(tmplStr string) string {
 
 // ExpandVars expands all Dirvana template variables in the config
 // This should be called after loading the config and before merging
-func (c *Config) ExpandVars() error {
-	if err := c.expandAliasVars(); err != nil {
-		return err
-	}
-	if err := c.expandFunctionVars(); err != nil {
-		return err
-	}
-	if err := c.expandEnvVars(); err != nil {
-		return err
-	}
-	return nil
+func (c *Config) ExpandVars() {
+	// One Getwd per config, not one per string
+	vars := c.templateVars()
+	c.expandAliasVars(vars)
+	c.expandFunctionVars(vars)
+	c.expandEnvVars(vars)
 }
 
 // expandAliasVars expands template variables in aliases
-func (c *Config) expandAliasVars() error {
+func (c *Config) expandAliasVars(vars map[string]string) {
 	for name, value := range c.Aliases {
 		switch v := value.(type) {
 		case string:
-			c.Aliases[name] = c.expandTemplate(v)
+			c.Aliases[name] = expandTemplate(v, vars)
 		case map[string]interface{}:
 			if cmd, ok := v["command"].(string); ok {
-				v["command"] = c.expandTemplate(cmd)
+				v["command"] = expandTemplate(cmd, vars)
 			}
 			if elseCmd, ok := v["else"].(string); ok {
-				v["else"] = c.expandTemplate(elseCmd)
+				v["else"] = expandTemplate(elseCmd, vars)
 			}
-			// Expand conditions
 			if whenData, ok := v["when"].(map[string]interface{}); ok {
-				if err := c.expandWhenVars(whenData); err != nil {
-					return fmt.Errorf("failed to expand conditions for alias '%s': %w", name, err)
-				}
+				expandWhenVars(whenData, vars)
 			}
 		}
 	}
-	return nil
 }
 
 // expandFunctionVars expands template variables in functions
-func (c *Config) expandFunctionVars() error {
+func (c *Config) expandFunctionVars(vars map[string]string) {
 	for name, body := range c.Functions {
-		c.Functions[name] = c.expandTemplate(body)
+		c.Functions[name] = expandTemplate(body, vars)
 	}
-	return nil
 }
 
 // expandEnvVars expands template variables in environment variables
-func (c *Config) expandEnvVars() error {
+func (c *Config) expandEnvVars(vars map[string]string) {
 	for key, value := range c.Env {
 		switch v := value.(type) {
 		case string:
-			c.Env[key] = c.expandTemplate(v)
+			c.Env[key] = expandTemplate(v, vars)
 		case map[string]interface{}:
 			if sh, ok := v["sh"].(string); ok {
-				v["sh"] = c.expandTemplate(sh)
+				v["sh"] = expandTemplate(sh, vars)
 			}
 			if val, ok := v["value"].(string); ok {
-				v["value"] = c.expandTemplate(val)
+				v["value"] = expandTemplate(val, vars)
 			}
 		}
 	}
-	return nil
 }
 
 // expandWhenVars recursively expands Dirvana template variables in condition maps
-func (c *Config) expandWhenVars(when map[string]interface{}) error {
-	// Expand atomic conditions
+func expandWhenVars(when map[string]interface{}, vars map[string]string) {
 	if file, ok := when["file"].(string); ok {
-		when["file"] = c.expandTemplate(file)
+		when["file"] = expandTemplate(file, vars)
 	}
 	if dir, ok := when["dir"].(string); ok {
-		when["dir"] = c.expandTemplate(dir)
+		when["dir"] = expandTemplate(dir, vars)
 	}
 
-	// Recursively expand composite conditions
-	if allData, ok := when["all"].([]interface{}); ok {
-		for _, item := range allData {
+	for _, key := range []string{"all", "any"} {
+		items, _ := when[key].([]interface{})
+		for _, item := range items {
 			if itemMap, ok := item.(map[string]interface{}); ok {
-				if err := c.expandWhenVars(itemMap); err != nil {
-					return err
-				}
+				expandWhenVars(itemMap, vars)
 			}
 		}
 	}
-	if anyData, ok := when["any"].([]interface{}); ok {
-		for _, item := range anyData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				if err := c.expandWhenVars(itemMap); err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	return nil
 }
 
 // GetAliases returns a normalized map of alias name to AliasConfig
@@ -332,6 +310,43 @@ func parseWhen(m map[string]interface{}) *When {
 	return when
 }
 
+// envScalar renders an unquoted env value as the string the shell gets.
+// It refuses a decimal number: the parser already turned 1.20 into 1.2, so
+// the spelling the user meant is gone. JSON has one number type, so an
+// integral JSON number is an integer the user wrote, not a decimal.
+func envScalar(v interface{}, jsonNumbers bool) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case bool:
+		return strconv.FormatBool(x), true
+	case int, int64, uint64:
+		return fmt.Sprint(x), true
+	case float64:
+		if jsonNumbers && x == math.Trunc(x) && !math.IsInf(x, 0) {
+			return strconv.FormatFloat(x, 'f', -1, 64), true
+		}
+	}
+	return "", false
+}
+
+// normalizeEnvScalars turns unquoted numbers and booleans in env into the
+// strings GetEnvVars expects. Values envScalar refuses stay as parsed for
+// Validate to report.
+func (c *Config) normalizeEnvScalars(jsonNumbers bool) {
+	for key, value := range c.Env {
+		if m, ok := value.(map[string]interface{}); ok {
+			if s, ok := envScalar(m["value"], jsonNumbers); ok {
+				m["value"] = s
+			}
+			continue
+		}
+		if s, ok := envScalar(value, jsonNumbers); ok {
+			c.Env[key] = s
+		}
+	}
+}
+
 // GetEnvVars returns a map of environment variable names to their resolved values or shell commands
 func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 	staticVars := make(map[string]string)
@@ -343,7 +358,7 @@ func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 			// Simple string value
 			staticVars[key] = v
 		case map[string]interface{}:
-			// Structured EnvVar with 'sh' field
+			// Map form: {sh: ...} or {value: ...}
 			if sh, ok := v["sh"].(string); ok && sh != "" {
 				shellVars[key] = sh
 			} else if val, ok := v["value"].(string); ok {
@@ -365,9 +380,6 @@ type cachedConfig struct {
 
 // Loader handles loading and parsing configuration files
 type Loader struct {
-	k *koanf.Koanf
-	// Cache for loaded configs to avoid re-reading files
-	configCache map[string]*Config
 	// Cache for parsed configs with modtime validation
 	parsedCache map[string]*cachedConfig
 	// Mutex to protect cache access for thread safety
@@ -377,8 +389,6 @@ type Loader struct {
 // New creates a new config loader
 func New() *Loader {
 	return &Loader{
-		k:           koanf.New("."),
-		configCache: make(map[string]*Config),
 		parsedCache: make(map[string]*cachedConfig),
 	}
 }
@@ -402,25 +412,11 @@ func (l *Loader) IsLocalOnly(dir string) bool {
 		return false
 	}
 
-	// Check cache first with read lock
-	l.mu.RLock()
-	if cfg, exists := l.configCache[dir]; exists {
-		l.mu.RUnlock()
-		return cfg.LocalOnly
-	}
-	l.mu.RUnlock()
-
-	// Load config
+	// Load caches by path and notices when the file changes
 	cfg, err := l.Load(configPath)
 	if err != nil {
 		return false
 	}
-
-	// Cache it with write lock
-	l.mu.Lock()
-	l.configCache[dir] = cfg
-	l.mu.Unlock()
-
 	return cfg.LocalOnly
 }
 
@@ -460,19 +456,9 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// Create a new koanf instance for isolated loading
 	k := koanf.New(".")
 
-	// Determine parser based on file extension
-	ext := strings.ToLower(filepath.Ext(path))
-	var parser koanf.Parser
-
-	switch ext {
-	case ".yml", ".yaml":
-		parser = yaml.Parser()
-	case ".toml":
-		parser = toml.Parser()
-	case ".json":
-		parser = json.Parser()
-	default:
-		return nil, fmt.Errorf("unsupported config format: %s", ext)
+	parser, format, err := parserFor(path)
+	if err != nil {
+		return nil, err
 	}
 
 	// Load from already-read data instead of reading file again
@@ -491,13 +477,17 @@ func (l *Loader) Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 
+	if format == "YAML" {
+		cfg.keepYAMLEnvLiterals(data)
+	} else {
+		cfg.normalizeEnvScalars(format == "JSON")
+	}
+
 	// Store the config directory for template expansion
 	cfg.ConfigDir = filepath.Dir(path)
 
 	// Expand template variables ({{.DIRVANA_DIR}}, {{.USER_WORKING_DIR}}, etc.)
-	if err := cfg.ExpandVars(); err != nil {
-		return nil, fmt.Errorf("failed to expand template variables: %w", err)
-	}
+	cfg.ExpandVars()
 
 	// Cache the parsed config with write lock
 	l.mu.Lock()
@@ -510,6 +500,21 @@ func (l *Loader) Load(path string) (*Config, error) {
 	l.mu.Unlock()
 
 	return cfg, nil
+}
+
+// parserFor returns the parser for a config file, chosen by its extension,
+// and the format name syntax errors report
+func parserFor(path string) (koanf.Parser, string, error) {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".yml", ".yaml":
+		return yamlParser{}, "YAML", nil
+	case ".toml":
+		return toml.Parser(), "TOML", nil
+	case ".json":
+		return json.Parser(), "JSON", nil
+	default:
+		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
+	}
 }
 
 // Hash computes SHA-256 hash of a config file
@@ -541,29 +546,24 @@ func (l *Loader) Hash(path string) (string, error) {
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
 
-	// Update cache with write lock
+	// Any entry here is missing or describes an older file, so its config
+	// is stale too: replace it whole, and Load will reparse.
 	l.mu.Lock()
-	if cached, exists := l.parsedCache[path]; exists {
-		cached.hash = hashStr
-	} else {
-		l.parsedCache[path] = &cachedConfig{
-			hash:    hashStr,
-			modTime: fileInfo.ModTime(),
-			size:    fileInfo.Size(),
-		}
+	l.parsedCache[path] = &cachedConfig{
+		hash:    hashStr,
+		modTime: fileInfo.ModTime(),
+		size:    fileInfo.Size(),
 	}
 	l.mu.Unlock()
 
 	return hashStr, nil
 }
 
-// Merge merges parent and child configs, with child taking precedence
-// If child has LocalOnly=true, parent is ignored
+// Merge merges parent and child configs, with child taking precedence.
+// local_only is not applied here: it drops the parent directories' configs,
+// which LoadHierarchyWithAuth leaves out of the chain, while the global
+// config is governed by ignore_global alone.
 func Merge(parent, child *Config) *Config {
-	if child.LocalOnly {
-		return child
-	}
-
 	merged := &Config{
 		Aliases:      make(map[string]interface{}),
 		Functions:    make(map[string]string),
@@ -599,20 +599,38 @@ func Merge(parent, child *Config) *Config {
 	return merged
 }
 
+// UserConfigHome returns the base directory of per-user configuration:
+// $XDG_CONFIG_HOME, or ~/.config when it is unset or empty. Other tools (fish
+// among them) resolve their own config the same way, so files written for
+// them must be placed from here too.
+func UserConfigHome() (string, error) {
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+		return configHome, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get home directory: %w", err)
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
+// Dir returns dirvana's configuration directory, which holds the global
+// config and the shell hook files.
+func Dir() (string, error) {
+	configHome, err := UserConfigHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(configHome, "dirvana"), nil
+}
+
 // GetGlobalConfigPath returns the path to the global config file
 func GetGlobalConfigPath() (string, error) {
-	// Try XDG_CONFIG_HOME first
-	configHome := os.Getenv("XDG_CONFIG_HOME")
-	if configHome == "" {
-		// Fallback to ~/.config
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("failed to get home directory: %w", err)
-		}
-		configHome = filepath.Join(home, ".config")
+	dir, err := Dir()
+	if err != nil {
+		return "", err
 	}
-
-	return filepath.Join(configHome, "dirvana", GlobalConfigName), nil
+	return filepath.Join(dir, GlobalConfigName), nil
 }
 
 // FindConfigFiles searches for config files from current dir up to root

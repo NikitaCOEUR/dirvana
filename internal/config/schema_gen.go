@@ -59,7 +59,26 @@ type EnvValue struct {
 // EnvConfig for dynamic environment variables
 type EnvConfig struct {
 	Sh    string `json:"sh,omitempty" jsonschema:"minLength=1,description=Shell command to execute (output becomes env var value)"`
-	Value string `json:"value,omitempty" jsonschema:"description=Alternative: static value (use string directly instead)"`
+	Value string `json:"value,omitempty"`
+}
+
+// envScalarSchemas describes a static env value: a string, or an unquoted
+// number or boolean that Load turns into its string form. A YAML file keeps
+// it as written; TOML and JSON decimals (1.20 parses as 1.2) are reported by
+// Validate, which knows the format.
+func envScalarSchemas(description string) []*jsonschema.Schema {
+	return []*jsonschema.Schema{
+		{Type: "string", Description: description},
+		{Type: "number", Description: description},
+		{Type: "boolean", Description: description},
+	}
+}
+
+// JSONSchemaExtend lets value take the same scalars as a plain env value
+func (EnvConfig) JSONSchemaExtend(s *jsonschema.Schema) {
+	s.Properties.Set("value", &jsonschema.Schema{
+		OneOf: envScalarSchemas("Alternative: static value (use the value directly instead)"),
+	})
 }
 
 func uint64Ptr(v uint64) *uint64 {
@@ -102,15 +121,10 @@ func (CompletionValue) JSONSchema() *jsonschema.Schema {
 // JSONSchema implements custom schema generation for EnvValue
 func (EnvValue) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
-		OneOf: []*jsonschema.Schema{
-			{
-				Type:        "string",
-				Description: "Static environment variable value",
-			},
-			{
-				Ref: "#/$defs/EnvConfig",
-			},
-		},
+		OneOf: append(
+			envScalarSchemas("Static environment variable value"),
+			&jsonschema.Schema{Ref: "#/$defs/EnvConfig"},
+		),
 	}
 }
 

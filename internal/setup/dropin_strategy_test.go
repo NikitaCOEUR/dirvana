@@ -26,9 +26,46 @@ func TestDropInStrategy_IsSupported(t *testing.T) {
 		},
 		{
 			name:       "Zsh with .zshrc.d",
-			rcContent:  "# Some content\nfor file in ~/.zshrc.d/*.zsh; do\n  source $file\ndone",
+			rcContent:  "# Some content\nfor file in ~/.zshrc.d/*(N); do\n  source $file\ndone",
 			shell:      "zsh",
 			wantResult: true,
+		},
+		{
+			// dirvana writes dirvana.sh, which this loop never reaches
+			name:       "Zsh loop over *.zsh only",
+			rcContent:  "for file in ~/.zshrc.d/*.zsh(N); do\n  source $file\ndone",
+			shell:      "zsh",
+			wantResult: false,
+		},
+		{
+			name:       "Fedora style loop",
+			rcContent:  "if [ -d ~/.bashrc.d ]; then\n\tfor rc in ~/.bashrc.d/*; do\n\t\tif [ -f \"$rc\" ]; then\n\t\t\t. \"$rc\"\n\t\tfi\n\tdone\nfi",
+			shell:      "bash",
+			wantResult: true,
+		},
+		{
+			name:       "One-line loop with a quoted HOME",
+			rcContent:  "for f in \"$HOME/.bashrc.d\"/*.sh; do . \"$f\"; done",
+			shell:      "bash",
+			wantResult: true,
+		},
+		{
+			name:       "Only a comment mentions the directory",
+			rcContent:  "# TODO: split into ~/.bashrc.d\nexport EDITOR=vim",
+			shell:      "bash",
+			wantResult: false,
+		},
+		{
+			name:       "A commented-out loop",
+			rcContent:  "# for f in ~/.bashrc.d/*; do . \"$f\"; done",
+			shell:      "bash",
+			wantResult: false,
+		},
+		{
+			name:       "The directory is tested but never loaded",
+			rcContent:  "[ -d ~/.bashrc.d ] && echo present",
+			shell:      "bash",
+			wantResult: false,
 		},
 		{
 			name:       "No drop-in support",
@@ -550,7 +587,7 @@ func TestNewDropInStrategy_Zsh(t *testing.T) {
 
 	// Create RC file with zsh drop-in support
 	rcFile := filepath.Join(tmpDir, ".zshrc")
-	rcContent := "if [ -d ~/.zshrc.d ]; then\n  for rc in ~/.zshrc.d/*.zsh; do\n    source $rc\n  done\nfi"
+	rcContent := "if [ -d ~/.zshrc.d ]; then\n  for rc in ~/.zshrc.d/*.sh(N); do\n    source $rc\n  done\nfi"
 	err := os.WriteFile(rcFile, []byte(rcContent), 0o644)
 	if err != nil {
 		t.Fatalf("Failed to create RC file: %v", err)

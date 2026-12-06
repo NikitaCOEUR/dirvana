@@ -16,7 +16,7 @@ func TestEnvCompleter_Supports_NonExistentCommand(t *testing.T) {
 	e := NewEnvCompleter()
 
 	// Test with a command that doesn't exist
-	result := e.Supports("this-command-does-not-exist-12345", []string{})
+	result := e.Supports(t.Context(), "this-command-does-not-exist-12345", []string{})
 	assert.False(t, result, "Should return false for non-existent command")
 }
 
@@ -24,7 +24,7 @@ func TestEnvCompleter_Supports_EmptyTool(t *testing.T) {
 	e := NewEnvCompleter()
 
 	// Test with empty tool name
-	result := e.Supports("", []string{})
+	result := e.Supports(t.Context(), "", []string{})
 	assert.False(t, result, "Should return false for empty tool name")
 }
 
@@ -32,7 +32,7 @@ func TestEnvCompleter_Complete_NonExistentCommand(t *testing.T) {
 	e := NewEnvCompleter()
 
 	// Test completion with non-existent command
-	suggestions, err := e.Complete("this-command-does-not-exist-12345", []string{"arg1"})
+	suggestions, err := e.Complete(t.Context(), "this-command-does-not-exist-12345", []string{"arg1"})
 	assert.Error(t, err, "Should return error for non-existent command")
 	assert.Nil(t, suggestions)
 }
@@ -57,7 +57,7 @@ fi
 	}
 
 	// Test with our mock script
-	suggestions, err := e.Complete(scriptPath, []string{"arg1"})
+	suggestions, err := e.Complete(t.Context(), scriptPath, []string{"arg1"})
 	// Should succeed and return suggestions
 	if err != nil {
 		t.Logf("Completion error: %v", err)
@@ -90,7 +90,7 @@ fi
 		t.Skip("Cannot write test script")
 	}
 
-	result := e.Supports(scriptPath, []string{})
+	result := e.Supports(t.Context(), scriptPath, []string{})
 	if result {
 		assert.True(t, result, "Should support tool with valid output")
 	} else {
@@ -114,7 +114,7 @@ echo "  init - Initialize"
 		t.Skip("Cannot write test script")
 	}
 
-	result := e.Supports(scriptPath, []string{})
+	result := e.Supports(t.Context(), scriptPath, []string{})
 	assert.False(t, result, "Should not support tool that returns help text")
 }
 
@@ -133,7 +133,7 @@ exit 0
 		t.Skip("Cannot write test script")
 	}
 
-	result := e.Supports(scriptPath, []string{})
+	result := e.Supports(t.Context(), scriptPath, []string{})
 	assert.False(t, result, "Should not support tool that returns empty output")
 }
 
@@ -153,7 +153,7 @@ echo "command2"
 		t.Skip("Cannot write test script")
 	}
 
-	result := e.Supports(scriptPath, []string{})
+	result := e.Supports(t.Context(), scriptPath, []string{})
 	assert.False(t, result, "Should not support tool with mixed valid/invalid output")
 }
 
@@ -174,7 +174,7 @@ fi
 		t.Skip("Cannot write test script")
 	}
 
-	suggestions, err := e.Complete(scriptPath, []string{})
+	suggestions, err := e.Complete(t.Context(), scriptPath, []string{})
 	if err != nil {
 		t.Skip("Mock script failed to execute")
 	}

@@ -24,17 +24,12 @@ __dirvana_complete_zsh() {
   # The user could have moved the cursor backwards on the command-line.
   # We need to trigger completion from the $cword location, so we need
   # to truncate the command-line ($words) up to the $cword location.
+  # words already ends with an empty word when a new one is being completed
   words_array=("${words_array[@]:0:$cword+1}")
-
-  # If cursor is after all words (CURRENT > number of words), we're completing a new word
-  # Add an empty word to the array for completion
-  if (( CURRENT > ${#words[@]} )); then
-    words_array+=("")
-  fi
 
   # Call dirvana completion with all words from command line
   local IFS=$'\n'
-  suggestions=(${(f)"$(DIRVANA_COMP_CWORD=$cword dirvana completion -- "${words_array[@]}" 2>/dev/null)"})
+  suggestions=(${(f)"$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words_array[@]}" 2>/dev/null)"})
 
   # Check if we got any suggestions
   if (( ${#suggestions[@]} == 0 )); then
@@ -44,15 +39,19 @@ __dirvana_complete_zsh() {
   fi
 
   # Parse suggestions (format: value\tdescription)
+  # _describe splits each entry on its first unescaped colon, so a colon in
+  # the value itself (nginx:latest) must be escaped or it becomes the start
+  # of the description
   local suggestion value desc
 
   for suggestion in "${suggestions[@]}"; do
+    value="${suggestion%%$'\t'*}"
+    value="${value//:/\\:}"
     if [[ "$suggestion" == *$'\t'* ]]; then
-      value="${suggestion%%$'\t'*}"
       desc="${suggestion#*$'\t'}"
       completions+=("${value}:${desc}")
     else
-      completions+=("${suggestion}")
+      completions+=("${value}")
     fi
   done
 
@@ -73,8 +72,10 @@ __dirvana_register_completion() {
     # every later registration with it.
     local alias_name="${1:-}" underlying_cmd="${2:-}"
     if [[ -n "$underlying_cmd" ]]; then
-        # Check if native completion exists (loaded or autoloadable)
-        if (( ${+_comps[$underlying_cmd]} )) || whence -w "_${underlying_cmd}" &>/dev/null 2>&1; then
+        # Check if native completion exists (loaded or autoloadable). Without
+        # compinit, _comps does not exist and subscripting it fails under
+        # no_unset, hence the check on the array first
+        if { (( ${+_comps} )) && (( ${+_comps[$underlying_cmd]} )) } || whence -w "_${underlying_cmd}" &>/dev/null 2>&1; then
             compdef "${alias_name}=${underlying_cmd}" 2>/dev/null
             return
         fi

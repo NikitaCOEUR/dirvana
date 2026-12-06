@@ -1,0 +1,139 @@
+package shell
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A user alias of the same name must not break loading: oh-my-zsh defines
+// gst, most distributions define ll. The generated definitions replace them.
+func TestGenerated_ReplacesUserAliases(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"gst": {Command: "git status"}}
+	functions := map[string]string{"ll": "echo dirvana-ll"}
+	userAliases := map[string]string{
+		Bash: "alias gst='echo user-gst'\nalias ll='echo user-ll'",
+		Zsh:  "alias gst='echo user-gst'\nalias ll='echo user-ll'",
+		Fish: "alias gst 'echo user-gst'\nalias ll 'echo user-ll'",
+	}
+
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(aliases, functions, nil, nil, testCompletionMap(aliases))
+			stdout, stderr := runGenerated(t, sh, userAliases[sh], code, "gst x\nll")
+			assert.Empty(t, stderr)
+			assert.Equal(t, "dirvana exec gst x\ndirvana-ll\n", stdout)
+		})
+	}
+}
+
+// zsh has no complete builtin: each call went through
+// command_not_found_handler, which distributions hook to a slow lookup.
+func TestGenerated_ZshCallsNoMissingCommand(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}, "noop": {Command: "true", Completion: false}}
+	code := NewGenerator().WithShell(Zsh).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	setup := `command_not_found_handler() { echo "not found: $1"; return 127; }`
+	stdout, stderr := runGenerated(t, Zsh, setup, code, "k")
+	assert.Empty(t, stderr)
+	assert.Equal(t, "dirvana exec k\n", stdout)
+}
+
+// Values reach the shell verbatim. Fish single quotes treat \\ and \' as
+// escapes, so a trailing backslash used to leave the quote open and fail the
+// whole file.
+func TestGenerated_StaticEnvVerbatim(t *testing.T) {
+	staticEnv := map[string]string{
+		"P1": `C:\`,
+		"P2": `a\\b`,
+		"P3": "it's",
+		"P4": "$HOME",
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, staticEnv, nil, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, `printf '[%s]\n' "$P1" "$P2" "$P3" "$P4"`)
+			assert.Empty(t, stderr)
+			assert.Equal(t, "[C:\\]\n[a\\\\b]\n[it's]\n[$HOME]\n", stdout)
+		})
+	}
+}
+
+// A dynamic value keeps its newlines in every shell; fish used to split it
+// into a list, one element per line.
+func TestGenerated_ShellEnvMultiline(t *testing.T) {
+	shellEnv := map[string]string{"ML": `printf 'a\nb\n'`, "SEQ": "echo a && echo b"}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, nil, shellEnv, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, `printf '[%s]\n' "$ML" "$SEQ"`)
+			assert.Empty(t, stderr)
+			assert.Equal(t, "[a\nb]\n[a\nb]\n", stdout)
+		})
+	}
+}
+
+// A completion command whose first word is not a command name (a subshell,
+// a quoted path with a space) has no native completion to delegate to, and
+// inserting it raw broke the syntax of the whole generated code.
+func TestGenerated_CompletionCommandNotAName(t *testing.T) {
+	aliases := map[string]config.AliasConfig{
+		"mk":  {Command: "(cd sub && make)"},
+		"app": {Command: `"/opt/My App/tool" x`},
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+			stdout, stderr := runGenerated(t, sh, "", code, "mk\napp y")
+			assert.Empty(t, stderr)
+			assert.Equal(t, "dirvana exec mk\ndirvana exec app y\n", stdout)
+		})
+	}
+}
+
+func TestBaseCommand_OnlyCommandNames(t *testing.T) {
+	assert.Equal(t, "kubectl", baseCommand("kubectl get pods"))
+	assert.Equal(t, "./deploy.sh", baseCommand("./deploy.sh prod"))
+	assert.Equal(t, "", baseCommand("(cd sub && make)"))
+	assert.Equal(t, "", baseCommand(`"/opt/My App/tool" x`))
+	assert.Equal(t, "", baseCommand("$EDITOR file"))
+}
+
+// With no shell identified, the generator writes bash: completion code for
+// every shell at once is valid in none of them.
+func TestGenerated_UnknownShellLoadsInBash(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	code := NewGenerator().Generate(aliases, map[string]string{"f": "echo f"}, nil, nil, testCompletionMap(aliases))
+	stdout, stderr := runGenerated(t, Bash, "", code, "k get\nf\ncomplete -p k")
+	assert.Empty(t, stderr)
+	// nosort only exists from bash 4.4; the bash 3.2 of macOS registers
+	// the completion without it
+	assert.Regexp(t, `^dirvana exec k get\nf\ncomplete (-o nosort )?-F __dirvana_complete k\n$`, stdout)
+}
+
+// The generated code calls back the dirvana that produced it, the one the
+// hook runs, even off $PATH and under a path that needs quoting
+func TestGenerated_CallsBackItsOwnBinary(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Tools")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	bin := filepath.Join(dir, "dirvana")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho \"own $*\"\n"), 0o755))
+
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	checks := map[string]string{
+		Bash: "k get\necho \"$__dirvana_bin\"",
+		Zsh:  "k get\necho \"$__dirvana_bin\"",
+		Fish: "k get\necho $__dirvana_bin",
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).WithBinary(bin).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+			stdout, stderr := runGenerated(t, sh, "", code, checks[sh])
+			assert.Empty(t, stderr)
+			assert.Equal(t, "own exec k get\n"+bin+"\n", stdout)
+		})
+	}
+}

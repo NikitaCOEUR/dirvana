@@ -385,3 +385,79 @@ func TestExternalHookStrategy_NeedsUpdate_HookFileNotExist(t *testing.T) {
 		t.Error("Should need update when hook file doesn't exist")
 	}
 }
+
+func TestExternalHookStrategy_InstallUninstallLeavesRCFileAsFound(t *testing.T) {
+	tests := []struct {
+		name     string
+		original string
+	}{
+		{name: "content with trailing newline", original: "export EDITOR=vim\n"},
+		{name: "content without trailing newline", original: "export EDITOR=vim"},
+		{name: "empty file", original: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			home := testHome(t)
+			rcFile := filepath.Join(home, ".bashrc")
+			if err := os.WriteFile(rcFile, []byte(tt.original), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			strategy, err := NewExternalHookStrategy("bash")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Every cycle used to leave behind the blank line Install adds
+			// before the hook
+			for range 3 {
+				if err := strategy.Install(); err != nil {
+					t.Fatal(err)
+				}
+				if err := strategy.Uninstall(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			after, err := os.ReadFile(rcFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := tt.original
+			if want != "" && !strings.HasSuffix(want, "\n") {
+				// Install had to end the last line before appending
+				want += "\n"
+			}
+			if string(after) != want {
+				t.Errorf("RC file after install/uninstall = %q, want %q", after, want)
+			}
+		})
+	}
+}
+
+func TestExternalHookStrategy_UninstallKeepsAForeignDirvanaComment(t *testing.T) {
+	home := testHome(t)
+	rcFile := filepath.Join(home, ".bashrc")
+	// The user's own comment, not followed by the hook's source line
+	original := "# Dirvana\nexport DIRVANA_LIKE=1\n"
+	if err := os.WriteFile(rcFile, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	strategy, err := NewExternalHookStrategy("bash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := strategy.Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := os.ReadFile(rcFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != original {
+		t.Errorf("RC file = %q, want it untouched %q", after, original)
+	}
+}

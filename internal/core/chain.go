@@ -57,24 +57,17 @@ func ActiveConfigChain(dir string, auth config.AuthChecker, configProvider Confi
 	return activeChain
 }
 
-// CalculateCleanup determines which directories need cleanup when moving
-// from prevChain to currentChain. Returns directories that were in prevChain
-// but are not in currentChain.
-func CalculateCleanup(prevChain, currentChain []string) []string {
-	// Convert currentChain to a set for O(1) lookup
-	currentSet := make(map[string]bool, len(currentChain))
-	for _, dir := range currentChain {
-		currentSet[dir] = true
+// ShellApprovalDir returns the directory on which the consent for the env sh:
+// commands of an active chain is recorded: the deepest config of the chain.
+//
+// The commands come from merging the whole chain, so every directory below
+// that config runs the very same set. Recording the consent on the working
+// directory instead would leave a subdirectory without any entry - and
+// therefore without any prompt - while the parent's commands run there.
+// Returns "" for an empty chain, where there is nothing to consent to.
+func ShellApprovalDir(chain []string) string {
+	if len(chain) == 0 {
+		return ""
 	}
-
-	// Find directories that need cleanup
-	// Pre-allocate with prevChain length capacity (worst case: all need cleanup)
-	cleanup := make([]string, 0, len(prevChain))
-	for _, dir := range prevChain {
-		if !currentSet[dir] {
-			cleanup = append(cleanup, dir)
-		}
-	}
-
-	return cleanup
+	return chain[len(chain)-1]
 }

@@ -339,7 +339,7 @@ func TestFishHookStrategy_UninstallKeepsUnrelatedLines(t *testing.T) {
 
 	after, err := os.ReadFile(strategy.rcFile)
 	require.NoError(t, err)
-	assert.Contains(t, string(after), "set -g dirvana_like_setting 1")
+	assert.Contains(t, string(after), "# Dirvana\nset -g dirvana_like_setting 1")
 	assert.NotContains(t, string(after), strategy.hookPath)
 }
 
@@ -388,4 +388,60 @@ func TestFishHookStrategy_GetRCFile(t *testing.T) {
 
 	expectedRCFile := filepath.Join(home, ".config", "fish", "config.fish")
 	assert.Equal(t, expectedRCFile, strategy.GetRCFile())
+}
+
+func TestFishHookStrategy_InsertsAtTheTopOfTheInteractiveBlock(t *testing.T) {
+	// The first "end" inside the block may close a nested if or function, and
+	// the block may have an else branch: only the line right after the opening
+	// "if" is certain to run in interactive sessions
+	tests := []struct {
+		name     string
+		existing string
+	}{
+		{
+			name: "nested if and function",
+			existing: `if status is-interactive
+    if test -n "$TMUX"
+        set -g in_tmux 1
+    end
+    function greet
+        echo hi
+    end
+end
+`,
+		},
+		{
+			name: "else branch",
+			existing: `if status is-interactive
+    set -g interactive 1
+else
+    set -g interactive 0
+end
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testHome(t)
+
+			strategy, err := NewFishHookStrategy()
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(filepath.Dir(strategy.rcFile), 0o755))
+			require.NoError(t, os.WriteFile(strategy.rcFile, []byte(tt.existing), 0o644))
+
+			require.NoError(t, strategy.Install())
+
+			content, err := os.ReadFile(strategy.rcFile)
+			require.NoError(t, err)
+			lines := strings.Split(string(content), "\n")
+
+			require.GreaterOrEqual(t, len(lines), 3)
+			assert.Equal(t, "if status is-interactive", lines[0])
+			assert.Equal(t, "    "+DirvanaComment, lines[1])
+			assert.Contains(t, lines[2], "test -f "+strategy.hookPath)
+			// Everything else is left as it was
+			assert.Equal(t, tt.existing, strings.Join(append(lines[:1:1], lines[3:]...), "\n"))
+		})
+	}
 }

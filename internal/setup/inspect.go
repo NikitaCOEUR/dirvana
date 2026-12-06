@@ -3,8 +3,10 @@ package setup
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -97,14 +99,38 @@ func allStrategies(shellName string) ([]InstallStrategy, error) {
 			strategies = append(strategies, external)
 		}
 	}
+	if previous, ok := preXDGExternalStrategy(shellName); ok {
+		strategies = append(strategies, previous)
+	}
 
 	return strategies, nil
 }
 
+// preXDGExternalStrategy is the external hook as releases that ignored
+// $XDG_CONFIG_HOME installed it, under ~/.config/dirvana. With
+// $XDG_CONFIG_HOME pointing elsewhere that hook still runs, so it has to be
+// found to be reported, replaced and uninstalled.
+func preXDGExternalStrategy(shellName string) (InstallStrategy, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, false
+	}
+	configDir, err := config.Dir()
+	previousDir := filepath.Join(home, ".config", "dirvana")
+	if err != nil || configDir == previousDir {
+		return nil, false
+	}
+	previous, err := newExternalHookStrategy(shellName, previousDir)
+	if err != nil {
+		return nil, false
+	}
+	return previous, true
+}
+
 // hookBinarySentinel stands in for the dirvana path while the hook template is
-// being matched. NUL bytes cannot occur in a real path, so it can never be
-// confused with hook code.
-const hookBinarySentinel = "\x00dirvana-binary\x00"
+// being matched. It is a plain command name, so the template writes it bare
+// as it does an ordinary path, and appears nowhere in the hook code.
+const hookBinarySentinel = "__dirvana_hook_binary_sentinel__"
 
 // matchHook reports the dirvana path an installed hook invokes, and whether
 // the rest of its code is what this dirvana generates.
@@ -143,13 +169,15 @@ func matchHook(shellName, installed string) (binaryPath string, matches bool) {
 		candidate = after[:end]
 	}
 
-	// Rebuilding with the candidate turns the rest into an exact comparison,
-	// however many times the template repeats the path
-	expected, err := shell.GenerateHookCode(shellName, candidate)
+	// A path the template had to quote reads back without its quotes.
+	// Rebuilding with it turns the rest into an exact comparison, however
+	// many times the template repeats the path
+	path := shell.UnquoteWord(shellName, candidate)
+	expected, err := shell.GenerateHookCode(shellName, path)
 	if err != nil {
 		return "", false
 	}
-	return candidate, expected == installed
+	return path, expected == installed
 }
 
 // binaryExists reports whether the hook's dirvana can still be run. LookPath

@@ -3,6 +3,7 @@ package cache
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,14 +17,9 @@ import (
 // Entry represents a cached configuration entry
 type Entry struct {
 	Path      string    `json:"path"`
-	Hash      string    `json:"hash"`
 	Timestamp time.Time `json:"timestamp"`
 	Version   string    `json:"version"`
 	LocalOnly bool      `json:"local_only"`
-	// Track what was defined for cleanup
-	Aliases   []string `json:"aliases,omitempty"`
-	Functions []string `json:"functions,omitempty"`
-	EnvVars   []string `json:"env_vars,omitempty"`
 
 	// Merged configuration snapshot for fast completion/exec:
 	// the result after applying hierarchy, auth, global config, etc.
@@ -33,17 +29,23 @@ type Entry struct {
 	MergedAliases   map[string]config.AliasConfig `json:"merged_aliases"`
 	MergedFunctions map[string]string             `json:"merged_functions"`
 	// Hash of the full hierarchy (all config files that contributed to the merge)
-	// Format: "hash1:hash2:hash3:..." from root to leaf
+	// Format: "hash1:hash2:hash3:..." from global, then root to leaf
 	HierarchyHash string `json:"hierarchy_hash,omitempty"`
-	// Paths of all configs in the hierarchy that contributed to this merge
-	HierarchyPaths []string `json:"hierarchy_paths,omitempty"`
 }
+
+// maxEntryAge is how long an entry is kept without being rewritten. Entries
+// are added for every directory visited and nothing else removes them, so
+// without a limit the file - read whole by every exec - grows for ever. A
+// dropped entry is rebuilt the next time its directory is used.
+const maxEntryAge = 30 * 24 * time.Hour
 
 // Cache manages persistent and in-memory cache
 type Cache struct {
 	path    string
 	mu      sync.RWMutex
 	entries map[string]*Entry
+	// discarded is why the file's content was thrown away, if it was
+	discarded error
 }
 
 // New creates a new cache instance
@@ -67,6 +69,12 @@ func New(path string) (*Cache, error) {
 	return c, nil
 }
 
+// Discarded returns why the cache file's content could not be used and was
+// started over empty, or nil when it was read (or did not exist yet)
+func (c *Cache) Discarded() error {
+	return c.discarded
+}
+
 // Get retrieves an entry from cache
 func (c *Cache) Get(path string) (*Entry, bool) {
 	c.mu.RLock()
@@ -83,7 +91,8 @@ func cacheKey(path string) string {
 	return fsutil.ResolvePath(path)
 }
 
-// Set stores an entry in cache and persists it
+// Set stores an entry in cache and persists it. Entries that are no longer
+// worth keeping go in the same write: Set is what makes the cache grow.
 func (c *Cache) Set(entry *Entry) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -91,8 +100,23 @@ func (c *Cache) Set(entry *Entry) error {
 	// The stored path is keyed the same way, so the hierarchy walks below
 	// compare like with like
 	entry.Path = cacheKey(entry.Path)
+	c.prune(time.Now())
 	c.entries[entry.Path] = entry
 	return c.persist()
+}
+
+// prune drops the entries of directories that are gone and those older than
+// maxEntryAge
+func (c *Cache) prune(now time.Time) {
+	for path, entry := range c.entries {
+		if now.Sub(entry.Timestamp) > maxEntryAge {
+			delete(c.entries, path)
+			continue
+		}
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			delete(c.entries, path)
+		}
+	}
 }
 
 // Delete removes an entry from cache
@@ -174,18 +198,10 @@ func isParentOf(parent, child string) bool {
 		return false
 	}
 	// Child is strictly under parent when the relative path is neither
-	// "." (same directory) nor escapes upward with ".."
-	return rel != "." && !strings.HasPrefix(rel, "..")
-}
-
-// IsValid checks if cached entry is valid for given hash and version
-func (c *Cache) IsValid(path, hash, version string) bool {
-	entry, found := c.Get(path)
-	if !found {
-		return false
-	}
-
-	return entry.Hash == hash && entry.Version == version
+	// "." (same directory) nor escapes upward with "..". Only a whole ".."
+	// element escapes: "..data" (as Kubernetes mounts ConfigMaps) is an
+	// ordinary subdirectory.
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // load reads cache from disk
@@ -195,18 +211,29 @@ func (c *Cache) load() error {
 		return err
 	}
 
+	// A cache only saves work: content that cannot be used is rebuilt
+	// rather than failing export, exec and even 'dirvana clean' until
+	// someone deletes the file by hand
 	var entries map[string]*Entry
 	if err := json.Unmarshal(data, &entries); err != nil {
-		return err
+		c.discarded = fmt.Errorf("unreadable cache %s: %w", c.path, err)
+		return nil
 	}
 
-	c.entries = entries
+	// "null" decodes to a nil map and a null entry to a nil pointer: both
+	// would make a later Set or Get panic
+	for path, entry := range entries {
+		if entry != nil {
+			c.entries[path] = entry
+		}
+	}
 	return nil
 }
 
-// persist writes cache to disk
+// persist writes cache to disk. Compact: nobody reads the file but dirvana,
+// which reads it whole on every exec.
 func (c *Cache) persist() error {
-	data, err := json.MarshalIndent(c.entries, "", "  ")
+	data, err := json.Marshal(c.entries)
 	if err != nil {
 		return err
 	}

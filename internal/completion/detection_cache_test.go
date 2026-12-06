@@ -147,3 +147,20 @@ func TestDetectionCache_SaveToReadOnlyDir(t *testing.T) {
 	err = cache.Save()
 	assert.Error(t, err, "Should fail to save to read-only directory")
 }
+
+func TestDetectionCache_SetRenewsOnlyPastHalfTTL(t *testing.T) {
+	cache := NewDetectionCache(filepath.Join(t.TempDir(), "detection.json"))
+	cache.Set("kubectl", "Cobra")
+	require.NoError(t, cache.Save())
+
+	// Confirming a fresh detection must not cost a write per completion
+	cache.Set("kubectl", "Cobra")
+	assert.False(t, cache.modified)
+
+	// An older one is renewed, so a tool in use never ages out
+	old := time.Now().Add(-cache.ttl/2 - time.Minute)
+	cache.cache["kubectl"] = CacheEntry{CompleterType: "Cobra", Timestamp: old}
+	cache.Set("kubectl", "Cobra")
+	assert.True(t, cache.modified)
+	assert.WithinDuration(t, time.Now(), cache.cache["kubectl"].Timestamp, time.Minute)
+}

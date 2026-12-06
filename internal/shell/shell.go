@@ -12,20 +12,36 @@ import (
 
 // Generator generates shell code from configuration
 type Generator struct {
-	Shell string // Target shell: "bash", "zsh", or "" for both
+	Shell string // Target shell: "bash", "zsh", "fish"; anything else is written for bash
+	// Binary is the dirvana the generated code calls back, "dirvana" when
+	// empty. Export sets it to itself: the binary the hook runs, which works
+	// off $PATH and reads the cache it writes.
+	Binary string
 }
 
 // NewGenerator creates a new shell code generator
 func NewGenerator() *Generator {
-	return &Generator{
-		Shell: "", // Generate for both shells by default
-	}
+	return &Generator{}
 }
 
 // WithShell sets the target shell
 func (g *Generator) WithShell(shell string) *Generator {
 	g.Shell = shell
 	return g
+}
+
+// WithBinary sets the dirvana the generated code calls back
+func (g *Generator) WithBinary(path string) *Generator {
+	g.Binary = path
+	return g
+}
+
+// binary returns the dirvana to call, as one command word of the target shell
+func (g *Generator) binary() string {
+	if g.Binary == "" {
+		return "dirvana"
+	}
+	return commandWord(g.Shell, g.Binary)
 }
 
 // Generate creates shell code for aliases, functions, and environment variables.
@@ -36,9 +52,16 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	return g.generateWithWrappers(aliases, functions, staticEnv, shellEnv, completionMap)
 }
 
-// escapeValue escapes single quotes in values
-func escapeValue(s string) string {
-	return strings.ReplaceAll(s, "'", "'\\''")
+// quote makes s a single shell word that the given shell reads back
+// verbatim. Inside single quotes, bash and zsh treat every character
+// literally, so a quote has to be closed, escaped and reopened. Fish instead
+// gives \\ and \' their escape meaning there, and a lone trailing backslash
+// would leave the quote open.
+func quote(shell, s string) string {
+	if shell == Fish {
+		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // indent adds indentation to multiline strings
@@ -74,12 +97,12 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 		for _, key := range keys {
 			if g.Shell == Fish {
 				// Fish uses a different function syntax
-				parts = append(parts, fmt.Sprintf("function %s; dirvana exec %s $argv; end", key, key))
+				parts = append(parts, fmt.Sprintf("function %s; %s exec %s $argv; end", key, g.binary(), key))
 			} else {
-				// Clean up any existing completion before defining function
-				// This prevents completion conflicts when reusing alias names
-				parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
-				parts = append(parts, fmt.Sprintf("%s() { dirvana exec %s \"$@\"; }", key, key))
+				// No complete -r here: zsh has no such builtin, so the call
+				// only went through command_not_found_handler, which
+				// distributions hook to a slow package lookup
+				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), key)))
 			}
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
@@ -91,7 +114,7 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 			// Clean up any existing completion before defining alias
 			// This prevents completion conflicts when reusing alias names
 			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
-			parts = append(parts, fmt.Sprintf("alias %s='dirvana exec %s'", key, key))
+			parts = append(parts, fmt.Sprintf("alias %s=%s", key, quote(g.Shell, g.binary()+" exec "+key)))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
 			}
@@ -101,12 +124,65 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 	return parts, aliasCommands
 }
 
-// baseCommand extracts the first word from a command string (e.g., "git status" -> "git").
+// aliasProofFunction defines a bash or zsh function that replaces any alias of
+// the same name, which the user's own configuration often has (gst from
+// oh-my-zsh, ll from most distributions). Written as name(), the definition
+// would have its name alias-expanded and fail to parse - in zsh, taking the
+// whole eval down with it. The name that follows the function keyword is not
+// subject to alias expansion; unalias makes the function the one that runs.
+func aliasProofFunction(name, body string) string {
+	return fmt.Sprintf("unalias %s 2>/dev/null || true\nfunction %s {\n%s\n}", name, name, body)
+}
+
+// baseCommand returns the command whose native completion an alias can
+// borrow: the first word of cmd ("git status" -> "git"), or "" when that word
+// is not a plain command name - a subshell, a quoted path with a space, a
+// variable. Nothing native exists for those, and the name is written
+// unquoted into the generated code, where such a word broke the syntax of
+// everything that followed. "" leaves completion to dirvana alone.
 func baseCommand(cmd string) string {
-	if parts := strings.Fields(cmd); len(parts) > 0 {
-		return parts[0]
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 || !isCommandName(fields[0]) {
+		return ""
 	}
-	return cmd
+	return fields[0]
+}
+
+// UnquoteWord reverses quote: a word wrapped in single quotes gives back the
+// string quote was given. Anything else is returned as is.
+func UnquoteWord(shell, word string) string {
+	if len(word) < 2 || word[0] != '\'' || word[len(word)-1] != '\'' {
+		return word
+	}
+	inner := word[1 : len(word)-1]
+	if shell == Fish {
+		return strings.NewReplacer(`\\`, `\`, `\'`, "'").Replace(inner)
+	}
+	return strings.ReplaceAll(inner, `'\''`, "'")
+}
+
+// commandWord makes path one command word of the given shell, leaving the
+// usual unquoted install paths as they read.
+func commandWord(shell, path string) string {
+	if isCommandName(path) {
+		return path
+	}
+	return quote(shell, path)
+}
+
+// isCommandName reports whether s is made only of characters that bash, zsh
+// and fish all read literally, and cannot be taken for an option
+func isCommandName(s string) bool {
+	if s == "" || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		isAlnum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlnum && !strings.ContainsRune("_./+-", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // generateWithWrappers generates minimal shell code using dirvana exec wrappers
@@ -140,8 +216,7 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 				// Fish syntax: function name; ...; end
 				parts = append(parts, fmt.Sprintf("function %s\n%s\nend", key, indent(body)))
 			} else {
-				// Bash/Zsh syntax: name() { ...; }
-				parts = append(parts, fmt.Sprintf("%s() {\n%s\n}", key, indent(body)))
+				parts = append(parts, aliasProofFunction(key, indent(body)))
 			}
 			// Functions have no underlying command
 			aliasCommands[key] = ""
@@ -156,10 +231,10 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 			value := staticEnv[key]
 			if g.Shell == Fish {
 				// Fish syntax: set -gx VAR value
-				parts = append(parts, fmt.Sprintf("set -gx %s '%s'", key, escapeValue(value)))
+				parts = append(parts, fmt.Sprintf("set -gx %s %s", key, quote(Fish, value)))
 			} else {
 				// Bash/Zsh syntax: export VAR=value
-				parts = append(parts, fmt.Sprintf("export %s='%s'", key, escapeValue(value)))
+				parts = append(parts, fmt.Sprintf("export %s=%s", key, quote(g.Shell, value)))
 			}
 		}
 	}
@@ -171,8 +246,12 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 		for _, key := range keys {
 			shellCmd := shellEnv[key]
 			if g.Shell == Fish {
-				// Fish syntax: set -gx VAR (command)
-				parts = append(parts, fmt.Sprintf("set -gx %s (%s)", key, shellCmd))
+				// A bare substitution splits the output into a list, one
+				// element per line; string collect keeps it one value like
+				// "$(...)" does. begin/end makes it collect every statement
+				// of the command (a && b), on lines of their own so a
+				// trailing comment cannot swallow the end.
+				parts = append(parts, fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)", key, shellCmd))
 			} else {
 				// Bash/Zsh syntax: export VAR="$(command)"
 				parts = append(parts, fmt.Sprintf("export %s=\"$(%s)\"", key, shellCmd))
@@ -183,6 +262,15 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 	// Generate smart completion function for bash, zsh, and fish
 	if len(aliasCommands) > 0 {
 		parts = append(parts, "\n# Completions (via dirvana completion)")
+		// The completion functions are fixed text: they find the dirvana to
+		// call here, and fall back to $PATH when sourced on their own
+		if g.Binary != "" {
+			if g.Shell == Fish {
+				parts = append(parts, "set -g __dirvana_bin "+quote(Fish, g.Binary))
+			} else {
+				parts = append(parts, "__dirvana_bin="+quote(g.Shell, g.Binary))
+			}
+		}
 		completionGen := NewCompletionGenerator(g.Shell)
 		parts = append(parts, completionGen.GenerateCompletionFunction(aliasCommands)...)
 	}

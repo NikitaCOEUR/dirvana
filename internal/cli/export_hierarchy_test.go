@@ -91,20 +91,8 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	}
 
 	// Test 1: Navigate to A
-	if err := os.Chdir(dirA); err != nil {
-		t.Fatal(err)
-	}
-
-	params := ExportParams{
-		LogLevel:  "error",
-		PrevDir:   "",
-		CachePath: cachePath,
-		AuthPath:  authPath,
-	}
-
-	output := captureOutput(t, func() error {
-		return Export(params)
-	})
+	session := newShellSession(t, &testEnv{CachePath: cachePath, AuthPath: authPath})
+	output := session.cd(t, dirA)
 
 	// Should have cmd_a
 	if !strings.Contains(output, "cmd_a") {
@@ -118,14 +106,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	}
 
 	// Test 2: Navigate to B (not authorized, should still have A)
-	if err := os.Chdir(dirB); err != nil {
-		t.Fatal(err)
-	}
-
-	params.PrevDir = dirA
-	output = captureOutput(t, func() error {
-		return Export(params)
-	})
+	output = session.cd(t, dirB)
 
 	// Should still have cmd_a (inherited from A)
 	// Should NOT have cmd_b (B not authorized)
@@ -137,14 +118,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	}
 
 	// Test 3: Navigate to C (should have A and C, not B)
-	if err := os.Chdir(dirC); err != nil {
-		t.Fatal(err)
-	}
-
-	params.PrevDir = dirB
-	output = captureOutput(t, func() error {
-		return Export(params)
-	})
+	output = session.cd(t, dirC)
 
 	// Should have cmd_a (from A) and cmd_c (from C), but not cmd_b
 	if !strings.Contains(output, "cmd_a") {
@@ -158,14 +132,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	}
 
 	// Test 4: Navigate back to B (THIS IS THE KEY TEST - should cleanup cmd_c)
-	if err := os.Chdir(dirB); err != nil {
-		t.Fatal(err)
-	}
-
-	params.PrevDir = dirC
-	output = captureOutput(t, func() error {
-		return Export(params)
-	})
+	output = session.cd(t, dirB)
 
 	// Should cleanup cmd_c and keep cmd_a
 	if strings.Contains(output, "unalias cmd_c") {
@@ -185,14 +152,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	}
 
 	// Test 5: Navigate to parent of A (should cleanup everything)
-	if err := os.Chdir(tmpDir); err != nil {
-		t.Fatal(err)
-	}
-
-	params.PrevDir = dirB
-	output = captureOutput(t, func() error {
-		return Export(params)
-	})
+	output = session.cd(t, tmpDir)
 
 	// Should cleanup cmd_a
 	if strings.Contains(output, "unalias cmd_a") {
@@ -293,20 +253,8 @@ aliases:
 	}
 
 	// Navigate to C
-	if err := os.Chdir(dirC); err != nil {
-		t.Fatal(err)
-	}
-
-	params := ExportParams{
-		LogLevel:  "error",
-		PrevDir:   "",
-		CachePath: cachePath,
-		AuthPath:  authPath,
-	}
-
-	output := captureOutput(t, func() error {
-		return Export(params)
-	})
+	session := newShellSession(t, &testEnv{CachePath: cachePath, AuthPath: authPath})
+	output := session.cd(t, dirC)
 
 	// Should have all A, B, C
 	if !strings.Contains(output, "cmd_a") || !strings.Contains(output, "cmd_b") || !strings.Contains(output, "cmd_c") {
@@ -314,14 +262,7 @@ aliases:
 	}
 
 	// Navigate to G (which has local_only)
-	if err := os.Chdir(dirG); err != nil {
-		t.Fatal(err)
-	}
-
-	params.PrevDir = dirC
-	output = captureOutput(t, func() error {
-		return Export(params)
-	})
+	output = session.cd(t, dirG)
 
 	// Should cleanup A, B, C
 	if !strings.Contains(output, "unalias cmd_a") || !strings.Contains(output, "unalias cmd_b") || !strings.Contains(output, "unalias cmd_c") {

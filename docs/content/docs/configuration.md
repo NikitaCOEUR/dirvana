@@ -169,7 +169,7 @@ See [Template Variables](advanced/templates) for more details.
 
 ### `local_only`
 
-Prevent merging with parent directory configurations:
+Prevent merging with parent directory configurations. The global configuration still applies; combine with `ignore_global` to drop it too:
 
 ```yaml
 local_only: true

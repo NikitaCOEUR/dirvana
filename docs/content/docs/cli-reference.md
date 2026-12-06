@@ -79,7 +79,13 @@ Prints (or writes with `--output`) the JSON Schema used for validation and edito
 ### `dirvana export`
 
 Prints the shell code for the current directory (aliases, functions, env vars,
-completion registration) plus cleanup code for the directory being left.
+completion registration) plus the cleanup of what the previous export gave
+this shell and the new one does not: aliases and functions are removed, and
+environment variables get back the value they had before dirvana set them
+(or are unset when they had none). Each shell keeps what dirvana defined in
+it in the `DIRVANA_STATE` environment variable, so an alias removed from a
+config file is still removed from the shell, and two shells never undo each
+other's definitions.
 This is what the shell hook evaluates on every directory change — you rarely
 call it directly, except to reload manually:
 

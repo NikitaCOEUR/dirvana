@@ -135,6 +135,24 @@ func TestValidate_MultilineShellCommand(t *testing.T) {
 	assert.Contains(t, result.Errors[0].Message, "multiline")
 }
 
+// A folded block scalar (sh: >) ends with a newline; that is still a
+// one-line command.
+func TestValidate_FoldedShellCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	content := `env:
+  REV:
+    sh: >
+      git rev-parse
+      --short HEAD
+`
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+	result, err := Validate(configPath)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+}
+
 func TestValidate_MultipleErrors(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, ".dirvana.yml")
@@ -154,4 +172,23 @@ env:
 	assert.False(t, result.Valid)
 	// Should have at least 3 errors: name conflict, empty alias, empty shell command
 	assert.GreaterOrEqual(t, len(result.Errors), 3)
+}
+
+// An unquoted TOML decimal has already lost its spelling (1.20 parses as
+// 1.2), so it cannot become the string the user meant. YAML keeps it as
+// written (see TestLoad_YAMLEnvKeepsUnquotedValuesAsWritten).
+func TestValidate_DecimalEnvValue(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), ".dirvana.toml")
+	content := "[env]\nGO_VERSION = 1.20\nPORT = 8080\n\n[env.OTHER]\nvalue = 2.5\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+	result, err := Validate(configPath)
+	require.NoError(t, err)
+	assert.False(t, result.Valid)
+	require.Len(t, result.Errors, 2)
+	fields := []string{result.Errors[0].Field, result.Errors[1].Field}
+	assert.ElementsMatch(t, []string{"env/GO_VERSION", "env/OTHER"}, fields)
+	for _, e := range result.Errors {
+		assert.Contains(t, e.Message, "quote")
+	}
 }

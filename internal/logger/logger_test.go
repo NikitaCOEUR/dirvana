@@ -3,6 +3,7 @@ package logger
 import (
 	"bytes"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -345,6 +346,30 @@ func TestLogger_AllLevels(t *testing.T) {
 	for _, msg := range expectedMessages {
 		if !strings.Contains(output, msg) {
 			t.Errorf("Expected output to contain '%s', got: %s", msg, output)
+		}
+	}
+}
+
+func TestNew_NoColorsOutsideATerminal(t *testing.T) {
+	// A buffer, or a file stderr was redirected to: escape sequences there
+	// are noise in whatever reads it next
+	buf := &bytes.Buffer{}
+	New("warn", buf).Warn().Msg("to a buffer")
+
+	f, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	New("warn", f).Warn().Msg("to a file")
+	_ = f.Close()
+	written, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, output := range map[string]string{"buffer": buf.String(), "file": string(written)} {
+		if strings.Contains(output, "\x1b[") {
+			t.Errorf("%s output holds escape sequences: %q", name, output)
 		}
 	}
 }

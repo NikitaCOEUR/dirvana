@@ -1,6 +1,10 @@
 package setup
 
 import (
+	"fmt"
+	"os"
+	"strings"
+
 	"github.com/NikitaCOEUR/dirvana/internal/fsutil"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
@@ -29,6 +33,9 @@ const (
 	MsgHookUpToDate = "✓ Dirvana hook is up to date"
 )
 
+// DirvanaComment marks the line an RC file sources the hook file from
+const DirvanaComment = "# Dirvana"
+
 // SelectInstallStrategy selects the best installation strategy for the given shell
 func SelectInstallStrategy(shellName string) (InstallStrategy, error) {
 	// Fish requires special handling due to is-interactive block
@@ -50,4 +57,87 @@ func SelectInstallStrategy(shellName string) (InstallStrategy, error) {
 // files are conventionally world-readable)
 func atomicWrite(filename string, data []byte) error {
 	return fsutil.AtomicWrite(filename, data, 0o644)
+}
+
+// removeSourcedHook drops the comment and source line Install added for
+// hookPath, and the blank line Install puts before them so that cycles of
+// install and uninstall do not grow the file. A comment not followed by that
+// source line belongs to the user and stays.
+func removeSourcedHook(content, hookPath string) string {
+	lines := strings.Split(content, "\n")
+	kept := make([]string, 0, len(lines))
+
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == DirvanaComment && i+1 < len(lines) && strings.Contains(lines[i+1], hookPath) {
+			if n := len(kept); n > 0 && strings.TrimSpace(kept[n-1]) == "" {
+				kept = kept[:n-1]
+			}
+			i++
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+
+	return strings.Join(kept, "\n")
+}
+
+// hookNeedsUpdate reports whether hookFile differs from the hook this dirvana
+// generates for shellName. A file that cannot be read needs writing anyway.
+func hookNeedsUpdate(shellName, hookFile string) bool {
+	currentHook, err := os.ReadFile(hookFile)
+	if err != nil {
+		return true
+	}
+
+	expectedHook, err := shell.GenerateHookCode(shellName, shell.BinaryPath())
+	if err != nil {
+		return true
+	}
+	return string(currentHook) != expectedHook
+}
+
+// messageOrUpToDate is the message of the last operation, or the up-to-date
+// one when no operation had anything to report.
+func messageOrUpToDate(message string) string {
+	if message == "" {
+		return MsgHookUpToDate
+	}
+	return message
+}
+
+// sourcedHookInstalled reports whether the hook file exists and rcFile
+// references it, for the strategies that keep the hook out of the RC file.
+func sourcedHookInstalled(hookPath, rcFile string) bool {
+	if _, err := os.Stat(hookPath); os.IsNotExist(err) {
+		return false
+	}
+
+	data, err := os.ReadFile(rcFile)
+	if err != nil {
+		return false
+	}
+
+	return strings.Contains(string(data), hookPath)
+}
+
+// uninstallSourcedHook removes the hook file and the lines sourcing it from
+// rcFile, returning the message to show. rcLabel names rcFile in errors.
+func uninstallSourcedHook(hookPath, rcFile, rcLabel string) (string, error) {
+	if err := os.Remove(hookPath); err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("failed to remove hook file: %w", err)
+	}
+
+	data, err := os.ReadFile(rcFile)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "✓ Nothing to uninstall", nil
+		}
+		return "", fmt.Errorf("failed to read %s: %w", rcLabel, err)
+	}
+
+	if err := atomicWrite(rcFile, []byte(removeSourcedHook(string(data), hookPath))); err != nil {
+		return "", fmt.Errorf("failed to update %s: %w", rcLabel, err)
+	}
+
+	return fmt.Sprintf("✓ Removed hook file: %s\n✓ Removed line from %s", hookPath, rcFile), nil
 }

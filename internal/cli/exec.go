@@ -43,7 +43,7 @@ func Exec(params ExecParams) error {
 	}
 
 	// Resolve the command to execute
-	command, err := resolveCommand(params, dctx.Aliases, dctx.Functions, currentDir, log)
+	command, isFunction, err := resolveCommand(params, dctx.Aliases, dctx.Functions, currentDir, log)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func Exec(params ExecParams) error {
 	}
 
 	// Execute the command via shell
-	return executeCommand(params, command, log)
+	return executeCommand(params, command, isFunction, log)
 }
 
 // execve is a seam over syscall.Exec: the real call replaces the current
@@ -61,74 +61,59 @@ func Exec(params ExecParams) error {
 // the coverage flush) the moment a test reaches it
 var execve = syscall.Exec
 
-// resolveCommand resolves an alias or function and handles conditions/completion
-func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, functions map[string]string, currentDir string, log *logger.Logger) (string, error) {
+// resolveCommand resolves an alias or function and handles conditions/completion.
+// isFunction reports a function body, which reads the arguments as its own
+// positional parameters instead of having them appended.
+func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, functions map[string]string, currentDir string, log *logger.Logger) (command string, isFunction bool, err error) {
 	// Check if alias exists
 	aliasConf, foundAlias := aliases[params.Alias]
 	functionBody, foundFunction := functions[params.Alias]
 
 	if !foundAlias && !foundFunction {
-		return "", fmt.Errorf("alias '%s' not found in dirvana context", params.Alias)
+		return "", false, fmt.Errorf("alias '%s' not found in dirvana context", params.Alias)
 	}
-
-	var command string
 
 	if foundAlias {
-		command = resolveAliasCommand(params, aliasConf, currentDir, log)
-	} else {
-		// Handle function
-		command = "__dirvana_function__" + functionBody
-		log.Debug().Str("function", params.Alias).Msg("Resolving function")
+		command, err = resolveAliasCommand(params, aliasConf, currentDir, log)
+		return command, false, err
 	}
 
-	return command, nil
+	log.Debug().Str("function", params.Alias).Msg("Resolving function")
+	return functionBody, true, nil
 }
 
-// resolveAliasCommand handles alias resolution with conditions and completion
-func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, currentDir string, log *logger.Logger) string {
+// resolveAliasCommand handles alias resolution with conditions and completion.
+//
+// A when: guards the command: when it does not hold - or cannot be told to
+// hold - the main command must not run, so without an else: this is an
+// error that says which condition failed.
+func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, currentDir string, log *logger.Logger) (string, error) {
 	command := aliasConf.Command
 
-	// Evaluate conditions if present
 	if aliasConf.When != nil {
 		log.Debug().Str("alias", params.Alias).Msg("Evaluating conditions")
 
-		// Parse the When struct into a Condition
 		cond, err := condition.Parse(aliasConf.When)
 		if err != nil {
-			// For now, return the main command if condition parsing fails
-			// In the original code, this would return an error
-			log.Debug().Err(err).Str("alias", params.Alias).Msg("Failed to parse conditions, using main command")
-		} else {
-			// Create evaluation context
-			ctx := condition.Context{
-				Env:        buildEnvMap(),
-				WorkingDir: currentDir,
-			}
+			return "", fmt.Errorf("invalid condition for alias '%s': %w", params.Alias, err)
+		}
 
-			// Evaluate the condition
-			ok, msg, err := cond.Evaluate(ctx)
-			if err != nil {
-				// For now, return the main command if evaluation fails
-				log.Debug().Err(err).Str("alias", params.Alias).Msg("Failed to evaluate conditions, using main command")
-			} else if !ok {
-				// Condition not met
-				if aliasConf.Else != "" {
-					// Use fallback command
-					log.Debug().
-						Str("alias", params.Alias).
-						Str("reason", msg).
-						Msg("Condition not met, using fallback command")
-					command = aliasConf.Else
-				} else {
-					// No fallback, would return error in original code
-					log.Debug().
-						Str("alias", params.Alias).
-						Str("reason", msg).
-						Msg("Condition not met, no fallback command")
-				}
-			} else {
-				log.Debug().Str("alias", params.Alias).Msg("Conditions met")
-			}
+		// No Env snapshot: the conditions read the process environment
+		// whenever a variable is not in Env
+		ok, msg, err := cond.Evaluate(condition.Context{WorkingDir: currentDir})
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("failed to evaluate condition for alias '%s': %w", params.Alias, err)
+		case ok:
+			log.Debug().Str("alias", params.Alias).Msg("Conditions met")
+		case aliasConf.Else != "":
+			log.Debug().
+				Str("alias", params.Alias).
+				Str("reason", msg).
+				Msg("Condition not met, using fallback command")
+			command = aliasConf.Else
+		default:
+			return "", fmt.Errorf("condition not met for alias '%s':\n%s", params.Alias, msg)
 		}
 	}
 
@@ -143,11 +128,11 @@ func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, curren
 	}
 
 	log.Debug().Str("alias", params.Alias).Str("command", command).Msg("Resolving alias")
-	return command
+	return command, nil
 }
 
 // executeCommand executes the resolved command via shell
-func executeCommand(params ExecParams, command string, log *logger.Logger) error {
+func executeCommand(params ExecParams, command string, isFunction bool, log *logger.Logger) error {
 	// Detect shell type
 	shellType := shell.Detect("auto")
 
@@ -161,7 +146,11 @@ func executeCommand(params ExecParams, command string, log *logger.Logger) error
 	}
 
 	// Build argv for shell execution
-	argv := shell.BuildArgs(shellExec, shellType, command, params.Args)
+	buildArgs := shell.BuildArgs
+	if isFunction {
+		buildArgs = shell.BuildScriptArgs
+	}
+	argv := buildArgs(shellExec, shellType, command, params.Args)
 
 	log.Debug().
 		Str("shell", shellExec).
@@ -174,21 +163,4 @@ func executeCommand(params ExecParams, command string, log *logger.Logger) error
 
 	// If we reach here, syscall.Exec failed (extremely rare)
 	return fmt.Errorf("failed to execute command: %w", err)
-}
-
-// buildEnvMap creates a map of environment variables for condition evaluation
-func buildEnvMap() map[string]string {
-	envMap := make(map[string]string)
-	for _, env := range os.Environ() {
-		// Split on first '=' only
-		for i := 0; i < len(env); i++ {
-			if env[i] == '=' {
-				key := env[:i]
-				value := env[i+1:]
-				envMap[key] = value
-				break
-			}
-		}
-	}
-	return envMap
 }

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/fsutil"
-	"gopkg.in/yaml.v3"
+	"github.com/goccy/go-yaml"
 )
 
 const (
@@ -49,6 +49,10 @@ const (
 // this completion will not wait on it again.
 var errDownloadPaused = errors.New("download paused after a recent network failure")
 
+// errAnswerPaused reports that this URL recently answered with something
+// unusable, which asking again within DownloadRetryAfter would not change.
+var errAnswerPaused = errors.New("download paused after a recent unusable answer")
+
 // DevMode is set by ldflags during dev builds
 // Production builds will have this as empty string
 var DevMode = ""
@@ -60,6 +64,9 @@ type Registry struct {
 	cacheDir string
 	client   *http.Client
 	baseURL  string
+	// sourceRoot is the source tree a dev build runs from, holding the
+	// registry/ it is developed against
+	sourceRoot string
 
 	mu           sync.RWMutex
 	memConfig    *RegistryConfig
@@ -72,9 +79,28 @@ func NewRegistry(cacheDir string) *Registry {
 		cacheDir: cacheDir,
 		// Not http.DefaultClient: it has no timeout at all, and this runs
 		// while the user waits at the prompt
-		client:  &http.Client{Timeout: DownloadTimeout},
-		baseURL: RegistryBaseURL,
+		client:     &http.Client{Timeout: DownloadTimeout},
+		baseURL:    RegistryBaseURL,
+		sourceRoot: executableSourceRoot(),
 	}
+}
+
+// executableSourceRoot is the directory above the one holding the running
+// binary: the repository root for the bin/dirvana a dev build produces.
+// The registry is located from the executable, never from the working
+// directory - any cloned repository could otherwise ship a registry of its
+// own, checksums included, and choose which script gets sourced.
+func executableSourceRoot() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	// The binary may be reached through a link (the completion test image
+	// links /usr/local/bin/dirvana to the build output)
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(filepath.Dir(exe))
 }
 
 // RegistryConfig represents the external completion scripts registry
@@ -144,6 +170,10 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 	if r.downloadRecentlyFailed() {
 		return nil, errDownloadPaused
 	}
+	answerMarker := r.answerFailurePath(url)
+	if markerIsRecent(answerMarker) {
+		return nil, errAnswerPaused
+	}
 
 	resp, err := r.client.Get(url)
 	if err != nil {
@@ -156,11 +186,13 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 	r.clearDownloadFailure()
 
 	if resp.StatusCode != http.StatusOK {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("failed to download: HTTP %d", resp.StatusCode)
 	}
 
 	// Check Content-Length if available
 	if resp.ContentLength > maxSize {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("content too large: %d bytes (max %d)", resp.ContentLength, maxSize)
 	}
 
@@ -173,9 +205,11 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 
 	// Check if we exceeded the limit
 	if int64(len(data)) > maxSize {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("content too large: exceeds %d bytes", maxSize)
 	}
 
+	_ = os.Remove(answerMarker)
 	return data, nil
 }
 
@@ -188,14 +222,33 @@ func (r *Registry) downloadFailurePath() string {
 	return filepath.Join(r.cacheDir, "completion-download-failed")
 }
 
+// answerFailurePath is the marker recording that url answered with
+// something unusable: an HTTP error, an oversized body, a checksum mismatch.
+// It is scoped to the URL, since the network itself works and the other
+// downloads must go on.
+func (r *Registry) answerFailurePath(url string) string {
+	if r.cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(r.cacheDir, "completion-download-failed-"+computeHash([]byte(url))[:16])
+}
+
 // downloadRecentlyFailed reports whether the last attempt failed recently
 // enough that trying again would just make the user wait for nothing.
 func (r *Registry) downloadRecentlyFailed() bool {
-	path := r.downloadFailurePath()
+	return markerIsRecent(r.downloadFailurePath())
+}
+
+func (r *Registry) noteDownloadFailure() {
+	touchMarker(r.downloadFailurePath())
+}
+
+// markerIsRecent reports whether a failure marker was written less than
+// DownloadRetryAfter ago
+func markerIsRecent(path string) bool {
 	if path == "" {
 		return false
 	}
-
 	info, err := os.Stat(path)
 	if err != nil {
 		return false
@@ -203,8 +256,9 @@ func (r *Registry) downloadRecentlyFailed() bool {
 	return time.Since(info.ModTime()) < DownloadRetryAfter
 }
 
-func (r *Registry) noteDownloadFailure() {
-	if path := r.downloadFailurePath(); path != "" {
+// touchMarker records a failure; its modification time is the record
+func touchMarker(path string) {
+	if path != "" {
 		_ = fsutil.AtomicWrite(path, nil, fsutil.StateFilePerm)
 	}
 }
@@ -220,11 +274,6 @@ func (r *Registry) clearDownloadFailure() {
 //nolint:unparam // version parameter is kept for future registry format versioning
 func getRegistryPath(cacheDir, version string) string {
 	return filepath.Join(cacheDir, fmt.Sprintf("completion-registry-%s.yml", version))
-}
-
-// getRegistryHashPath returns the path to store the registry hash
-func getRegistryHashPath(cacheDir, version string) string {
-	return filepath.Join(cacheDir, fmt.Sprintf("completion-registry-%s.hash", version))
 }
 
 // downloadRegistry downloads the registry from GitHub
@@ -253,23 +302,17 @@ func computeHash(data []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// LoadRegistry loads the registry, using cache if valid
-// getLocalRegistryPath returns the path to local registry file (for dev mode)
-func getLocalRegistryPath(version string) string {
-	// Try to find registry in current working directory or project root
-	possiblePaths := []string{
-		filepath.Join("registry", version, "completion-scripts.yml"),
-		filepath.Join("..", "registry", version, "completion-scripts.yml"),
-		filepath.Join("..", "..", "registry", version, "completion-scripts.yml"),
+// localRegistryPath returns the registry of the source tree a dev build runs
+// from, or "" when there is none
+func (r *Registry) localRegistryPath(version string) string {
+	if r.sourceRoot == "" {
+		return ""
 	}
-
-	for _, path := range possiblePaths {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
+	path := filepath.Join(r.sourceRoot, "registry", version, "completion-scripts.yml")
+	if _, err := os.Stat(path); err != nil {
+		return ""
 	}
-
-	return ""
+	return path
 }
 
 // Load loads the registry, using cache if valid
@@ -288,25 +331,26 @@ func (r *Registry) Load() (*RegistryConfig, error) {
 	version := DefaultRegistryVersion
 
 	// Try to load from local registry (dev mode)
-	if config, ok := tryLoadLocalRegistry(version); ok {
+	if config, ok := r.tryLoadLocalRegistry(version); ok {
 		r.updateMemoryCache(config)
 		return config, nil
 	}
 
 	// Try to load from cache
 	registryPath := getRegistryPath(r.cacheDir, version)
-	if config, ok := tryLoadCachedRegistry(registryPath); ok {
-		r.updateMemoryCache(config)
-		return config, nil
+	cached, cachedAt, cacheErr := readRegistryFile(registryPath)
+	if cacheErr == nil && time.Since(cachedAt) < RegistryTTL {
+		r.updateMemoryCache(cached)
+		return cached, nil
 	}
 
 	// Download fresh registry
 	data, err := r.downloadRegistry(version)
 	if err != nil {
-		// If download fails, try to use expired cache
-		if config, ok := tryLoadExpiredCache(registryPath); ok {
-			r.updateMemoryCache(config)
-			return config, nil
+		// An expired registry still beats none
+		if cacheErr == nil {
+			r.updateMemoryCache(cached)
+			return cached, nil
 		}
 		return nil, err
 	}
@@ -328,7 +372,7 @@ func (r *Registry) updateMemoryCache(config *RegistryConfig) {
 }
 
 // tryLoadLocalRegistry attempts to load registry from local filesystem (dev mode)
-func tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
+func (r *Registry) tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
 	// Determine if we should use local registry
 	useLocal := false
 	if DevMode != "" {
@@ -343,68 +387,37 @@ func tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
 		return nil, false
 	}
 
-	localPath := getLocalRegistryPath(version)
+	localPath := r.localRegistryPath(version)
 	if localPath == "" {
 		return nil, false
 	}
 
-	data, err := os.ReadFile(localPath)
+	config, _, err := readRegistryFile(localPath)
+	return config, err == nil
+}
+
+// readRegistryFile parses a registry file and reports when it was written,
+// which is what its freshness is judged on
+func readRegistryFile(path string) (*RegistryConfig, time.Time, error) {
+	info, err := os.Stat(path)
 	if err != nil {
-		return nil, false
+		return nil, time.Time{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 
 	var config RegistryConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, false
+		return nil, time.Time{}, err
 	}
-
-	return &config, true
-}
-
-// tryLoadCachedRegistry attempts to load valid (non-expired) cache
-func tryLoadCachedRegistry(registryPath string) (*RegistryConfig, bool) {
-	data, err := os.ReadFile(registryPath)
-	if err != nil {
-		return nil, false
-	}
-
-	// Check if cache is still valid (based on TTL)
-	info, err := os.Stat(registryPath)
-	if err != nil || time.Since(info.ModTime()) >= RegistryTTL {
-		return nil, false
-	}
-
-	// Cache is valid, parse and return
-	var config RegistryConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, false
-	}
-
-	return &config, true
-}
-
-// tryLoadExpiredCache attempts to load expired cache as fallback
-func tryLoadExpiredCache(registryPath string) (*RegistryConfig, bool) {
-	cachedData, err := os.ReadFile(registryPath)
-	if err != nil {
-		return nil, false
-	}
-
-	var config RegistryConfig
-	if err := yaml.Unmarshal(cachedData, &config); err != nil {
-		return nil, false
-	}
-
-	return &config, true
+	return &config, info.ModTime(), nil
 }
 
 // saveCachedRegistry saves registry data to cache and parses it
 func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig, error) {
 	registryPath := getRegistryPath(cacheDir, version)
-	hashPath := getRegistryHashPath(cacheDir, version)
-
-	// Compute and store hash
-	hash := computeHash(data)
 
 	// Create cache dir if needed
 	if err := os.MkdirAll(filepath.Dir(registryPath), fsutil.StateDirPerm); err != nil {
@@ -415,9 +428,6 @@ func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig,
 	if err := fsutil.AtomicWrite(registryPath, data, fsutil.StateFilePerm); err != nil {
 		return nil, fmt.Errorf("failed to cache registry: %w", err)
 	}
-
-	// Save hash
-	_ = fsutil.AtomicWrite(hashPath, []byte(hash), fsutil.StateFilePerm)
 
 	// Parse registry
 	var config RegistryConfig
@@ -430,7 +440,12 @@ func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig,
 
 // GetCompletionScriptPath returns the cache path for a completion script
 func GetCompletionScriptPath(cacheDir, tool, shell string) string {
-	return filepath.Join(cacheDir, "completion-scripts", shell, tool)
+	return filepath.Join(completionScriptsDir(cacheDir, shell), tool)
+}
+
+// completionScriptsDir is where downloaded completion scripts for a shell live
+func completionScriptsDir(cacheDir, shell string) string {
+	return filepath.Join(cacheDir, "completion-scripts", shell)
 }
 
 // DownloadScript downloads a completion script from the registry config.
@@ -469,6 +484,7 @@ func (r *Registry) DownloadScript(tool, shell string, registry *RegistryConfig) 
 
 	// Verify checksum
 	if hash := computeHash(data); hash != scriptInfo.SHA256 {
+		touchMarker(r.answerFailurePath(scriptInfo.URL))
 		return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", tool, scriptInfo.SHA256, hash)
 	}
 

@@ -14,6 +14,9 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 
 cd "$PROJECT_ROOT"
 
+# go.mod is the single source of the Go version
+GO_VERSION=$(awk '/^go /{print $2}' go.mod)
+
 SHELLS=("bash" "zsh" "fish")
 FAILED=0
 
@@ -23,6 +26,7 @@ for shell in "${SHELLS[@]}"; do
 
     # Build Docker image
     docker build -t dirvana-test-$shell \
+        --build-arg GO_VERSION="$GO_VERSION" \
         -f "$SCRIPT_DIR/Dockerfile.$shell" \
         "$PROJECT_ROOT"
 

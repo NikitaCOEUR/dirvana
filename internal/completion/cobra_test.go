@@ -85,7 +85,7 @@ func TestCobraCompleter_Supports_NonExistentCommand(t *testing.T) {
 	c := NewCobraCompleter()
 
 	// Test with a command that doesn't exist
-	result := c.Supports("this-command-does-not-exist-12345", []string{})
+	result := c.Supports(t.Context(), "this-command-does-not-exist-12345", []string{})
 	assert.False(t, result, "Should return false for non-existent command")
 }
 
@@ -93,7 +93,7 @@ func TestCobraCompleter_Supports_EmptyTool(t *testing.T) {
 	c := NewCobraCompleter()
 
 	// Test with empty tool name
-	result := c.Supports("", []string{})
+	result := c.Supports(t.Context(), "", []string{})
 	assert.False(t, result, "Should return false for empty tool name")
 }
 
@@ -101,7 +101,7 @@ func TestCobraCompleter_Complete_NonExistentCommand(t *testing.T) {
 	c := NewCobraCompleter()
 
 	// Test completion with non-existent command
-	suggestions, err := c.Complete("this-command-does-not-exist-12345", []string{"__complete"})
+	suggestions, err := c.Complete(t.Context(), "this-command-does-not-exist-12345", []string{"__complete"})
 	assert.Error(t, err, "Should return error for non-existent command")
 	assert.Nil(t, suggestions)
 }
@@ -176,7 +176,7 @@ echo ":8"
 
 		// Call Complete which should trigger completeFilesWithExtensions
 		// Pass empty args so it searches without prefix filter
-		suggestions, err := c.Complete(scriptPath, []string{})
+		suggestions, err := c.Complete(t.Context(), scriptPath, []string{})
 		assert.NoError(t, err)
 
 		// Should return files with matching extensions
@@ -213,7 +213,7 @@ echo ":16"
 
 		// Call Complete which should trigger completeDirectories
 		// Pass empty args so it searches without prefix filter
-		suggestions, err := c.Complete(scriptPath, []string{})
+		suggestions, err := c.Complete(t.Context(), scriptPath, []string{})
 		assert.NoError(t, err)
 
 		// Should return only directories
@@ -239,7 +239,7 @@ echo ":0"
 		require.NoError(t, os.WriteFile(scriptPath, []byte(mockScript), 0o755))
 
 		// Call Complete which should return suggestions as-is
-		suggestions, err := c.Complete(scriptPath, []string{})
+		suggestions, err := c.Complete(t.Context(), scriptPath, []string{})
 		assert.NoError(t, err)
 
 		// Should return the suggestions without modification

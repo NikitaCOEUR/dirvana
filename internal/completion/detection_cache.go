@@ -26,6 +26,11 @@ type DetectionCache struct {
 	ttl      time.Duration
 }
 
+// detectionCachePath is where the detection cache of a cache directory lives
+func detectionCachePath(cacheDir string) string {
+	return filepath.Join(cacheDir, "completion-detection.json")
+}
+
 // NewDetectionCache creates or loads a detection cache with a 24h TTL.
 // A missing, unreadable or corrupt cache file yields an empty cache —
 // detection results are always recomputable, so this never fails.
@@ -67,16 +72,19 @@ func (c *DetectionCache) Set(tool string, completerType string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	entry := CacheEntry{
+	// Setting what is already known renews the entry, so that a detection
+	// in use never ages out - but only past half its TTL, which keeps it
+	// alive without writing the file on every completion
+	if existing, ok := c.cache[tool]; ok && existing.CompleterType == completerType &&
+		time.Since(existing.Timestamp) < c.ttl/2 {
+		return
+	}
+
+	c.cache[tool] = CacheEntry{
 		CompleterType: completerType,
 		Timestamp:     time.Now(),
 	}
-
-	// Only mark as modified if the completer type actually changed
-	if existing, ok := c.cache[tool]; !ok || existing.CompleterType != completerType {
-		c.cache[tool] = entry
-		c.modified = true
-	}
+	c.modified = true
 }
 
 // Save persists the cache to disk if it was modified
