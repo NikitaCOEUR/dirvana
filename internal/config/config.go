@@ -58,23 +58,19 @@ const (
 	GlobalConfigName = "global.yml"
 )
 
-// EnvVar represents an environment variable that can be static or dynamic (shell command)
-type EnvVar struct {
-	Value string // Static value or result of shell command
-	Sh    string // Shell command to execute (mutually exclusive with Value)
-}
-
-// When represents conditions that must be met for an alias to execute
+// When represents conditions that must be met for an alias to execute.
+// parseWhen builds it from the raw alias map: aliases are not unmarshaled
+// into structs, so it carries no koanf tags.
 type When struct {
 	// Atomic conditions (syntactic sugar for single condition)
-	File    string `koanf:"file"`    // Path to file that must exist (supports env var expansion)
-	Var     string `koanf:"var"`     // Environment variable that must be set and non-empty
-	Dir     string `koanf:"dir"`     // Path to directory that must exist (supports env var expansion)
-	Command string `koanf:"command"` // Command that must exist in PATH
+	File    string // Path to file that must exist (supports env var expansion)
+	Var     string // Environment variable that must be set and non-empty
+	Dir     string // Path to directory that must exist (supports env var expansion)
+	Command string // Command that must exist in PATH
 
 	// Composite conditions
-	All []When `koanf:"all"` // All conditions must be true (AND)
-	Any []When `koanf:"any"` // At least one condition must be true (OR)
+	All []When // All conditions must be true (AND)
+	Any []When // At least one condition must be true (OR)
 }
 
 // AliasConfig represents an alias with optional completion override
@@ -89,7 +85,7 @@ type AliasConfig struct {
 type Config struct {
 	Aliases      map[string]interface{} `koanf:"aliases"` // Can be string or AliasConfig struct
 	Functions    map[string]string      `koanf:"functions"`
-	Env          map[string]interface{} `koanf:"env"` // Can be string or EnvVar struct
+	Env          map[string]interface{} `koanf:"env"` // Can be string or a map with sh/value
 	LocalOnly    bool                   `koanf:"local_only"`
 	IgnoreGlobal bool                   `koanf:"ignore_global"`
 	ConfigDir    string                 // Directory containing the config file (not persisted in YAML)
@@ -363,7 +359,7 @@ func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 			// Simple string value
 			staticVars[key] = v
 		case map[string]interface{}:
-			// Structured EnvVar with 'sh' field
+			// Map form: {sh: ...} or {value: ...}
 			if sh, ok := v["sh"].(string); ok && sh != "" {
 				shellVars[key] = sh
 			} else if val, ok := v["value"].(string); ok {
