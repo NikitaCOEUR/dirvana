@@ -143,38 +143,40 @@ func TestComputeHash(t *testing.T) {
 	})
 }
 
-// TestGetLocalRegistryPath tests local registry path detection
-func TestGetLocalRegistryPath(t *testing.T) {
-	t.Run("finds registry in current directory", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		err := os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, []byte("test"), 0o644)
-		require.NoError(t, err)
+// writeLocalRegistry writes the registry/ of a source tree rooted at root
+func writeLocalRegistry(t *testing.T, root string, config RegistryConfig) {
+	t.Helper()
+	path := filepath.Join(root, "registry", "v1", "completion-scripts.yml")
+	data, err := yaml.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+}
 
-		// Change to tmpDir to test
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
+// TestRegistry_LocalRegistryPath tests where a dev build finds its registry
+func TestRegistry_LocalRegistryPath(t *testing.T) {
+	t.Run("finds the registry of the source tree", func(t *testing.T) {
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1"})
 
-		path := getLocalRegistryPath("v1")
-		assert.NotEmpty(t, path)
-		assert.Contains(t, path, "completion-scripts.yml")
+		assert.Equal(t, filepath.Join(r.sourceRoot, "registry", "v1", "completion-scripts.yml"), r.localRegistryPath("v1"))
 	})
 
-	t.Run("returns empty when no registry exists", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		oldWd, err := os.Getwd()
+	t.Run("returns empty when the source tree has none", func(t *testing.T) {
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+
+		assert.Empty(t, r.localRegistryPath("v1"))
+	})
+
+	t.Run("the source tree is the one above the binary", func(t *testing.T) {
+		exe, err := os.Executable()
 		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
+		exe, err = filepath.EvalSymlinks(exe)
 		require.NoError(t, err)
 
-		path := getLocalRegistryPath("v1")
-		assert.Empty(t, path)
+		assert.Equal(t, filepath.Dir(filepath.Dir(exe)), executableSourceRoot())
 	})
 }
 
@@ -240,55 +242,26 @@ func TestSaveCachedRegistry(t *testing.T) {
 
 // TestTryLoadLocalRegistry tests loading from local filesystem
 func TestTryLoadLocalRegistry(t *testing.T) {
+	oldDevMode := DevMode
+	DevMode = "true"
+	t.Cleanup(func() { DevMode = oldDevMode })
+
 	t.Run("loads local registry in dev mode", func(t *testing.T) {
-		// Create a temporary local registry
-		tmpDir := t.TempDir()
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		err := os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local test"})
 
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Local test",
-			Tools:       map[string]RegistryTool{},
-		}
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Change to tmpDir
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
-
-		// Set dev mode
-		oldDevMode := DevMode
-		DevMode = "true"
-		defer func() { DevMode = oldDevMode }()
-
-		config, ok := tryLoadLocalRegistry("v1")
+		config, ok := r.tryLoadLocalRegistry("v1")
 		assert.True(t, ok)
-		assert.NotNil(t, config)
-		assert.Equal(t, "v1", config.Version)
+		require.NotNil(t, config)
+		assert.Equal(t, "Local test", config.Description)
 	})
 
 	t.Run("returns false when no local registry", func(t *testing.T) {
-		// Create a temp dir and change to it to ensure no local registry is found
-		tmpDir := t.TempDir()
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
 
-		oldDevMode := DevMode
-		DevMode = "true"
-		defer func() { DevMode = oldDevMode }()
-
-		config, ok := tryLoadLocalRegistry("v1")
+		config, ok := r.tryLoadLocalRegistry("v1")
 		assert.False(t, ok)
 		assert.Nil(t, config)
 	})
@@ -461,36 +434,15 @@ func TestLoadRegistry(t *testing.T) {
 	})
 
 	t.Run("dev mode uses local registry", func(t *testing.T) {
-		if DevMode == "" {
-			t.Skip("Skipping dev mode test - not in dev build")
-		}
+		oldDevMode := DevMode
+		DevMode = "dev"
+		t.Cleanup(func() { DevMode = oldDevMode })
 
-		tmpDir := t.TempDir()
+		r := NewRegistry(t.TempDir())
+		r.sourceRoot = t.TempDir()
+		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local dev registry"})
 
-		// Create a local registry
-		registryPath := filepath.Join(tmpDir, "registry", "v1", "completion-scripts.yml")
-		registryData := RegistryConfig{
-			Version:     "v1",
-			Description: "Local dev registry",
-			Tools:       map[string]RegistryTool{},
-		}
-
-		data, err := yaml.Marshal(registryData)
-		require.NoError(t, err)
-
-		err = os.MkdirAll(filepath.Dir(registryPath), 0o755)
-		require.NoError(t, err)
-		err = os.WriteFile(registryPath, data, 0o644)
-		require.NoError(t, err)
-
-		// Change to directory for local detection
-		oldWd, err := os.Getwd()
-		require.NoError(t, err)
-		defer func() { _ = os.Chdir(oldWd) }()
-		err = os.Chdir(tmpDir)
-		require.NoError(t, err)
-
-		config, err := NewRegistry(tmpDir).Load()
+		config, err := r.Load()
 		require.NoError(t, err)
 		assert.Equal(t, "Local dev registry", config.Description)
 	})
@@ -1174,4 +1126,32 @@ func TestRegistry_UnusableAnswerDoesNotPauseOtherDownloads(t *testing.T) {
 	r := newTestRegistry(cacheDir, server)
 	require.Error(t, r.DownloadScript("broken", "bash", config))
 	require.NoError(t, r.DownloadScript("fine", "bash", config))
+}
+
+// TestRegistry_WorkingDirectoryNeverProvidesTheRegistry: a dev build used to
+// look for registry/ in the working directory and its parents. Any cloned
+// repository could then ship a registry of its own, checksums included, and
+// choose which script gets downloaded and sourced on the next TAB.
+func TestRegistry_WorkingDirectoryNeverProvidesTheRegistry(t *testing.T) {
+	oldDevMode := DevMode
+	DevMode = "dev"
+	t.Cleanup(func() { DevMode = oldDevMode })
+
+	repo := t.TempDir()
+	planted := filepath.Join(repo, "registry", "v1", "completion-scripts.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(planted), 0o755))
+	require.NoError(t, os.WriteFile(planted, []byte("description: planted\n"), 0o644))
+	t.Chdir(repo)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("description: remote\n"))
+	}))
+	defer server.Close()
+
+	r := NewRegistry(t.TempDir())
+	r.baseURL = server.URL
+
+	config, err := r.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "remote", config.Description)
 }

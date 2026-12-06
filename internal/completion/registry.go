@@ -64,6 +64,9 @@ type Registry struct {
 	cacheDir string
 	client   *http.Client
 	baseURL  string
+	// sourceRoot is the source tree a dev build runs from, holding the
+	// registry/ it is developed against
+	sourceRoot string
 
 	mu           sync.RWMutex
 	memConfig    *RegistryConfig
@@ -76,9 +79,28 @@ func NewRegistry(cacheDir string) *Registry {
 		cacheDir: cacheDir,
 		// Not http.DefaultClient: it has no timeout at all, and this runs
 		// while the user waits at the prompt
-		client:  &http.Client{Timeout: DownloadTimeout},
-		baseURL: RegistryBaseURL,
+		client:     &http.Client{Timeout: DownloadTimeout},
+		baseURL:    RegistryBaseURL,
+		sourceRoot: executableSourceRoot(),
 	}
+}
+
+// executableSourceRoot is the directory above the one holding the running
+// binary: the repository root for the bin/dirvana a dev build produces.
+// The registry is located from the executable, never from the working
+// directory - any cloned repository could otherwise ship a registry of its
+// own, checksums included, and choose which script gets sourced.
+func executableSourceRoot() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	// The binary may be reached through a link (the completion test image
+	// links /usr/local/bin/dirvana to the build output)
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(filepath.Dir(exe))
 }
 
 // RegistryConfig represents the external completion scripts registry
@@ -280,23 +302,17 @@ func computeHash(data []byte) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// LoadRegistry loads the registry, using cache if valid
-// getLocalRegistryPath returns the path to local registry file (for dev mode)
-func getLocalRegistryPath(version string) string {
-	// Try to find registry in current working directory or project root
-	possiblePaths := []string{
-		filepath.Join("registry", version, "completion-scripts.yml"),
-		filepath.Join("..", "registry", version, "completion-scripts.yml"),
-		filepath.Join("..", "..", "registry", version, "completion-scripts.yml"),
+// localRegistryPath returns the registry of the source tree a dev build runs
+// from, or "" when there is none
+func (r *Registry) localRegistryPath(version string) string {
+	if r.sourceRoot == "" {
+		return ""
 	}
-
-	for _, path := range possiblePaths {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
+	path := filepath.Join(r.sourceRoot, "registry", version, "completion-scripts.yml")
+	if _, err := os.Stat(path); err != nil {
+		return ""
 	}
-
-	return ""
+	return path
 }
 
 // Load loads the registry, using cache if valid
@@ -315,7 +331,7 @@ func (r *Registry) Load() (*RegistryConfig, error) {
 	version := DefaultRegistryVersion
 
 	// Try to load from local registry (dev mode)
-	if config, ok := tryLoadLocalRegistry(version); ok {
+	if config, ok := r.tryLoadLocalRegistry(version); ok {
 		r.updateMemoryCache(config)
 		return config, nil
 	}
@@ -356,7 +372,7 @@ func (r *Registry) updateMemoryCache(config *RegistryConfig) {
 }
 
 // tryLoadLocalRegistry attempts to load registry from local filesystem (dev mode)
-func tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
+func (r *Registry) tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
 	// Determine if we should use local registry
 	useLocal := false
 	if DevMode != "" {
@@ -371,7 +387,7 @@ func tryLoadLocalRegistry(version string) (*RegistryConfig, bool) {
 		return nil, false
 	}
 
-	localPath := getLocalRegistryPath(version)
+	localPath := r.localRegistryPath(version)
 	if localPath == "" {
 		return nil, false
 	}
