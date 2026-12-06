@@ -183,8 +183,10 @@ func isParentOf(parent, child string) bool {
 		return false
 	}
 	// Child is strictly under parent when the relative path is neither
-	// "." (same directory) nor escapes upward with ".."
-	return rel != "." && !strings.HasPrefix(rel, "..")
+	// "." (same directory) nor escapes upward with "..". Only a whole ".."
+	// element escapes: "..data" (as Kubernetes mounts ConfigMaps) is an
+	// ordinary subdirectory.
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // IsValid checks if cached entry is valid for given hash and version

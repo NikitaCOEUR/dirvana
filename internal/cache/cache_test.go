@@ -273,6 +273,20 @@ func TestIsParentOf(t *testing.T) {
 			expected: true,
 		},
 		{
+			// Regression: a name merely starting with ".." is not an
+			// upward escape (Kubernetes mounts ConfigMaps under "..data")
+			name:     "child named like ..data",
+			parent:   "/home/user",
+			child:    "/home/user/..data",
+			expected: true,
+		},
+		{
+			name:     "parent of the parent",
+			parent:   "/home/user/project",
+			child:    "/home/other",
+			expected: false,
+		},
+		{
 			name:     "single-character sibling",
 			parent:   "/home/user/a",
 			child:    "/home/user/b",
