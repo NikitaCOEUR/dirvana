@@ -33,6 +33,13 @@ __dirvana_complete() {
       COMPREPLY[0]="$result"
     fi
 
+    # cur was read with -n : so dirvana sees "foo:ba" whole, but readline
+    # split the word at the colon and replaces only "ba": strip the part it
+    # keeps, or "foo:ba" completes to "foo:foo:bar"
+    if declare -F __ltrim_colon_completions >/dev/null; then
+      __ltrim_colon_completions "$cur"
+    fi
+
     # If any suggestion ends with /, disable space after completion
     # Check after formatting to handle both raw and formatted completions
     case "${COMPREPLY[*]}" in

@@ -79,3 +79,52 @@ func TestZsh_ColonInValueIsNotADescription(t *testing.T) {
 	assert.Equal(t, "nginx:latest", zshComplete(t, "k nginx:l", suggestions...))
 	assert.Equal(t, "nginx:", zshComplete(t, "k ngi", suggestions...))
 }
+
+// bashCompletionFramework is where distributions install bash-completion
+const bashCompletionFramework = "/usr/share/bash-completion/bash_completion"
+
+// bashComplete calls the completion function the way bash does for a line
+// whose words readline split as given, and returns COMPREPLY. Under set -u,
+// as the user's shell may be.
+func bashComplete(t *testing.T, words []string, suggestions ...string) []string {
+	t.Helper()
+	bash := requireShell(t, "bash")
+	if _, err := os.Stat(bashCompletionFramework); err != nil {
+		t.Skip("bash-completion is not installed")
+	}
+
+	script := `
+set -u
+source "$FRAMEWORK"
+source bash.tmpl
+dirvana() { printf '%s\n' "$DIRVANA_FAKE_SUGGESTIONS"; }
+read -ra COMP_WORDS <<< "$WORDS"
+COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
+COMP_LINE="$LINE"
+COMP_POINT=${#COMP_LINE}
+__dirvana_complete
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	cmd := exec.CommandContext(t.Context(), bash, "--norc", "--noprofile", "-c", script)
+	cmd.Env = append(os.Environ(),
+		"FRAMEWORK="+bashCompletionFramework,
+		// Set by an interactive bash, which this is standing in for
+		"COLUMNS=80",
+		"WORDS="+strings.Join(words, " "),
+		"LINE="+strings.Join(words, ""),
+		"DIRVANA_FAKE_SUGGESTIONS="+strings.Join(suggestions, "\n"),
+	)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "bash failed:\n%s", out)
+
+	return strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+}
+
+func TestBash_ColonInCurrentWordIsNotInsertedTwice(t *testing.T) {
+	// readline splits "k foo:ba" at the colon (it is in COMP_WORDBREAKS) and
+	// replaces only "ba" with what COMPREPLY holds, so the reply must not
+	// repeat "foo:" or the line becomes "k foo:foo:bar"
+	assert.Equal(t, []string{"bar"}, bashComplete(t, []string{"k", "foo", ":", "ba"}, "foo:bar"))
+	assert.Equal(t, []string{"bar  (first)", "baz  (second)"},
+		bashComplete(t, []string{"k", "foo", ":", "ba"}, "foo:bar\tfirst", "foo:baz\tsecond"))
+}
