@@ -63,12 +63,13 @@ type EnvConfig struct {
 }
 
 // envScalarSchemas describes a static env value: a string, or an unquoted
-// integer or boolean that Load turns into its string form. Decimals are left
-// out: 1.20 parses as 1.2.
+// number or boolean that Load turns into its string form. A YAML file keeps
+// it as written; TOML and JSON decimals (1.20 parses as 1.2) are reported by
+// Validate, which knows the format.
 func envScalarSchemas(description string) []*jsonschema.Schema {
 	return []*jsonschema.Schema{
 		{Type: "string", Description: description},
-		{Type: "integer", Description: description},
+		{Type: "number", Description: description},
 		{Type: "boolean", Description: description},
 	}
 }

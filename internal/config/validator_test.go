@@ -174,11 +174,12 @@ env:
 	assert.GreaterOrEqual(t, len(result.Errors), 3)
 }
 
-// An unquoted decimal has already lost its spelling (1.20 parses as 1.2),
-// so it cannot become the string the user meant.
+// An unquoted TOML decimal has already lost its spelling (1.20 parses as
+// 1.2), so it cannot become the string the user meant. YAML keeps it as
+// written (see TestLoad_YAMLEnvKeepsUnquotedValuesAsWritten).
 func TestValidate_DecimalEnvValue(t *testing.T) {
-	configPath := filepath.Join(t.TempDir(), ".dirvana.yml")
-	content := "env:\n  GO_VERSION: 1.20\n  OTHER:\n    value: 2.5\n  PORT: 8080\n"
+	configPath := filepath.Join(t.TempDir(), ".dirvana.toml")
+	content := "[env]\nGO_VERSION = 1.20\nPORT = 8080\n\n[env.OTHER]\nvalue = 2.5\n"
 	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
 
 	result, err := Validate(configPath)

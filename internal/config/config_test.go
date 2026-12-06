@@ -1226,3 +1226,33 @@ func TestConfig_Load_ScalarEnvValues(t *testing.T) {
 		})
 	}
 }
+
+// An unquoted value reaches the shell as it is written: the YAML parser
+// alone would turn 0755 into 493 and 1.20 into 1.2
+func TestLoad_YAMLEnvKeepsUnquotedValuesAsWritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(path, []byte(`env:
+  MODE: 0755
+  HEX: 0x10
+  ZIP: 01234
+  GO_VERSION: 1.20
+  PORT: 8080
+  DEBUG: true
+  NESTED:
+    value: 0755
+  QUOTED: "0755"
+`), 0o644))
+
+	cfg, err := New().Load(path)
+	require.NoError(t, err)
+	static, _ := cfg.GetEnvVars()
+	assert.Equal(t, map[string]string{
+		"MODE": "0755", "HEX": "0x10", "ZIP": "01234", "GO_VERSION": "1.20",
+		"PORT": "8080", "DEBUG": "true", "NESTED": "0755", "QUOTED": "0755",
+	}, static)
+
+	result, err := Validate(path)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+}

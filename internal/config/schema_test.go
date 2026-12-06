@@ -202,7 +202,13 @@ func TestValidateWithSchema_ScalarEnvValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Valid, "%v", result.Errors)
 
+	// A decimal fits the schema; whether its spelling survived depends on
+	// the format, which Validate checks
 	result, err = ValidateWithSchema("test.yml", []byte("env:\n  GO_VERSION: 1.20\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+
+	result, err = ValidateWithSchema("test.yml", []byte("env:\n  LIST: [a, b]\n"))
 	require.NoError(t, err)
 	assert.False(t, result.Valid)
 }
