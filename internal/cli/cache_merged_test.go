@@ -107,6 +107,58 @@ func TestExport_LeavesAnUpToDateEntryAlone(t *testing.T) {
 	assert.Equal(t, "ls -l", cachedEntry(t, env.CachePath, project).MergedAliases["ll"].Command)
 }
 
+// Every alias shape must read back from the cache as it was stored, or each
+// export would rewrite the whole file for nothing
+func TestExport_LeavesARichEntryAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, `aliases:
+  k:
+    command: kubectl
+    completion: false
+  g:
+    command: git
+    completion: git
+  cond:
+    command: echo yes
+    else: echo no
+    when:
+      all:
+        - file: x
+        - any:
+            - var: HOME
+            - command: ls
+functions:
+  f: echo f
+`)
+	env.allow(t)
+	project, err := os.Getwd()
+	require.NoError(t, err)
+
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	first := cachedEntry(t, env.CachePath, project)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.True(t, first.Timestamp.Equal(cachedEntry(t, env.CachePath, project).Timestamp))
+}
+
+// The same files can expand to other values: a template reading the
+// environment must reach exec as of the latest export, not the first one
+func TestExport_RefreshesASnapshotWhoseTemplatesExpandedDifferently(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  e: echo val={{ env \"DIRVANA_TEST_FOO\" }}\n")
+	env.allow(t)
+	project, err := os.Getwd()
+	require.NoError(t, err)
+
+	t.Setenv("DIRVANA_TEST_FOO", "1")
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	t.Setenv("DIRVANA_TEST_FOO", "2")
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+
+	assert.Equal(t, "echo val=2", cachedEntry(t, env.CachePath, project).MergedAliases["e"].Command)
+}
+
 func TestExport_KeepsTheParentSnapshotWhenEnteringAChild(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	env := newTestEnv(t)

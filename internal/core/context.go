@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -187,10 +188,15 @@ func StoreMerged(cacheStore *cache.Cache, dir, hierarchyHash string, c *Context,
 	if hierarchyHash == "" {
 		return nil
 	}
+	// The content is compared too: the same files can expand to other
+	// values, through a template reading the environment ({{ env "FOO" }})
 	if old, found := cacheStore.Get(dir); found &&
 		old.Version == version.Version &&
 		old.HierarchyHash == hierarchyHash &&
-		old.MergedAliases != nil {
+		old.LocalOnly == localOnly &&
+		old.MergedAliases != nil &&
+		reflect.DeepEqual(old.MergedAliases, c.Aliases) &&
+		reflect.DeepEqual(old.MergedFunctions, c.Functions) {
 		return nil
 	}
 	return cacheStore.Set(&cache.Entry{
