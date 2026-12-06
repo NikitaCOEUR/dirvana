@@ -42,14 +42,16 @@ func AllowWithParams(params AllowParams) error {
 		return fmt.Errorf("failed to initialize auth: %w", err)
 	}
 
-	// Check if already allowed - idempotent operation
 	alreadyAllowed, err := authMgr.IsAllowed(params.PathToAllow)
 	if err != nil {
 		return fmt.Errorf("failed to check authorization: %w", err)
 	}
 	if alreadyAllowed {
-		log.Debug().Msg("already authorized: " + params.PathToAllow)
-		return nil
+		// Still settle the sh: commands: rerunning allow is how a declined
+		// or since-changed set gets approved, and what the decline message
+		// tells the user to do
+		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
 	}
 
 	if err := authMgr.Allow(params.PathToAllow); err != nil {
