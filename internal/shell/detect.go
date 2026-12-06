@@ -32,9 +32,11 @@ func Detect(shellFlag string) string {
 // Detection priority:
 // 1. Explicit shell flag (if not "auto")
 // 2. DIRVANA_SHELL env var (set by hook, most reliable)
-// 3. Shell-specific version variables (FISH_VERSION, ZSH_VERSION, BASH_VERSION)
-// 4. Parent process detection (Linux via /proc)
-// 5. SHELL env var (login shell, less reliable)
+// 3. Parent process detection (Linux via /proc)
+// 4. SHELL env var (login shell, less reliable)
+//
+// FISH_VERSION, ZSH_VERSION and BASH_VERSION are no help: the shells set
+// them without exporting them, so dirvana never sees them.
 func DetectRaw(shellFlag string) string {
 	if shellFlag != "auto" && shellFlag != "" {
 		return shellFlag
@@ -43,17 +45,6 @@ func DetectRaw(shellFlag string) string {
 	// Try DIRVANA_SHELL env var (set by hook)
 	if dirvanaShell := os.Getenv("DIRVANA_SHELL"); dirvanaShell != "" {
 		return dirvanaShell
-	}
-
-	// Try shell-specific version variables (most reliable runtime detection)
-	if os.Getenv("FISH_VERSION") != "" {
-		return Fish
-	}
-	if os.Getenv("ZSH_VERSION") != "" {
-		return Zsh
-	}
-	if os.Getenv("BASH_VERSION") != "" {
-		return Bash
 	}
 
 	// Try to detect from parent process (works on Linux)

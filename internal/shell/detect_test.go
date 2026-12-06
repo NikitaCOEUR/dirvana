@@ -55,9 +55,6 @@ func TestDetectShell(t *testing.T) {
 			// Sanitize the environment: the test process may itself run
 			// under a dirvana-enabled shell
 			t.Setenv("DIRVANA_SHELL", "")
-			t.Setenv("FISH_VERSION", "")
-			t.Setenv("ZSH_VERSION", "")
-			t.Setenv("BASH_VERSION", "")
 			t.Setenv("SHELL", tt.shellEnv)
 
 			got := Detect(tt.flag)
@@ -158,88 +155,21 @@ func TestDetectShell_FallbackOrder(t *testing.T) {
 	_ = os.Unsetenv("DIRVANA_SHELL")
 	_ = os.Unsetenv("SHELL")
 	_ = os.Unsetenv("PSModulePath")
-	_ = os.Unsetenv("FISH_VERSION")
-	_ = os.Unsetenv("ZSH_VERSION")
-	_ = os.Unsetenv("BASH_VERSION")
 
 	// With no environment variables, should default to bash
 	shell := Detect("auto")
 	assert.Equal(t, Bash, shell, "Should default to bash when no detection works")
 }
 
-func TestDetectShell_VersionVariables(t *testing.T) {
-	tests := []struct {
-		name   string
-		envVar string
-		envVal string
-		want   string
-	}{
-		{
-			name:   "detect fish via FISH_VERSION",
-			envVar: "FISH_VERSION",
-			envVal: "3.6.0",
-			want:   Fish,
-		},
-		{
-			name:   "detect zsh via ZSH_VERSION",
-			envVar: "ZSH_VERSION",
-			envVal: "5.9",
-			want:   Zsh,
-		},
-		{
-			name:   "detect bash via BASH_VERSION",
-			envVar: "BASH_VERSION",
-			envVal: "5.1.16",
-			want:   Bash,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Clear all detection env vars
-			_ = os.Unsetenv("DIRVANA_SHELL")
-			_ = os.Unsetenv("FISH_VERSION")
-			_ = os.Unsetenv("ZSH_VERSION")
-			_ = os.Unsetenv("BASH_VERSION")
-			_ = os.Unsetenv("SHELL")
-
-			// Set the specific version variable
-			t.Setenv(tt.envVar, tt.envVal)
-
-			shell := Detect("auto")
-			assert.Equal(t, tt.want, shell)
-		})
-	}
-}
-
 func TestDetectShell_PriorityOrder(t *testing.T) {
-	// DIRVANA_SHELL should take priority over version variables
-	t.Run("DIRVANA_SHELL overrides version variables", func(t *testing.T) {
+	t.Run("DIRVANA_SHELL overrides SHELL", func(t *testing.T) {
 		_ = os.Unsetenv("DIRVANA_SHELL")
-		_ = os.Unsetenv("FISH_VERSION")
-		_ = os.Unsetenv("ZSH_VERSION")
-		_ = os.Unsetenv("BASH_VERSION")
 
 		t.Setenv("DIRVANA_SHELL", "bash")
-		t.Setenv("FISH_VERSION", "3.6.0")
 		t.Setenv("SHELL", "/bin/zsh")
 
 		shell := Detect("auto")
 		assert.Equal(t, Bash, shell, "DIRVANA_SHELL should take priority")
-	})
-
-	// Version variables should take priority over SHELL env var
-	t.Run("version variables override SHELL env var", func(t *testing.T) {
-		_ = os.Unsetenv("DIRVANA_SHELL")
-		_ = os.Unsetenv("FISH_VERSION")
-		_ = os.Unsetenv("ZSH_VERSION")
-		_ = os.Unsetenv("BASH_VERSION")
-
-		t.Setenv("ZSH_VERSION", "5.9")
-		t.Setenv("SHELL", "/bin/bash")
-
-		shell := Detect("auto")
-		assert.Equal(t, Zsh, shell, "ZSH_VERSION should take priority over SHELL")
 	})
 }
 
@@ -381,12 +311,9 @@ func TestGetBinaryPath_Fallback(t *testing.T) {
 
 func TestDetectShell_ParentProcessDetection(t *testing.T) {
 	// This test verifies that detectShellFromParentProcess is called
-	// Clear DIRVANA_SHELL, SHELL, and version variables to force parent process detection
+	// Clear DIRVANA_SHELL and SHELL to force parent process detection
 	_ = os.Unsetenv("DIRVANA_SHELL")
 	_ = os.Unsetenv("SHELL")
-	_ = os.Unsetenv("FISH_VERSION")
-	_ = os.Unsetenv("ZSH_VERSION")
-	_ = os.Unsetenv("BASH_VERSION")
 
 	// Call DetectShell with auto
 	shell := Detect("auto")
