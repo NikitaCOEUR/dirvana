@@ -387,3 +387,43 @@ func TestCache_SymlinkedPathSharesOneEntry(t *testing.T) {
 	_, found = c.Get(target)
 	assert.False(t, found, "deleting through either name removes the entry")
 }
+
+func TestNew_UnusableContentStartsOver(t *testing.T) {
+	for name, content := range map[string]string{
+		"null":        "null",
+		"garbage":     "{not json",
+		"null entry":  `{"/some/dir": null}`,
+		"wrong shape": `["a", "b"]`,
+		"empty file":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cachePath := filepath.Join(t.TempDir(), "cache.json")
+			require.NoError(t, os.WriteFile(cachePath, []byte(content), 0o600))
+
+			c, err := New(cachePath)
+			require.NoError(t, err, "a broken cache must not block the commands that use it")
+
+			_, found := c.Get("/some/dir")
+			assert.False(t, found)
+			require.NoError(t, c.Set(&Entry{Path: "/test/path", Version: "1.0.0"}))
+
+			reloaded, err := New(cachePath)
+			require.NoError(t, err)
+			_, found = reloaded.Get("/test/path")
+			assert.True(t, found, "the rebuilt cache must be usable afterwards")
+		})
+	}
+}
+
+func TestNew_DiscardedReportsWhy(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "cache.json")
+	require.NoError(t, os.WriteFile(cachePath, []byte("{not json"), 0o600))
+
+	c, err := New(cachePath)
+	require.NoError(t, err)
+	assert.ErrorContains(t, c.Discarded(), cachePath)
+
+	fresh, err := New(filepath.Join(t.TempDir(), "cache.json"))
+	require.NoError(t, err)
+	assert.NoError(t, fresh.Discarded())
+}

@@ -3,6 +3,7 @@ package cache
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,8 @@ type Cache struct {
 	path    string
 	mu      sync.RWMutex
 	entries map[string]*Entry
+	// discarded is why the file's content was thrown away, if it was
+	discarded error
 }
 
 // New creates a new cache instance
@@ -65,6 +68,12 @@ func New(path string) (*Cache, error) {
 	}
 
 	return c, nil
+}
+
+// Discarded returns why the cache file's content could not be used and was
+// started over empty, or nil when it was read (or did not exist yet)
+func (c *Cache) Discarded() error {
+	return c.discarded
 }
 
 // Get retrieves an entry from cache
@@ -195,12 +204,22 @@ func (c *Cache) load() error {
 		return err
 	}
 
+	// A cache only saves work: content that cannot be used is rebuilt
+	// rather than failing export, exec and even 'dirvana clean' until
+	// someone deletes the file by hand
 	var entries map[string]*Entry
 	if err := json.Unmarshal(data, &entries); err != nil {
-		return err
+		c.discarded = fmt.Errorf("unreadable cache %s: %w", c.path, err)
+		return nil
 	}
 
-	c.entries = entries
+	// "null" decodes to a nil map and a null entry to a nil pointer: both
+	// would make a later Set or Get panic
+	for path, entry := range entries {
+		if entry != nil {
+			c.entries[path] = entry
+		}
+	}
 	return nil
 }
 

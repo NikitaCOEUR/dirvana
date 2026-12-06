@@ -114,3 +114,12 @@ func TestClean_EmptyCache(t *testing.T) {
 	err := Clean(params)
 	require.NoError(t, err)
 }
+
+func TestClean_AllWithUnreadableCache(t *testing.T) {
+	env := newTestEnv(t)
+	require.NoError(t, os.WriteFile(env.CachePath, []byte("{not json"), 0o600))
+
+	captureStdout(t, func() {
+		require.NoError(t, Clean(CleanParams{CachePath: env.CachePath, LogLevel: "error", All: true}))
+	})
+}

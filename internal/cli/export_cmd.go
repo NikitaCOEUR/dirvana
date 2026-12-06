@@ -246,6 +246,9 @@ func Export(params ExportParams) error {
 	if err != nil {
 		return err
 	}
+	if err := comps.cache.Discarded(); err != nil {
+		log.Debug().Err(err).Msg("Starting over with an empty cache")
+	}
 	timer.Mark("init")
 
 	// Detect current shell early (for cleanup and shell-specific code generation)
