@@ -24,13 +24,8 @@ __dirvana_complete_zsh() {
   # The user could have moved the cursor backwards on the command-line.
   # We need to trigger completion from the $cword location, so we need
   # to truncate the command-line ($words) up to the $cword location.
+  # words already ends with an empty word when a new one is being completed
   words_array=("${words_array[@]:0:$cword+1}")
-
-  # If cursor is after all words (CURRENT > number of words), we're completing a new word
-  # Add an empty word to the array for completion
-  if (( CURRENT > ${#words[@]} )); then
-    words_array+=("")
-  fi
 
   # Call dirvana completion with all words from command line
   local IFS=$'\n'
@@ -44,15 +39,19 @@ __dirvana_complete_zsh() {
   fi
 
   # Parse suggestions (format: value\tdescription)
+  # _describe splits each entry on its first unescaped colon, so a colon in
+  # the value itself (nginx:latest) must be escaped or it becomes the start
+  # of the description
   local suggestion value desc
 
   for suggestion in "${suggestions[@]}"; do
+    value="${suggestion%%$'\t'*}"
+    value="${value//:/\\:}"
     if [[ "$suggestion" == *$'\t'* ]]; then
-      value="${suggestion%%$'\t'*}"
       desc="${suggestion#*$'\t'}"
       completions+=("${value}:${desc}")
     else
-      completions+=("${suggestion}")
+      completions+=("${value}")
     fi
   done
 
