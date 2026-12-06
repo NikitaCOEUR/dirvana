@@ -135,25 +135,12 @@ func (s *DropInStrategy) IsInstalled() bool {
 
 // NeedsUpdate checks if the hook needs to be updated
 func (s *DropInStrategy) NeedsUpdate() bool {
-	// Check if hook file content matches current version
-	currentHook, err := os.ReadFile(s.dropInFile)
-	if err != nil {
-		return true
-	}
-
-	expectedHook, err := shell.GenerateHookCode(s.shell, shell.BinaryPath())
-	if err != nil {
-		return true
-	}
-	return string(currentHook) != expectedHook
+	return hookNeedsUpdate(s.shell, s.dropInFile)
 }
 
 // GetMessage returns a user-friendly message
 func (s *DropInStrategy) GetMessage() string {
-	if s.message == "" {
-		return MsgHookUpToDate
-	}
-	return s.message
+	return messageOrUpToDate(s.message)
 }
 
 // GetRCFile returns the RC file path

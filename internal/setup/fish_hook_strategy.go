@@ -150,67 +150,27 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 
 // Uninstall removes the hook
 func (s *FishHookStrategy) Uninstall() error {
-	// Step 1: Remove hook file
-	if err := os.Remove(s.hookPath); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove hook file: %w", err)
-	}
-
-	// Step 2: Remove lines from config file
-	data, err := os.ReadFile(s.rcFile)
+	message, err := uninstallSourcedHook(s.hookPath, s.rcFile, "config file")
 	if err != nil {
-		if os.IsNotExist(err) {
-			s.message = "✓ Nothing to uninstall"
-			return nil
-		}
-		return fmt.Errorf("failed to read config file: %w", err)
+		return err
 	}
-
-	newContent := removeSourcedHook(string(data), s.hookPath)
-	if err := atomicWrite(s.rcFile, []byte(newContent)); err != nil {
-		return fmt.Errorf("failed to update config file: %w", err)
-	}
-
-	s.message = fmt.Sprintf("✓ Removed hook file: %s\n✓ Removed line from %s", s.hookPath, s.rcFile)
+	s.message = message
 	return nil
 }
 
-// IsInstalled checks if the hook is installed
+// IsInstalled checks if the hook file exists and the config file sources it
 func (s *FishHookStrategy) IsInstalled() bool {
-	// Check if hook file exists
-	if _, err := os.Stat(s.hookPath); os.IsNotExist(err) {
-		return false
-	}
-
-	// Check if config file references it
-	data, err := os.ReadFile(s.rcFile)
-	if err != nil {
-		return false
-	}
-
-	return strings.Contains(string(data), s.hookPath)
+	return sourcedHookInstalled(s.hookPath, s.rcFile)
 }
 
 // NeedsUpdate checks if the hook needs to be updated
 func (s *FishHookStrategy) NeedsUpdate() bool {
-	// Check if hook file content matches current version
-	currentHook, err := os.ReadFile(s.hookPath)
-	if err != nil {
-		return true
-	}
-
-	expectedHook, err := shell.GenerateHookCode(shell.Fish, shell.BinaryPath())
-	if err != nil {
-		return true
-	}
-	return string(currentHook) != expectedHook
+	return hookNeedsUpdate(shell.Fish, s.hookPath)
 }
 
 // GetMessage returns a user-friendly message
 func (s *FishHookStrategy) GetMessage() string {
-	if s.message == "" {
-		return MsgHookUpToDate
-	}
-	return s.message
+	return messageOrUpToDate(s.message)
 }
 
 // GetRCFile returns the config file path
