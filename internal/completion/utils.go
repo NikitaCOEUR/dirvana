@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -11,9 +12,19 @@ import (
 )
 
 const (
-	// DefaultCommandTimeout is the default timeout for completion commands
-	// Keep this low for interactive responsiveness (200ms feels instant)
-	DefaultCommandTimeout = 200 * time.Millisecond
+	// DefaultCommandTimeout bounds every run of the completed tool, so a
+	// tool that hangs cannot freeze the prompt. It is a safety net, not a
+	// latency target: tools that query a remote API legitimately take
+	// close to a second (kubectl __complete measured at ~765ms against a
+	// live cluster), and cutting them short would return nothing at all.
+	// It matches DownloadTimeout, the other wait the user sits through
+	// during a completion.
+	DefaultCommandTimeout = 2 * time.Second
+	// commandWaitDelay is how long output is still awaited once the tool
+	// is killed. Children it spawned (a completion script running the real
+	// tool) inherit its stdout and survive the kill; without a delay the
+	// read would wait for them.
+	commandWaitDelay = 100 * time.Millisecond
 	// MaxOutputSize is the maximum size of command output (1MB)
 	MaxOutputSize = 1024 * 1024
 )
@@ -27,13 +38,11 @@ func execWithTimeout(ctx context.Context, tool string, args ...string) ([]byte, 
 // execWithTimeoutAndEnv executes a command with a timeout and custom environment
 // If env is nil, the command inherits the current process environment
 func execWithTimeoutAndEnv(ctx context.Context, env []string, tool string, args ...string) ([]byte, error) {
-	if ctx == nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.Background(), DefaultCommandTimeout)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, DefaultCommandTimeout)
+	defer cancel()
 
 	cmd := exec.CommandContext(ctx, tool, args...)
+	cmd.WaitDelay = commandWaitDelay
 	if env != nil {
 		cmd.Env = env
 	}
@@ -41,7 +50,7 @@ func execWithTimeoutAndEnv(ctx context.Context, env []string, tool string, args 
 	output, err := cmd.Output()
 	if err != nil {
 		// Check if it was a timeout
-		if ctx.Err() == context.DeadlineExceeded {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("command timeout after %v: %w", DefaultCommandTimeout, err)
 		}
 		return nil, err

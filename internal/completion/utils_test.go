@@ -43,10 +43,18 @@ func TestExecWithTimeout(t *testing.T) {
 		assert.Contains(t, err.Error(), "timeout")
 	})
 
-	t.Run("nil context uses default timeout", func(t *testing.T) {
-		output, err := execWithTimeout(context.Background(), "echo", "test")
-		require.NoError(t, err)
-		assert.Equal(t, "test\n", string(output))
+	t.Run("a context without deadline still gets the default timeout", func(t *testing.T) {
+		// Every caller passes context.Background(): a tool that hangs must
+		// not freeze the prompt. The shell leaves a grandchild holding
+		// stdout open after the shell itself is killed, which is what a bash
+		// completion script calling the tool looks like.
+		start := time.Now()
+		_, err := execWithTimeout(context.Background(), "sh", "-c", "sleep 5; :")
+		elapsed := time.Since(start)
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "timeout")
+		assert.Less(t, elapsed, DefaultCommandTimeout+time.Second)
 	})
 
 	t.Run("output size limit", func(t *testing.T) {
