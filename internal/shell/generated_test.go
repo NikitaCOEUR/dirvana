@@ -98,3 +98,13 @@ func TestBaseCommand_OnlyCommandNames(t *testing.T) {
 	assert.Equal(t, "", baseCommand(`"/opt/My App/tool" x`))
 	assert.Equal(t, "", baseCommand("$EDITOR file"))
 }
+
+// With no shell identified, the generator writes bash: completion code for
+// every shell at once is valid in none of them.
+func TestGenerated_UnknownShellLoadsInBash(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	code := NewGenerator().Generate(aliases, map[string]string{"f": "echo f"}, nil, nil, testCompletionMap(aliases))
+	stdout, stderr := runGenerated(t, Bash, "", code, "k get\nf\ncomplete -p k")
+	assert.Empty(t, stderr)
+	assert.Equal(t, "dirvana exec k get\nf\ncomplete -o nosort -F __dirvana_complete k\n", stdout)
+}

@@ -79,43 +79,18 @@ func (f *FishCodeGenerator) GenerateCompletionFunction(aliasCommands map[string]
 	return lines
 }
 
-// MultiShellCodeGenerator generates completion code for multiple shells
-type MultiShellCodeGenerator struct {
-	generators []CodeGenerator
-}
-
-// Name returns the shell name for multi-shell generator
-func (m *MultiShellCodeGenerator) Name() string {
-	return "multi"
-}
-
-// GenerateCompletionFunction generates completion functions for all configured shells
-func (m *MultiShellCodeGenerator) GenerateCompletionFunction(aliasCommands map[string]string) []string {
-	var lines []string
-	for _, gen := range m.generators {
-		lines = append(lines, gen.GenerateCompletionFunction(aliasCommands)...)
-	}
-	return lines
-}
-
-// NewCompletionGenerator creates appropriate shell code generator for the given shell type
+// NewCompletionGenerator creates appropriate shell code generator for the given shell type.
+// Anything else gets bash, the shell Detect falls back to and the syntax the
+// rest of the generated code then uses: one script holding the completion
+// code of every shell is valid in none of them.
 func NewCompletionGenerator(shell string) CodeGenerator {
 	switch shell {
-	case Bash:
-		return &registrationGenerator{shell: Bash, template: bashTemplate}
 	case Zsh:
 		return &registrationGenerator{shell: Zsh, template: zshFunctionTemplate}
 	case Fish:
 		return &FishCodeGenerator{}
 	default:
-		// All shells
-		return &MultiShellCodeGenerator{
-			generators: []CodeGenerator{
-				NewCompletionGenerator(Bash),
-				NewCompletionGenerator(Zsh),
-				NewCompletionGenerator(Fish),
-			},
-		}
+		return &registrationGenerator{shell: Bash, template: bashTemplate}
 	}
 }
 

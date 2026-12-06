@@ -12,14 +12,12 @@ import (
 
 // Generator generates shell code from configuration
 type Generator struct {
-	Shell string // Target shell: "bash", "zsh", or "" for both
+	Shell string // Target shell: "bash", "zsh", "fish"; anything else is written for bash
 }
 
 // NewGenerator creates a new shell code generator
 func NewGenerator() *Generator {
-	return &Generator{
-		Shell: "", // Generate for both shells by default
-	}
+	return &Generator{}
 }
 
 // WithShell sets the target shell

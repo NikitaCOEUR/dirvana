@@ -6,7 +6,7 @@ import (
 
 // GenerateCleanupCode generates shell code to unset aliases, functions and
 // environment variables when leaving a dirvana context.
-// shell parameter can be "bash", "zsh", "fish", or "" (generates for all shells)
+// shell parameter can be "bash", "zsh" or "fish"; anything else gets bash syntax
 func GenerateCleanupCode(aliases []string, functions []string, envVars []string, shell string) string {
 	var lines []string
 

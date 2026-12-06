@@ -173,48 +173,6 @@ func TestZshCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testing
 	assert.Contains(t, script, "__dirvana_register_completion myfunc ")
 }
 
-func TestMultiShellCodeGenerator_Name(t *testing.T) {
-	gen := &MultiShellCodeGenerator{}
-	assert.Equal(t, "multi", gen.Name())
-}
-
-func TestMultiShellCodeGenerator_GenerateCompletionFunction(t *testing.T) {
-	gen := &MultiShellCodeGenerator{
-		generators: []CodeGenerator{
-			NewCompletionGenerator(Bash),
-			NewCompletionGenerator(Zsh),
-		},
-	}
-	aliasCommands := map[string]string{
-		"k": "kubectl",
-		"g": "git",
-	}
-
-	lines := gen.GenerateCompletionFunction(aliasCommands)
-
-	// Should have content
-	assert.NotEmpty(t, lines)
-
-	// Join to check full script
-	script := strings.Join(lines, "\n")
-
-	// Should contain both bash and zsh shebangs
-	assert.Contains(t, script, "#!/usr/bin/env bash")
-	assert.Contains(t, script, "#!/usr/bin/env zsh")
-
-	// Should contain both completion functions
-	assert.Contains(t, script, "__dirvana_complete")
-	assert.Contains(t, script, "__dirvana_complete_zsh")
-
-	// Should have bash-specific features
-	assert.Contains(t, script, "COMPREPLY")
-	assert.Contains(t, script, "__dirvana_register_completion g git")
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
-
-	// Should have zsh-specific features
-	assert.Contains(t, script, "_describe")
-}
-
 func TestNewCompletionGenerator_Bash(t *testing.T) {
 	gen := NewCompletionGenerator("bash")
 	assert.NotNil(t, gen)
@@ -237,22 +195,10 @@ func TestNewCompletionGenerator_Fish(t *testing.T) {
 	assert.True(t, ok, "should return FishCodeGenerator")
 }
 
-func TestNewCompletionGenerator_Multi(t *testing.T) {
-	// Any unknown shell should return multi-shell generator
-	testCases := []string{"", "unknown", "both"}
-
-	for _, tc := range testCases {
+func TestNewCompletionGenerator_UnknownShellIsBash(t *testing.T) {
+	for _, tc := range []string{"", "unknown"} {
 		t.Run(tc, func(t *testing.T) {
-			gen := NewCompletionGenerator(tc)
-			assert.NotNil(t, gen)
-			assert.Equal(t, "multi", gen.Name())
-
-			// Verify it's actually a MultiShellCodeGenerator
-			multiGen, ok := gen.(*MultiShellCodeGenerator)
-			assert.True(t, ok, "should return MultiShellCodeGenerator")
-
-			// Verify it has bash, zsh, and fish generators
-			assert.Len(t, multiGen.generators, 3)
+			assert.Equal(t, Bash, NewCompletionGenerator(tc).Name())
 		})
 	}
 }
@@ -266,7 +212,6 @@ func TestNewCompletionGenerator_Integration(t *testing.T) {
 		{"bash", map[string]string{"k": "kubectl", "g": "git"}},
 		{"zsh", map[string]string{"k": "kubectl", "g": "git"}},
 		{"fish", map[string]string{"k": "kubectl", "g": "git"}},
-		{"multi", map[string]string{"k": "kubectl", "g": "git"}},
 	}
 
 	for _, tc := range testCases {
