@@ -23,18 +23,15 @@ type DropInStrategy struct {
 
 // NewDropInStrategy creates a new drop-in strategy
 func NewDropInStrategy(shell string) (*DropInStrategy, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get home directory: %w", err)
-	}
-
-	dropInDir := filepath.Join(home, fmt.Sprintf(".%src.d", shell))
-	dropInFile := filepath.Join(dropInDir, "dirvana.sh")
-
 	rcFile, err := GetRCFilePath(shell)
 	if err != nil {
 		return nil, err
 	}
+
+	// Next to the RC file, which is where an RC file conventionally loads
+	// it from - $ZDOTDIR rather than the home directory, for one
+	dropInDir := filepath.Join(filepath.Dir(rcFile), fmt.Sprintf(".%src.d", shell))
+	dropInFile := filepath.Join(dropInDir, "dirvana.sh")
 
 	return &DropInStrategy{
 		shell:      shell,

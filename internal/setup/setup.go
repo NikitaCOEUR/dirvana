@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -16,23 +17,36 @@ type Result struct {
 	Message string
 }
 
-// GetRCFilePath returns the RC file path for the given shell
+// GetRCFilePath returns the RC file the given shell actually reads, which is
+// not always in the home directory: zsh looks in $ZDOTDIR and fish under
+// $XDG_CONFIG_HOME when they are set, and a hook written elsewhere never runs.
 func GetRCFilePath(shellName string) (string, error) {
+	switch shellName {
+	case shell.Bash:
+		return homeFile(".bashrc")
+	case shell.Zsh:
+		if zdotdir := os.Getenv("ZDOTDIR"); zdotdir != "" {
+			return filepath.Join(zdotdir, ".zshrc"), nil
+		}
+		return homeFile(".zshrc")
+	case shell.Fish:
+		configHome, err := config.UserConfigHome()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(configHome, "fish", "config.fish"), nil
+	default:
+		return "", fmt.Errorf("unsupported shell: %s (use bash, zsh, or fish)", shellName)
+	}
+}
+
+// homeFile returns the path of name in the user's home directory.
+func homeFile(name string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get home directory: %w", err)
 	}
-
-	switch shellName {
-	case shell.Bash:
-		return filepath.Join(home, ".bashrc"), nil
-	case shell.Zsh:
-		return filepath.Join(home, ".zshrc"), nil
-	case shell.Fish:
-		return filepath.Join(home, ".config/fish/config.fish"), nil
-	default:
-		return "", fmt.Errorf("unsupported shell: %s (use bash, zsh, or fish)", shellName)
-	}
+	return filepath.Join(home, name), nil
 }
 
 // checkDirenvConflict checks if direnv is installed and warns the user

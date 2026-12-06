@@ -596,20 +596,38 @@ func Merge(parent, child *Config) *Config {
 	return merged
 }
 
+// UserConfigHome returns the base directory of per-user configuration:
+// $XDG_CONFIG_HOME, or ~/.config when it is unset or empty. Other tools (fish
+// among them) resolve their own config the same way, so files written for
+// them must be placed from here too.
+func UserConfigHome() (string, error) {
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+		return configHome, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to get home directory: %w", err)
+	}
+	return filepath.Join(home, ".config"), nil
+}
+
+// Dir returns dirvana's configuration directory, which holds the global
+// config and the shell hook files.
+func Dir() (string, error) {
+	configHome, err := UserConfigHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(configHome, "dirvana"), nil
+}
+
 // GetGlobalConfigPath returns the path to the global config file
 func GetGlobalConfigPath() (string, error) {
-	// Try XDG_CONFIG_HOME first
-	configHome := os.Getenv("XDG_CONFIG_HOME")
-	if configHome == "" {
-		// Fallback to ~/.config
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("failed to get home directory: %w", err)
-		}
-		configHome = filepath.Join(home, ".config")
+	dir, err := Dir()
+	if err != nil {
+		return "", err
 	}
-
-	return filepath.Join(configHome, "dirvana", GlobalConfigName), nil
+	return filepath.Join(dir, GlobalConfigName), nil
 }
 
 // FindConfigFiles searches for config files from current dir up to root

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -21,12 +22,10 @@ type FishHookStrategy struct {
 
 // NewFishHookStrategy creates a new Fish hook strategy
 func NewFishHookStrategy() (*FishHookStrategy, error) {
-	home, err := os.UserHomeDir()
+	configDir, err := config.Dir()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get home directory: %w", err)
+		return nil, err
 	}
-
-	configDir := filepath.Join(home, ".config", "dirvana")
 	hookPath := filepath.Join(configDir, "hook-fish.sh")
 
 	rcFile, err := GetRCFilePath(shell.Fish)

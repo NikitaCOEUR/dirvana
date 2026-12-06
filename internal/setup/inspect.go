@@ -3,8 +3,10 @@ package setup
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -97,8 +99,32 @@ func allStrategies(shellName string) ([]InstallStrategy, error) {
 			strategies = append(strategies, external)
 		}
 	}
+	if previous, ok := preXDGExternalStrategy(shellName); ok {
+		strategies = append(strategies, previous)
+	}
 
 	return strategies, nil
+}
+
+// preXDGExternalStrategy is the external hook as releases that ignored
+// $XDG_CONFIG_HOME installed it, under ~/.config/dirvana. With
+// $XDG_CONFIG_HOME pointing elsewhere that hook still runs, so it has to be
+// found to be reported, replaced and uninstalled.
+func preXDGExternalStrategy(shellName string) (InstallStrategy, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, false
+	}
+	configDir, err := config.Dir()
+	previousDir := filepath.Join(home, ".config", "dirvana")
+	if err != nil || configDir == previousDir {
+		return nil, false
+	}
+	previous, err := newExternalHookStrategy(shellName, previousDir)
+	if err != nil {
+		return nil, false
+	}
+	return previous, true
 }
 
 // hookBinarySentinel stands in for the dirvana path while the hook template is

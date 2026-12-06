@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
@@ -19,12 +20,16 @@ type ExternalHookStrategy struct {
 
 // NewExternalHookStrategy creates a new external hook strategy
 func NewExternalHookStrategy(shell string) (*ExternalHookStrategy, error) {
-	home, err := os.UserHomeDir()
+	configDir, err := config.Dir()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get home directory: %w", err)
+		return nil, err
 	}
+	return newExternalHookStrategy(shell, configDir)
+}
 
-	configDir := filepath.Join(home, ".config", "dirvana")
+// newExternalHookStrategy creates an external hook strategy keeping its hook
+// file in configDir.
+func newExternalHookStrategy(shell, configDir string) (*ExternalHookStrategy, error) {
 	hookPath := filepath.Join(configDir, fmt.Sprintf("hook-%s.sh", shell))
 
 	rcFile, err := GetRCFilePath(shell)
