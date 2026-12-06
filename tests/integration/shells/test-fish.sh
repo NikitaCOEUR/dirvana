@@ -344,6 +344,12 @@ end
 echo "✓ Aliases, functions and env vars cleaned up"
 echo ""
 
+# Test 16: the hook dirvana setup installed, in an interactive session
+echo "Test 16: Installed hook in an interactive fish..."
+/test-hook.sh fish "Dirvana alias works in fish"
+or exit 1
+echo ""
+
 echo "=== All Fish tests passed! ==="
 echo ""
 echo "Summary:"

@@ -21,8 +21,8 @@ RUN CGO_ENABLED=0 go build -o dirvana ./cmd/dirvana
 # Final stage
 FROM bash:5.3
 
-# Install required tools
-RUN apk add --no-cache git
+# Install required tools (util-linux-misc: script, for an interactive session)
+RUN apk add --no-cache git util-linux-misc
 
 # Copy the dirvana binary from builder
 COPY --from=builder /build/dirvana /usr/local/bin/dirvana
@@ -40,7 +40,8 @@ RUN /usr/local/bin/dirvana setup --shell bash
 
 # Copy test scripts
 COPY tests/integration/shells/test-bash.sh /test-bash.sh
-RUN chmod +x /test-bash.sh
+COPY tests/integration/shells/test-hook.sh /test-hook.sh
+RUN chmod +x /test-bash.sh /test-hook.sh
 
 WORKDIR /test/project
 

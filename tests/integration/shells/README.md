@@ -10,7 +10,7 @@ Each shell has its own:
 
 ## Supported Shells
 
-- **Bash 5.2** (`Dockerfile.bash` + `test-bash.sh`)
+- **Bash 5.3** (`Dockerfile.bash` + `test-bash.sh`)
 - **Zsh 5.9** (`Dockerfile.zsh` + `test-zsh.sh`)
 - **Fish** (`Dockerfile.fish` + `test-fish.sh`)
 
@@ -54,12 +54,21 @@ docker run --rm dirvana-test-bash
 
 Each integration test validates:
 
-1. **Hook Installation** - Verifies the shell hook is correctly installed
-2. **Aliases** - Tests that aliases defined in config are available
-3. **Functions** - Tests that shell functions work correctly
-4. **Static Environment Variables** - Validates static env vars are set
-5. **Dynamic Environment Variables** - Tests shell command execution for env vars
-6. **Directory Change Trigger** - Ensures hooks trigger on `cd`
+1. **Aliases** - Tests that aliases defined in config are available
+2. **Functions** - Tests that shell functions work correctly
+3. **Static Environment Variables** - Validates static env vars are set
+4. **Dynamic Environment Variables** - Tests shell command execution for env vars
+5. **Hierarchy, config flags and authorization** - Child configs, `local_only`,
+   `ignore_global`, unauthorized directories
+6. **Installed hook** - `test-hook.sh` starts an interactive shell with the
+   configuration `dirvana setup` wrote in the image, `cd`s into the project,
+   runs an alias, then `cd`s out and checks it is gone
+
+Tests 1 to 5 load dirvana with `eval "$(dirvana export)"` themselves, so only
+the last one exercises the hook (`PROMPT_COMMAND`, `chpwd`,
+`--on-variable PWD`). The hook does nothing unless stdin is a terminal, so
+`test-hook.sh` runs the shell under `script` (util-linux), which gives it a
+pseudo-terminal and types the commands into it.
 
 ## CI/CD Integration
 

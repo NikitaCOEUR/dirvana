@@ -21,7 +21,8 @@ RUN CGO_ENABLED=0 go build -o dirvana ./cmd/dirvana
 # Final stage
 FROM debian:trixie-slim
 
-# Install zsh and required tools
+# Install zsh and required tools (script, for an interactive session, comes
+# with the essential bsdutils package)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends zsh git && \
     rm -rf /var/lib/apt/lists/*
@@ -42,7 +43,8 @@ RUN /usr/local/bin/dirvana setup --shell zsh
 
 # Copy test script
 COPY tests/integration/shells/test-zsh.sh /test-zsh.sh
-RUN chmod +x /test-zsh.sh
+COPY tests/integration/shells/test-hook.sh /test-hook.sh
+RUN chmod +x /test-zsh.sh /test-hook.sh
 
 WORKDIR /test/project
 

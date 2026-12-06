@@ -406,6 +406,11 @@ fi
 echo "✓ Aliases, functions and env vars cleaned up"
 echo ""
 
+# Test 18: the hook dirvana setup installed, in an interactive session
+echo "Test 18: Installed hook in an interactive bash..."
+/test-hook.sh bash "Dirvana alias works in bash"
+echo ""
+
 echo "================================================"
 echo "=== ✓ All Bash tests passed successfully! ==="
 echo "================================================"

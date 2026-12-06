@@ -21,8 +21,9 @@ RUN CGO_ENABLED=0 go build -o dirvana ./cmd/dirvana
 # Final stage
 FROM alpine:3.25
 
-# Install fish shell and required tools
-RUN apk add --no-cache fish git bash
+# Install fish shell and required tools (util-linux-misc: script, for an
+# interactive session)
+RUN apk add --no-cache fish git bash util-linux-misc
 
 # Copy the dirvana binary from builder
 COPY --from=builder /build/dirvana /usr/local/bin/dirvana
@@ -40,7 +41,8 @@ RUN /usr/local/bin/dirvana setup --shell fish
 
 # Copy test scripts
 COPY tests/integration/shells/test-fish.sh /test-fish.sh
-RUN chmod +x /test-fish.sh
+COPY tests/integration/shells/test-hook.sh /test-hook.sh
+RUN chmod +x /test-fish.sh /test-hook.sh
 
 WORKDIR /test/project
 

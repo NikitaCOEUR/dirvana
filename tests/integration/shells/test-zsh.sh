@@ -434,6 +434,11 @@ fi
 echo "✓ Aliases, functions and env vars cleaned up"
 echo ""
 
+# Test 19: the hook dirvana setup installed, in an interactive session
+echo "Test 19: Installed hook in an interactive zsh..."
+/test-hook.sh zsh "Dirvana alias works in zsh"
+echo ""
+
 echo "================================================"
 echo "=== ✓ All Zsh tests passed successfully! ==="
 echo "================================================"
