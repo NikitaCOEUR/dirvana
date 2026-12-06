@@ -71,40 +71,64 @@ func InstallHook(shell string) (*Result, error) {
 		legacyNote = "✓ Removed legacy inline hook from " + rcFile + "\n"
 	}
 
-	strategy, err := SelectInstallStrategy(shell)
+	strategies, err := allStrategies(shell)
 	if err != nil {
 		return nil, err
 	}
+	strategy := strategies[0]
 
-	// Check if already installed and up to date
-	if strategy.IsInstalled() && !strategy.NeedsUpdate() {
-		return &Result{
-			RCFile:  strategy.GetRCFile(),
-			Updated: removed,
-			Message: legacyNote + strategy.GetMessage() + "\n✓ Shell completion is up to date",
-		}, nil
+	updated := removed
+	if !strategy.IsInstalled() || strategy.NeedsUpdate() {
+		if err := strategy.Install(); err != nil {
+			return nil, fmt.Errorf("failed to install hook: %w", err)
+		}
+		updated = true
 	}
+	message := legacyNote + strategy.GetMessage()
 
-	// Install or update
-	if err := strategy.Install(); err != nil {
-		return nil, fmt.Errorf("failed to install hook: %w", err)
+	// A hook another strategy installed earlier - before the RC file started
+	// loading a drop-in directory, say - would stay behind: run at startup
+	// alongside this one, and survive --uninstall
+	others, err := uninstallAll(strategies[1:])
+	if err != nil {
+		return nil, err
+	}
+	if others != "" {
+		message += "\n" + others
+		updated = true
 	}
 
 	return &Result{
 		RCFile:  strategy.GetRCFile(),
-		Updated: true,
-		Message: legacyNote + strategy.GetMessage() + "\n✓ Shell completion is up to date",
+		Updated: updated,
+		Message: message + "\n✓ Shell completion is up to date",
 	}, nil
 }
 
-// IsHookInstalled checks if the Dirvana hook is installed
+// uninstallAll removes the hook of every strategy that has one installed,
+// returning their messages, one per line.
+func uninstallAll(strategies []InstallStrategy) (string, error) {
+	var messages []string
+	for _, strategy := range strategies {
+		if !strategy.IsInstalled() {
+			continue
+		}
+		if err := strategy.Uninstall(); err != nil {
+			return "", fmt.Errorf("failed to uninstall: %w", err)
+		}
+		messages = append(messages, strategy.GetMessage())
+	}
+	return strings.Join(messages, "\n"), nil
+}
+
+// IsHookInstalled checks if the Dirvana hook is installed, whichever strategy
+// installed it
 func IsHookInstalled(shell string) (bool, error) {
-	strategy, err := SelectInstallStrategy(shell)
+	state, err := InspectHook(shell)
 	if err != nil {
 		return false, err
 	}
-
-	return strategy.IsInstalled(), nil
+	return state.Installed, nil
 }
 
 // UninstallHook removes the Dirvana hook
@@ -124,30 +148,28 @@ func UninstallHook(shell string) (*Result, error) {
 		legacyNote = "✓ Removed legacy inline hook from " + rcFile + "\n"
 	}
 
-	strategy, err := SelectInstallStrategy(shell)
+	// Every strategy, not just today's: the hook may have been installed
+	// another way, and leaving it would keep it running
+	strategies, err := allStrategies(shell)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := uninstallAll(strategies)
 	if err != nil {
 		return nil, err
 	}
 
-	if !strategy.IsInstalled() {
-		message := "✓ Dirvana is not installed"
-		if legacyRemoved {
-			message = legacyNote + message
-		}
+	if removed == "" {
 		return &Result{
 			RCFile:  rcFile,
 			Updated: legacyRemoved,
-			Message: message,
+			Message: legacyNote + "✓ Dirvana is not installed",
 		}, nil
-	}
-
-	if err := strategy.Uninstall(); err != nil {
-		return nil, fmt.Errorf("failed to uninstall: %w", err)
 	}
 
 	return &Result{
 		RCFile:  rcFile,
 		Updated: true,
-		Message: legacyNote + strategy.GetMessage(),
+		Message: legacyNote + removed,
 	}, nil
 }
