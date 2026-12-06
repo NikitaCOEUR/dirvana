@@ -19,10 +19,10 @@ func GenerateCleanupCode(aliases []string, functions []string, envVars []string,
 }
 
 // generateAliasCleanup generates shell commands to remove aliases
-// Note: We intentionally don't remove completions (complete -r / compdef -d) because:
-// - complete -r is very slow in bash (~200ms per call), causing noticeable delay
-// - Once the alias is removed, its completion is harmless (never called)
-// - This is a performance optimization: instant cleanup vs negligible memory leak
+// Completions (complete -r / compdef -d) are left in place: once the alias
+// is gone, its completion is no longer reached through it. This is not about
+// cost - complete -r takes about 10µs in bash - and compdef only exists once
+// compinit has run, so removing them would need guarding as well.
 func generateAliasCleanup(aliases []string, shell string) []string {
 	if len(aliases) == 0 {
 		return nil

@@ -27,3 +27,14 @@ func TestGenerated_ReplacesUserAliases(t *testing.T) {
 		})
 	}
 }
+
+// zsh has no complete builtin: each call went through
+// command_not_found_handler, which distributions hook to a slow lookup.
+func TestGenerated_ZshCallsNoMissingCommand(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}, "noop": {Command: "true", Completion: false}}
+	code := NewGenerator().WithShell(Zsh).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	setup := `command_not_found_handler() { echo "not found: $1"; return 127; }`
+	stdout, stderr := runGenerated(t, Zsh, setup, code, "k")
+	assert.Empty(t, stderr)
+	assert.Equal(t, "dirvana exec k\n", stdout)
+}

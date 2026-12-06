@@ -76,9 +76,9 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 				// Fish uses a different function syntax
 				parts = append(parts, fmt.Sprintf("function %s; dirvana exec %s $argv; end", key, key))
 			} else {
-				// Clean up any existing completion before defining function
-				// This prevents completion conflicts when reusing alias names
-				parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
+				// No complete -r here: zsh has no such builtin, so the call
+				// only went through command_not_found_handler, which
+				// distributions hook to a slow package lookup
 				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("dirvana exec %s \"$@\"", key)))
 			}
 			if cmd, ok := completionMap[key]; ok {
