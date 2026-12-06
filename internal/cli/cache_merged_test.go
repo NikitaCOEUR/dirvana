@@ -86,6 +86,27 @@ func cachedEntry(t *testing.T, cachePath, dir string) *cache.Entry {
 	return entry
 }
 
+func TestExport_LeavesAnUpToDateEntryAlone(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  ll: ls -la\n")
+	env.allow(t)
+	project, err := os.Getwd()
+	require.NoError(t, err)
+
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	first := cachedEntry(t, env.CachePath, project)
+
+	// Coming back with nothing changed must not rewrite the cache file
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.True(t, first.Timestamp.Equal(cachedEntry(t, env.CachePath, project).Timestamp))
+
+	// Once the config changes, the snapshot is rebuilt
+	env.writeConfig(t, "aliases:\n  ll: ls -l\n")
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Equal(t, "ls -l", cachedEntry(t, env.CachePath, project).MergedAliases["ll"].Command)
+}
+
 func TestExport_KeepsTheParentSnapshotWhenEnteringAChild(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	env := newTestEnv(t)

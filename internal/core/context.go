@@ -179,10 +179,21 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	return c, nil
 }
 
-// NewMergedEntry builds the cache entry holding the merged snapshot of dir:
-// the one export writes and the exec and completion fast paths read back.
-func NewMergedEntry(dir, hierarchyHash string, c *Context, localOnly bool) *cache.Entry {
-	return &cache.Entry{
+// StoreMerged caches the merged snapshot of dir, unless the cache already
+// holds it: the same hierarchy hash under the same version is the same
+// snapshot, and every write rewrites the whole cache file. Without a
+// hierarchy hash nothing could tell the entry is stale, so nothing is stored.
+func StoreMerged(cacheStore *cache.Cache, dir, hierarchyHash string, c *Context, localOnly bool) error {
+	if hierarchyHash == "" {
+		return nil
+	}
+	if old, found := cacheStore.Get(dir); found &&
+		old.Version == version.Version &&
+		old.HierarchyHash == hierarchyHash &&
+		old.MergedAliases != nil {
+		return nil
+	}
+	return cacheStore.Set(&cache.Entry{
 		Path:            dir,
 		Timestamp:       time.Now(),
 		Version:         version.Version,
@@ -190,21 +201,19 @@ func NewMergedEntry(dir, hierarchyHash string, c *Context, localOnly bool) *cach
 		MergedAliases:   c.Aliases,
 		MergedFunctions: c.Functions,
 		HierarchyHash:   hierarchyHash,
-	}
+	})
 }
 
 // writeBack refreshes the cached merged snapshot for dir
 func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context, localOnly bool) {
 	chain := ActiveConfigChain(dir, authMgr, loader)
 	hierarchyHash, err := HierarchyHash(chain, loader)
-	if err != nil || hierarchyHash == "" {
+	if err != nil {
 		return
 	}
 
-	entry := NewMergedEntry(dir, hierarchyHash, c, localOnly)
-
 	// Best effort: a failed write only costs the next call a slow path
-	_ = cacheStore.Set(entry)
+	_ = StoreMerged(cacheStore, dir, hierarchyHash, c, localOnly)
 }
 
 // entryValidFast performs quick validation without file I/O:

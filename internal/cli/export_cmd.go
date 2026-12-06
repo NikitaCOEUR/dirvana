@@ -59,11 +59,7 @@ func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log
 // cacheMergedConfig caches the merged configuration of the current directory
 // for the exec and completion hot paths
 func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
-	if hierarchyHash == "" {
-		return
-	}
-	entry := core.NewMergedEntry(currentDir, hierarchyHash, dctx, mergedConfig.LocalOnly)
-	if err := comps.cache.Set(entry); err != nil {
+	if err := core.StoreMerged(comps.cache, currentDir, hierarchyHash, dctx, mergedConfig.LocalOnly); err != nil {
 		log.Debug().Err(err).Str("dir", currentDir).Msg("Failed to cache merged config")
 	}
 }

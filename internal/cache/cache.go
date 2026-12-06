@@ -33,6 +33,12 @@ type Entry struct {
 	HierarchyHash string `json:"hierarchy_hash,omitempty"`
 }
 
+// maxEntryAge is how long an entry is kept without being rewritten. Entries
+// are added for every directory visited and nothing else removes them, so
+// without a limit the file - read whole by every exec - grows for ever. A
+// dropped entry is rebuilt the next time its directory is used.
+const maxEntryAge = 30 * 24 * time.Hour
+
 // Cache manages persistent and in-memory cache
 type Cache struct {
 	path    string
@@ -85,7 +91,8 @@ func cacheKey(path string) string {
 	return fsutil.ResolvePath(path)
 }
 
-// Set stores an entry in cache and persists it
+// Set stores an entry in cache and persists it. Entries that are no longer
+// worth keeping go in the same write: Set is what makes the cache grow.
 func (c *Cache) Set(entry *Entry) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -93,8 +100,23 @@ func (c *Cache) Set(entry *Entry) error {
 	// The stored path is keyed the same way, so the hierarchy walks below
 	// compare like with like
 	entry.Path = cacheKey(entry.Path)
+	c.prune(time.Now())
 	c.entries[entry.Path] = entry
 	return c.persist()
+}
+
+// prune drops the entries of directories that are gone and those older than
+// maxEntryAge
+func (c *Cache) prune(now time.Time) {
+	for path, entry := range c.entries {
+		if now.Sub(entry.Timestamp) > maxEntryAge {
+			delete(c.entries, path)
+			continue
+		}
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			delete(c.entries, path)
+		}
+	}
 }
 
 // Delete removes an entry from cache
@@ -208,9 +230,10 @@ func (c *Cache) load() error {
 	return nil
 }
 
-// persist writes cache to disk
+// persist writes cache to disk. Compact: nobody reads the file but dirvana,
+// which reads it whole on every exec.
 func (c *Cache) persist() error {
-	data, err := json.MarshalIndent(c.entries, "", "  ")
+	data, err := json.Marshal(c.entries)
 	if err != nil {
 		return err
 	}

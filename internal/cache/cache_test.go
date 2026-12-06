@@ -3,6 +3,7 @@ package cache
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,15 +142,11 @@ func TestCache_ClearHierarchy(t *testing.T) {
 	require.NoError(t, err)
 
 	// Add entries in a hierarchy
-	baseDir := "/home/user/projects"
-	subDir := "/home/user/projects/myapp"
-	subSubDir := "/home/user/projects/myapp/src"
-	otherDir := "/home/user/other"
-
-	require.NoError(t, c.Set(&Entry{Path: baseDir, HierarchyHash: "hash1"}))
-	require.NoError(t, c.Set(&Entry{Path: subDir, HierarchyHash: "hash2"}))
-	require.NoError(t, c.Set(&Entry{Path: subSubDir, HierarchyHash: "hash3"}))
-	require.NoError(t, c.Set(&Entry{Path: otherDir, HierarchyHash: "hash4"}))
+	baseDir := filepath.Join(tmpDir, "projects")
+	subDir := filepath.Join(baseDir, "myapp")
+	subSubDir := filepath.Join(subDir, "src")
+	otherDir := filepath.Join(tmpDir, "other")
+	setLiveEntries(t, c, baseDir, subDir, subSubDir, otherDir)
 
 	// Clear hierarchy from subDir
 	err = c.ClearHierarchy(subDir)
@@ -176,22 +173,23 @@ func TestCache_ClearHierarchy_RootDir(t *testing.T) {
 	require.NoError(t, err)
 
 	// Add entries
-	require.NoError(t, c.Set(&Entry{Path: "/home/user/project", HierarchyHash: "hash1"}))
-	require.NoError(t, c.Set(&Entry{Path: "/home/user/project/sub", HierarchyHash: "hash2"}))
-	require.NoError(t, c.Set(&Entry{Path: "/other", HierarchyHash: "hash3"}))
+	project := filepath.Join(tmpDir, "project")
+	sub := filepath.Join(project, "sub")
+	other := filepath.Join(tmpDir, "other")
+	setLiveEntries(t, c, project, sub, other)
 
 	// Clear hierarchy from project dir
-	err = c.ClearHierarchy("/home/user/project")
+	err = c.ClearHierarchy(project)
 	require.NoError(t, err)
 
 	// Project entries should be removed
-	_, found := c.Get("/home/user/project")
+	_, found := c.Get(project)
 	assert.False(t, found)
-	_, found = c.Get("/home/user/project/sub")
+	_, found = c.Get(sub)
 	assert.False(t, found)
 
 	// Other should remain
-	_, found = c.Get("/other")
+	_, found = c.Get(other)
 	assert.True(t, found)
 }
 
@@ -277,55 +275,30 @@ func TestCache_DeleteWithSubdirs(t *testing.T) {
 	c, err := New(cachePath)
 	require.NoError(t, err)
 
-	// Create entries for parent, child, grandchild, and sibling
-	parent := &Entry{
-		Path:          "/home/user",
-		HierarchyHash: "hash1",
-		Timestamp:     time.Now(),
-		Version:       "1.0.0",
-	}
-	child := &Entry{
-		Path:          "/home/user/project",
-		HierarchyHash: "hash2",
-		Timestamp:     time.Now(),
-		Version:       "1.0.0",
-	}
-	grandchild := &Entry{
-		Path:          "/home/user/project/subdir",
-		HierarchyHash: "hash3",
-		Timestamp:     time.Now(),
-		Version:       "1.0.0",
-	}
-	sibling := &Entry{
-		Path:          "/home/other",
-		HierarchyHash: "hash4",
-		Timestamp:     time.Now(),
-		Version:       "1.0.0",
-	}
-
-	require.NoError(t, c.Set(parent))
-	require.NoError(t, c.Set(child))
-	require.NoError(t, c.Set(grandchild))
-	require.NoError(t, c.Set(sibling))
+	parentDir := filepath.Join(tmpDir, "user")
+	childDir := filepath.Join(parentDir, "project")
+	grandchildDir := filepath.Join(childDir, "subdir")
+	siblingDir := filepath.Join(tmpDir, "other")
+	setLiveEntries(t, c, parentDir, childDir, grandchildDir, siblingDir)
 
 	// Delete child and its subdirectories
-	err = c.DeleteWithSubdirs("/home/user/project")
+	err = c.DeleteWithSubdirs(childDir)
 	require.NoError(t, err)
 
 	// Parent should still exist
-	_, found := c.Get("/home/user")
+	_, found := c.Get(parentDir)
 	assert.True(t, found, "Parent should still exist")
 
 	// Child should be deleted
-	_, found = c.Get("/home/user/project")
+	_, found = c.Get(childDir)
 	assert.False(t, found, "Child should be deleted")
 
 	// Grandchild should be deleted
-	_, found = c.Get("/home/user/project/subdir")
+	_, found = c.Get(grandchildDir)
 	assert.False(t, found, "Grandchild should be deleted")
 
 	// Sibling should still exist
-	_, found = c.Get("/home/other")
+	_, found = c.Get(siblingDir)
 	assert.True(t, found, "Sibling should still exist")
 }
 
@@ -407,4 +380,85 @@ func TestNew_DiscardedReportsWhy(t *testing.T) {
 	fresh, err := New(filepath.Join(t.TempDir(), "cache.json"))
 	require.NoError(t, err)
 	assert.NoError(t, fresh.Discarded())
+}
+
+// setLiveEntries creates each directory and stores a fresh entry for it:
+// an entry for a directory that does not exist is pruned by the next Set
+func setLiveEntries(t *testing.T, c *Cache, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, c.Set(&Entry{Path: dir, HierarchyHash: "hash", Timestamp: time.Now(), Version: "1.0.0"}))
+	}
+}
+
+func TestCache_SetPrunesEntriesNoLongerWorthKeeping(t *testing.T) {
+	tmpDir := t.TempDir()
+	cachePath := filepath.Join(tmpDir, "cache.json")
+	c, err := New(cachePath)
+	require.NoError(t, err)
+
+	live := filepath.Join(tmpDir, "live")
+	removed := filepath.Join(tmpDir, "removed")
+	stale := filepath.Join(tmpDir, "stale")
+	setLiveEntries(t, c, live, removed, stale)
+	require.NoError(t, os.Remove(removed))
+	c.entries[cacheKey(stale)].Timestamp = time.Now().Add(-maxEntryAge - time.Hour)
+
+	// Any write is the occasion: the entry written is never the one dropped
+	written := filepath.Join(tmpDir, "written")
+	require.NoError(t, c.Set(&Entry{Path: written, HierarchyHash: "hash"}))
+
+	reloaded, err := New(cachePath)
+	require.NoError(t, err)
+	for dir, kept := range map[string]bool{live: true, written: true, removed: false, stale: false} {
+		_, found := reloaded.Get(dir)
+		assert.Equal(t, kept, found, dir)
+	}
+}
+
+func TestCache_WritesCompactJSON(t *testing.T) {
+	tmpDir := t.TempDir()
+	cachePath := filepath.Join(tmpDir, "cache.json")
+	c, err := New(cachePath)
+	require.NoError(t, err)
+	setLiveEntries(t, c, filepath.Join(tmpDir, "project"))
+
+	data, err := os.ReadFile(cachePath)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "\n", "every exec reads the file whole: no indentation")
+}
+
+func TestNew_LoadsEntriesWrittenByEarlierVersions(t *testing.T) {
+	// The file holds resolved paths (on macOS the temp dir is behind /private)
+	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	cachePath := filepath.Join(tmpDir, "cache.json")
+	project := filepath.Join(tmpDir, "project")
+	require.NoError(t, os.Mkdir(project, 0o755))
+
+	// The cleanup bookkeeping earlier versions kept in each entry
+	old := `{
+  "PROJECT": {
+    "path": "PROJECT",
+    "timestamp": "2026-11-30T10:00:00Z",
+    "version": "1.0.0",
+    "local_only": false,
+    "aliases": ["ll"],
+    "functions": ["greet"],
+    "env_vars": ["EDITOR"],
+    "merged_aliases": {"ll": {"command": "ls -la"}},
+    "merged_functions": {},
+    "hierarchy_hash": "hash"
+  }
+}`
+	require.NoError(t, os.WriteFile(cachePath, []byte(strings.ReplaceAll(old, "PROJECT", project)), 0o600))
+
+	c, err := New(cachePath)
+	require.NoError(t, err)
+	require.NoError(t, c.Discarded())
+	entry, found := c.Get(project)
+	require.True(t, found)
+	assert.Equal(t, "hash", entry.HierarchyHash)
+	assert.Equal(t, "ls -la", entry.MergedAliases["ll"].Command)
 }
