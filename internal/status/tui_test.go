@@ -332,8 +332,8 @@ func TestTUI_ViewRendersTheScreen(t *testing.T) {
 	assert.Equal(t, m.render(), m.View())
 }
 
-// TestRunInteractive drives the real bubbletea program end to end, quitting on
-// the first keystroke.
+// TestRunInteractive drives the real screen loop end to end, quitting on the
+// first keystroke.
 func TestRunInteractive(t *testing.T) {
 	data := emptyData()
 	data.HasAnyConfig = true
