@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1146,4 +1147,52 @@ func TestLoader_HashThenLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, cfg, "Load after Hash must parse the file, not return the hash-only cache entry")
 	assert.Contains(t, cfg.Aliases, "test")
+}
+
+// IsLocalOnly kept the first answer per directory forever, while Load
+// reloads a config whose file changed.
+func TestLoader_IsLocalOnly_FollowsFileChanges(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("local_only: true\n"), 0o644))
+
+	loader := New()
+	require.True(t, loader.IsLocalOnly(tmpDir))
+
+	require.NoError(t, os.WriteFile(configPath, []byte("local_only: false\naliases:\n  ll: ls\n"), 0o644))
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(configPath, later, later))
+
+	assert.False(t, loader.IsLocalOnly(tmpDir))
+}
+
+// Hash on a changed file must record the stat it hashed, or every later
+// Hash call misses the cache and re-reads the file.
+func TestLoader_Hash_RefreshesStaleEntry(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("aliases:\n  a: b\n"), 0o644))
+
+	loader := New()
+	_, err := loader.Load(configPath)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(configPath, []byte("aliases:\n  a: bc\n"), 0o644))
+	later := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(configPath, later, later))
+
+	hash, err := loader.Hash(configPath)
+	require.NoError(t, err)
+
+	info, err := os.Stat(configPath)
+	require.NoError(t, err)
+	entry := loader.parsedCache[configPath]
+	require.NotNil(t, entry)
+	assert.Equal(t, hash, entry.hash)
+	assert.True(t, entry.modTime.Equal(info.ModTime()))
+	assert.Equal(t, info.Size(), entry.size)
+
+	cfg, err := loader.Load(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, "bc", cfg.Aliases["a"])
 }

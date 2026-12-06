@@ -346,9 +346,6 @@ type cachedConfig struct {
 
 // Loader handles loading and parsing configuration files
 type Loader struct {
-	k *koanf.Koanf
-	// Cache for loaded configs to avoid re-reading files
-	configCache map[string]*Config
 	// Cache for parsed configs with modtime validation
 	parsedCache map[string]*cachedConfig
 	// Mutex to protect cache access for thread safety
@@ -358,8 +355,6 @@ type Loader struct {
 // New creates a new config loader
 func New() *Loader {
 	return &Loader{
-		k:           koanf.New("."),
-		configCache: make(map[string]*Config),
 		parsedCache: make(map[string]*cachedConfig),
 	}
 }
@@ -383,25 +378,11 @@ func (l *Loader) IsLocalOnly(dir string) bool {
 		return false
 	}
 
-	// Check cache first with read lock
-	l.mu.RLock()
-	if cfg, exists := l.configCache[dir]; exists {
-		l.mu.RUnlock()
-		return cfg.LocalOnly
-	}
-	l.mu.RUnlock()
-
-	// Load config
+	// Load caches by path and notices when the file changes
 	cfg, err := l.Load(configPath)
 	if err != nil {
 		return false
 	}
-
-	// Cache it with write lock
-	l.mu.Lock()
-	l.configCache[dir] = cfg
-	l.mu.Unlock()
-
 	return cfg.LocalOnly
 }
 
@@ -525,16 +506,13 @@ func (l *Loader) Hash(path string) (string, error) {
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
 
-	// Update cache with write lock
+	// Any entry here is missing or describes an older file, so its config
+	// is stale too: replace it whole, and Load will reparse.
 	l.mu.Lock()
-	if cached, exists := l.parsedCache[path]; exists {
-		cached.hash = hashStr
-	} else {
-		l.parsedCache[path] = &cachedConfig{
-			hash:    hashStr,
-			modTime: fileInfo.ModTime(),
-			size:    fileInfo.Size(),
-		}
+	l.parsedCache[path] = &cachedConfig{
+		hash:    hashStr,
+		modTime: fileInfo.ModTime(),
+		size:    fileInfo.Size(),
 	}
 	l.mu.Unlock()
 
