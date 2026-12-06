@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1214,4 +1215,65 @@ func TestRegistry_NoMarkerMeansNoRecentFailure(t *testing.T) {
 
 	// Nothing written yet: os.Stat fails and that is not a failure to honour
 	assert.False(t, r.downloadRecentlyFailed())
+}
+
+// TestRegistry_UnusableAnswerIsRemembered covers the answers that are not
+// network failures but would fail the same way on the next keypress: an HTTP
+// error or a script that does not match its checksum. Each completion is a
+// new process, so without a note on disk every TAB downloaded them again.
+func TestRegistry_UnusableAnswerIsRemembered(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{name: "HTTP error", handler: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}},
+		{name: "checksum mismatch", handler: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("not the script the registry vouches for"))
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var hits atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				tt.handler(w, r)
+			}))
+			defer server.Close()
+
+			cacheDir := t.TempDir()
+			config := &RegistryConfig{Tools: map[string]RegistryTool{
+				"tool": {Script: RegistryScript{URL: server.URL + "/tool.sh", SHA256: computeHash([]byte("expected"))}},
+			}}
+
+			// Two registries over the same cache dir, as two completions would be
+			require.Error(t, newTestRegistry(cacheDir, server).DownloadScript("tool", "bash", config))
+			require.Error(t, newTestRegistry(cacheDir, server).DownloadScript("tool", "bash", config))
+
+			assert.Equal(t, int32(1), hits.Load(), "the second completion must not download it again")
+		})
+	}
+}
+
+func TestRegistry_UnusableAnswerDoesNotPauseOtherDownloads(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken.sh" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("script"))
+	}))
+	defer server.Close()
+
+	cacheDir := t.TempDir()
+	config := &RegistryConfig{Tools: map[string]RegistryTool{
+		"broken": {Script: RegistryScript{URL: server.URL + "/broken.sh", SHA256: computeHash([]byte("script"))}},
+		"fine":   {Script: RegistryScript{URL: server.URL + "/fine.sh", SHA256: computeHash([]byte("script"))}},
+	}}
+
+	r := newTestRegistry(cacheDir, server)
+	require.Error(t, r.DownloadScript("broken", "bash", config))
+	require.NoError(t, r.DownloadScript("fine", "bash", config))
 }

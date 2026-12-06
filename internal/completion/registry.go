@@ -49,6 +49,10 @@ const (
 // this completion will not wait on it again.
 var errDownloadPaused = errors.New("download paused after a recent network failure")
 
+// errAnswerPaused reports that this URL recently answered with something
+// unusable, which asking again within DownloadRetryAfter would not change.
+var errAnswerPaused = errors.New("download paused after a recent unusable answer")
+
 // DevMode is set by ldflags during dev builds
 // Production builds will have this as empty string
 var DevMode = ""
@@ -144,6 +148,10 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 	if r.downloadRecentlyFailed() {
 		return nil, errDownloadPaused
 	}
+	answerMarker := r.answerFailurePath(url)
+	if markerIsRecent(answerMarker) {
+		return nil, errAnswerPaused
+	}
 
 	resp, err := r.client.Get(url)
 	if err != nil {
@@ -156,11 +164,13 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 	r.clearDownloadFailure()
 
 	if resp.StatusCode != http.StatusOK {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("failed to download: HTTP %d", resp.StatusCode)
 	}
 
 	// Check Content-Length if available
 	if resp.ContentLength > maxSize {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("content too large: %d bytes (max %d)", resp.ContentLength, maxSize)
 	}
 
@@ -173,9 +183,11 @@ func (r *Registry) downloadWithSizeLimit(url string, maxSize int64) ([]byte, err
 
 	// Check if we exceeded the limit
 	if int64(len(data)) > maxSize {
+		touchMarker(answerMarker)
 		return nil, fmt.Errorf("content too large: exceeds %d bytes", maxSize)
 	}
 
+	_ = os.Remove(answerMarker)
 	return data, nil
 }
 
@@ -188,14 +200,33 @@ func (r *Registry) downloadFailurePath() string {
 	return filepath.Join(r.cacheDir, "completion-download-failed")
 }
 
+// answerFailurePath is the marker recording that url answered with
+// something unusable: an HTTP error, an oversized body, a checksum mismatch.
+// It is scoped to the URL, since the network itself works and the other
+// downloads must go on.
+func (r *Registry) answerFailurePath(url string) string {
+	if r.cacheDir == "" {
+		return ""
+	}
+	return filepath.Join(r.cacheDir, "completion-download-failed-"+computeHash([]byte(url))[:16])
+}
+
 // downloadRecentlyFailed reports whether the last attempt failed recently
 // enough that trying again would just make the user wait for nothing.
 func (r *Registry) downloadRecentlyFailed() bool {
-	path := r.downloadFailurePath()
+	return markerIsRecent(r.downloadFailurePath())
+}
+
+func (r *Registry) noteDownloadFailure() {
+	touchMarker(r.downloadFailurePath())
+}
+
+// markerIsRecent reports whether a failure marker was written less than
+// DownloadRetryAfter ago
+func markerIsRecent(path string) bool {
 	if path == "" {
 		return false
 	}
-
 	info, err := os.Stat(path)
 	if err != nil {
 		return false
@@ -203,8 +234,9 @@ func (r *Registry) downloadRecentlyFailed() bool {
 	return time.Since(info.ModTime()) < DownloadRetryAfter
 }
 
-func (r *Registry) noteDownloadFailure() {
-	if path := r.downloadFailurePath(); path != "" {
+// touchMarker records a failure; its modification time is the record
+func touchMarker(path string) {
+	if path != "" {
 		_ = fsutil.AtomicWrite(path, nil, fsutil.StateFilePerm)
 	}
 }
@@ -469,6 +501,7 @@ func (r *Registry) DownloadScript(tool, shell string, registry *RegistryConfig) 
 
 	// Verify checksum
 	if hash := computeHash(data); hash != scriptInfo.SHA256 {
+		touchMarker(r.answerFailurePath(scriptInfo.URL))
 		return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", tool, scriptInfo.SHA256, hash)
 	}
 
