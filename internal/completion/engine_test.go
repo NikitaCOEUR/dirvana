@@ -2,6 +2,7 @@ package completion
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -288,6 +289,27 @@ func TestEngine_Complete_KillsLosingToolRuns(t *testing.T) {
 
 	assert.Equal(t, "Cobra", result.Source)
 	assert.Less(t, time.Since(start), time.Second, "the hanging probes must be killed, not awaited")
+}
+
+func TestEngine_Complete_UseKeepsDetectionAlive(t *testing.T) {
+	// The TTL is there to re-detect tools nobody uses any more. A tool
+	// completed every day was re-detected every day all the same, paying
+	// for every protocol probe again.
+	cacheDir := t.TempDir()
+	stale := map[string]CacheEntry{"tool": {CompleterType: "Mock", Timestamp: time.Now().Add(-23 * time.Hour)}}
+	data, err := json.Marshal(stale)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "completion-detection.json"), data, 0o600))
+
+	engine := NewEngine(cacheDir)
+	engine.completerByName["Mock"] = &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}}
+	result, err := engine.Complete("tool", []string{""})
+	require.NoError(t, err)
+	require.Equal(t, "Mock (cached)", result.Source)
+
+	reloaded := NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json"))
+	assert.WithinDuration(t, time.Now(), reloaded.cache["tool"].Timestamp, time.Minute,
+		"a detection in use must not age out")
 }
 
 func TestEngine_getCompleterType(t *testing.T) {

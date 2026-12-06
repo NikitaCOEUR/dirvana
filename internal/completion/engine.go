@@ -64,6 +64,12 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 				suggestions, err = completer.Complete(ctx, tool, args)
 			})
 			if err == nil {
+				// An answer confirms the detection: keep it from expiring
+				// while the tool is in use
+				if len(suggestions) > 0 {
+					e.detectionCache.Set(tool, cachedType)
+					_ = e.detectionCache.Save()
+				}
 				// Return immediately, even with empty suggestions
 				return &Result{
 					Suggestions: suggestions,
