@@ -107,22 +107,28 @@ func getSprigFuncMap() template.FuncMap {
 	return sprigFuncMap
 }
 
-// expandTemplate expands a template string using Sprig functions and Dirvana variables
-// Available variables in templates (aligned with Taskfile conventions):
+// templateVars returns the variables templates can use, aligned with
+// Taskfile conventions (TASKFILE_DIR, USER_WORKING_DIR):
 //   - {{.DIRVANA_DIR}} - Directory containing the .dirvana.yml file
 //   - {{.USER_WORKING_DIR}} - Directory where the command was invoked
-func (c *Config) expandTemplate(tmplStr string) string {
-	// Get current working directory
+func (c *Config) templateVars() map[string]string {
 	cwd, err := os.Getwd()
 	if err != nil {
-		cwd = "" // Fallback to empty if we can't get CWD
+		cwd = ""
 	}
-
-	// Prepare template variables using a map to allow uppercase names
-	// This aligns with Taskfile's naming convention (TASKFILE_DIR, USER_WORKING_DIR)
-	vars := map[string]string{
+	return map[string]string{
 		"DIRVANA_DIR":      c.ConfigDir,
 		"USER_WORKING_DIR": cwd,
+	}
+}
+
+// expandTemplate expands a template string using Sprig functions and vars.
+func expandTemplate(tmplStr string, vars map[string]string) string {
+	// Building a template costs ~40µs and ~44KB (Funcs reflects over every
+	// Sprig function), and export pays it for each string of each config on
+	// every cd, while most strings hold no template at all.
+	if !strings.Contains(tmplStr, "{{") {
+		return tmplStr
 	}
 
 	// missingkey=error: a key dirvana does not define belongs to another tool's
@@ -135,7 +141,6 @@ func (c *Config) expandTemplate(tmplStr string) string {
 		return tmplStr
 	}
 
-	// Execute template
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, vars); err != nil {
 		return tmplStr
@@ -146,100 +151,75 @@ func (c *Config) expandTemplate(tmplStr string) string {
 
 // ExpandVars expands all Dirvana template variables in the config
 // This should be called after loading the config and before merging
-func (c *Config) ExpandVars() error {
-	if err := c.expandAliasVars(); err != nil {
-		return err
-	}
-	if err := c.expandFunctionVars(); err != nil {
-		return err
-	}
-	if err := c.expandEnvVars(); err != nil {
-		return err
-	}
-	return nil
+func (c *Config) ExpandVars() {
+	// One Getwd per config, not one per string
+	vars := c.templateVars()
+	c.expandAliasVars(vars)
+	c.expandFunctionVars(vars)
+	c.expandEnvVars(vars)
 }
 
 // expandAliasVars expands template variables in aliases
-func (c *Config) expandAliasVars() error {
+func (c *Config) expandAliasVars(vars map[string]string) {
 	for name, value := range c.Aliases {
 		switch v := value.(type) {
 		case string:
-			c.Aliases[name] = c.expandTemplate(v)
+			c.Aliases[name] = expandTemplate(v, vars)
 		case map[string]interface{}:
 			if cmd, ok := v["command"].(string); ok {
-				v["command"] = c.expandTemplate(cmd)
+				v["command"] = expandTemplate(cmd, vars)
 			}
 			if elseCmd, ok := v["else"].(string); ok {
-				v["else"] = c.expandTemplate(elseCmd)
+				v["else"] = expandTemplate(elseCmd, vars)
 			}
-			// Expand conditions
 			if whenData, ok := v["when"].(map[string]interface{}); ok {
-				if err := c.expandWhenVars(whenData); err != nil {
-					return fmt.Errorf("failed to expand conditions for alias '%s': %w", name, err)
-				}
+				expandWhenVars(whenData, vars)
 			}
 		}
 	}
-	return nil
 }
 
 // expandFunctionVars expands template variables in functions
-func (c *Config) expandFunctionVars() error {
+func (c *Config) expandFunctionVars(vars map[string]string) {
 	for name, body := range c.Functions {
-		c.Functions[name] = c.expandTemplate(body)
+		c.Functions[name] = expandTemplate(body, vars)
 	}
-	return nil
 }
 
 // expandEnvVars expands template variables in environment variables
-func (c *Config) expandEnvVars() error {
+func (c *Config) expandEnvVars(vars map[string]string) {
 	for key, value := range c.Env {
 		switch v := value.(type) {
 		case string:
-			c.Env[key] = c.expandTemplate(v)
+			c.Env[key] = expandTemplate(v, vars)
 		case map[string]interface{}:
 			if sh, ok := v["sh"].(string); ok {
-				v["sh"] = c.expandTemplate(sh)
+				v["sh"] = expandTemplate(sh, vars)
 			}
 			if val, ok := v["value"].(string); ok {
-				v["value"] = c.expandTemplate(val)
+				v["value"] = expandTemplate(val, vars)
 			}
 		}
 	}
-	return nil
 }
 
 // expandWhenVars recursively expands Dirvana template variables in condition maps
-func (c *Config) expandWhenVars(when map[string]interface{}) error {
-	// Expand atomic conditions
+func expandWhenVars(when map[string]interface{}, vars map[string]string) {
 	if file, ok := when["file"].(string); ok {
-		when["file"] = c.expandTemplate(file)
+		when["file"] = expandTemplate(file, vars)
 	}
 	if dir, ok := when["dir"].(string); ok {
-		when["dir"] = c.expandTemplate(dir)
+		when["dir"] = expandTemplate(dir, vars)
 	}
 
-	// Recursively expand composite conditions
-	if allData, ok := when["all"].([]interface{}); ok {
-		for _, item := range allData {
+	for _, key := range []string{"all", "any"} {
+		items, _ := when[key].([]interface{})
+		for _, item := range items {
 			if itemMap, ok := item.(map[string]interface{}); ok {
-				if err := c.expandWhenVars(itemMap); err != nil {
-					return err
-				}
+				expandWhenVars(itemMap, vars)
 			}
 		}
 	}
-	if anyData, ok := when["any"].([]interface{}); ok {
-		for _, item := range anyData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				if err := c.expandWhenVars(itemMap); err != nil {
-					return err
-				}
-			}
-		}
-	}
-
-	return nil
 }
 
 // GetAliases returns a normalized map of alias name to AliasConfig
@@ -496,9 +476,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 	cfg.ConfigDir = filepath.Dir(path)
 
 	// Expand template variables ({{.DIRVANA_DIR}}, {{.USER_WORKING_DIR}}, etc.)
-	if err := cfg.ExpandVars(); err != nil {
-		return nil, fmt.Errorf("failed to expand template variables: %w", err)
-	}
+	cfg.ExpandVars()
 
 	// Cache the parsed config with write lock
 	l.mu.Lock()
