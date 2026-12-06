@@ -1,10 +1,13 @@
 package shell
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A user alias of the same name must not break loading: oh-my-zsh defines
@@ -107,4 +110,28 @@ func TestGenerated_UnknownShellLoadsInBash(t *testing.T) {
 	stdout, stderr := runGenerated(t, Bash, "", code, "k get\nf\ncomplete -p k")
 	assert.Empty(t, stderr)
 	assert.Equal(t, "dirvana exec k get\nf\ncomplete -o nosort -F __dirvana_complete k\n", stdout)
+}
+
+// The generated code calls back the dirvana that produced it, the one the
+// hook runs, even off $PATH and under a path that needs quoting
+func TestGenerated_CallsBackItsOwnBinary(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "My Tools")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	bin := filepath.Join(dir, "dirvana")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho \"own $*\"\n"), 0o755))
+
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	checks := map[string]string{
+		Bash: "k get\necho \"$__dirvana_bin\"",
+		Zsh:  "k get\necho \"$__dirvana_bin\"",
+		Fish: "k get\necho $__dirvana_bin",
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).WithBinary(bin).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+			stdout, stderr := runGenerated(t, sh, "", code, checks[sh])
+			assert.Empty(t, stderr)
+			assert.Equal(t, "own exec k get\n"+bin+"\n", stdout)
+		})
+	}
 }

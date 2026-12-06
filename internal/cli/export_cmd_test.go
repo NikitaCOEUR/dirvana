@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -50,7 +52,8 @@ func TestExport_Authorized(t *testing.T) {
 	})
 
 	assert.Contains(t, out, "ll")
-	assert.Contains(t, out, "dirvana exec ll")
+	// The wrappers call back the binary that generated them
+	assert.Contains(t, out, shell.BinaryPath()+" exec ll")
 }
 
 func TestExport_SecondCallServesTheSameCode(t *testing.T) {

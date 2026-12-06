@@ -171,6 +171,7 @@ func Export(params ExportParams) error {
 	if targetShell != "" {
 		comps.shell.WithShell(targetShell)
 	}
+	comps.shell.WithBinary(shell.BinaryPath())
 
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it

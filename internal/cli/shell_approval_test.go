@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
+
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -439,6 +441,6 @@ func TestExport_DecliningShellCommandsKeepsTheRestOfTheExport(t *testing.T) {
 
 	assert.Contains(t, prompt, "not approved")
 	assert.Contains(t, out, "prevalias", "the directory being left must still be cleaned up")
-	assert.Contains(t, out, "dirvana exec ll")
+	assert.Contains(t, out, shell.BinaryPath()+" exec ll")
 	assert.NotContains(t, out, "echo pwned")
 }

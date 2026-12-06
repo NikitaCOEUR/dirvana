@@ -29,7 +29,7 @@ __dirvana_complete_zsh() {
 
   # Call dirvana completion with all words from command line
   local IFS=$'\n'
-  suggestions=(${(f)"$(DIRVANA_COMP_CWORD=$cword dirvana completion -- "${words_array[@]}" 2>/dev/null)"})
+  suggestions=(${(f)"$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words_array[@]}" 2>/dev/null)"})
 
   # Check if we got any suggestions
   if (( ${#suggestions[@]} == 0 )); then

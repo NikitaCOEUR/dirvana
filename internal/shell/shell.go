@@ -13,6 +13,10 @@ import (
 // Generator generates shell code from configuration
 type Generator struct {
 	Shell string // Target shell: "bash", "zsh", "fish"; anything else is written for bash
+	// Binary is the dirvana the generated code calls back, "dirvana" when
+	// empty. Export sets it to itself: the binary the hook runs, which works
+	// off $PATH and reads the cache it writes.
+	Binary string
 }
 
 // NewGenerator creates a new shell code generator
@@ -24,6 +28,20 @@ func NewGenerator() *Generator {
 func (g *Generator) WithShell(shell string) *Generator {
 	g.Shell = shell
 	return g
+}
+
+// WithBinary sets the dirvana the generated code calls back
+func (g *Generator) WithBinary(path string) *Generator {
+	g.Binary = path
+	return g
+}
+
+// binary returns the dirvana to call, as one command word of the target shell
+func (g *Generator) binary() string {
+	if g.Binary == "" {
+		return "dirvana"
+	}
+	return commandWord(g.Shell, g.Binary)
 }
 
 // Generate creates shell code for aliases, functions, and environment variables.
@@ -79,12 +97,12 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 		for _, key := range keys {
 			if g.Shell == Fish {
 				// Fish uses a different function syntax
-				parts = append(parts, fmt.Sprintf("function %s; dirvana exec %s $argv; end", key, key))
+				parts = append(parts, fmt.Sprintf("function %s; %s exec %s $argv; end", key, g.binary(), key))
 			} else {
 				// No complete -r here: zsh has no such builtin, so the call
 				// only went through command_not_found_handler, which
 				// distributions hook to a slow package lookup
-				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("dirvana exec %s \"$@\"", key)))
+				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), key)))
 			}
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
@@ -96,7 +114,7 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 			// Clean up any existing completion before defining alias
 			// This prevents completion conflicts when reusing alias names
 			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
-			parts = append(parts, fmt.Sprintf("alias %s='dirvana exec %s'", key, key))
+			parts = append(parts, fmt.Sprintf("alias %s=%s", key, quote(g.Shell, g.binary()+" exec "+key)))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
 			}
@@ -244,6 +262,15 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 	// Generate smart completion function for bash, zsh, and fish
 	if len(aliasCommands) > 0 {
 		parts = append(parts, "\n# Completions (via dirvana completion)")
+		// The completion functions are fixed text: they find the dirvana to
+		// call here, and fall back to $PATH when sourced on their own
+		if g.Binary != "" {
+			if g.Shell == Fish {
+				parts = append(parts, "set -g __dirvana_bin "+quote(Fish, g.Binary))
+			} else {
+				parts = append(parts, "__dirvana_bin="+quote(g.Shell, g.Binary))
+			}
+		}
 		completionGen := NewCompletionGenerator(g.Shell)
 		parts = append(parts, completionGen.GenerateCompletionFunction(aliasCommands)...)
 	}
