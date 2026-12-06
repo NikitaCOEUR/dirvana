@@ -265,8 +265,11 @@ func TestEngine_Complete_MiseTool(t *testing.T) {
 mise) [ "$1" = which ] && echo `+target+` ;;
 *) exec `+target+` "$@" ;;
 esac`)
-	require.NoError(t, os.Symlink("mise", filepath.Join(bin, "faketool")))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Only the shims on $PATH, as mise recommends: mise itself lives
+	// elsewhere, under the name the shims point to
+	shims := t.TempDir()
+	require.NoError(t, os.Symlink(filepath.Join(bin, "mise"), filepath.Join(shims, "faketool")))
+	t.Setenv("PATH", shims+string(os.PathListSeparator)+os.Getenv("PATH"))
 	enterTempDir(t)
 
 	result, err := NewEngine(t.TempDir()).Complete("faketool", []string{""})

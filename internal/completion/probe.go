@@ -30,12 +30,14 @@ type prober interface {
 const aquaProxy = "aqua-proxy"
 
 // versionManagers maps the binary a version manager links every tool it
-// manages to, to the command naming the real binary of a tool. The manager
-// picks the version from the configuration of the current directory, so
-// the link says nothing about the tool.
+// manages to, to the command naming the real binary of a tool - "" for that
+// binary itself, which then need not be on $PATH (mise recommends putting
+// only its shims there). The manager picks the version from the
+// configuration of the current directory, so the link says nothing about
+// the tool.
 var versionManagers = map[string]string{
 	aquaProxy: "aqua", // ~/.local/share/aquaproj-aqua/bin/<tool> -> aqua-proxy
-	"mise":    "mise", // ~/.local/share/mise/shims/<tool> -> mise
+	"mise":    "",     // ~/.local/share/mise/shims/<tool> -> mise
 }
 
 // scanChunkSize is how much of a binary is searched at a time: tools weigh
@@ -90,6 +92,9 @@ func resolveTool(ctx context.Context, tool string) (path, binary string, err err
 		return path, binary, nil
 	}
 
+	if manager == "" {
+		manager = binary
+	}
 	// Run in the current directory, whose configuration picks the version
 	out, err := execWithTimeout(ctx, manager, "which", name)
 	if err != nil {
