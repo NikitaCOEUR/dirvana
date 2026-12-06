@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -122,7 +123,7 @@ func parseCobraOutput(output []byte) ([]Suggestion, int) {
 // extensions are provided as suggestions (e.g., "json", "yaml", "yml")
 func (c *CobraCompleter) completeFilesWithExtensions(extensionSuggestions []Suggestion, args []string) ([]Suggestion, error) {
 	// Extract extensions from suggestions
-	var extensions []string
+	extensions := make([]string, 0, len(extensionSuggestions))
 	for _, s := range extensionSuggestions {
 		ext := s.Value
 		if !strings.HasPrefix(ext, ".") {
@@ -131,139 +132,55 @@ func (c *CobraCompleter) completeFilesWithExtensions(extensionSuggestions []Sugg
 		extensions = append(extensions, ext)
 	}
 
-	// Determine the directory and prefix to search
-	prefix := ""
-	searchDir := "."
-	if len(args) > 0 {
-		lastArg := args[len(args)-1]
-		if lastArg != "" {
-			dir := filepath.Dir(lastArg)
-			base := filepath.Base(lastArg)
-
-			// If lastArg ends with /, it's a directory
-			if strings.HasSuffix(lastArg, "/") {
-				searchDir = lastArg
-				prefix = ""
-			} else {
-				searchDir = dir
-				prefix = base
-			}
-		}
-	}
-
-	// List files in directory
-	entries, err := os.ReadDir(searchDir)
-	if err != nil {
-		return []Suggestion{}, nil // Return empty on error, not an error
-	}
-
-	var suggestions []Suggestion
-	for _, entry := range entries {
-		name := entry.Name()
-
-		// Filter by prefix
-		if prefix != "" && !strings.HasPrefix(name, prefix) {
-			continue
-		}
-
-		// Skip hidden files
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-
-		// For directories, always include them (to navigate)
-		if entry.IsDir() {
-			fullPath := filepath.Join(searchDir, name)
-			if searchDir == "." {
-				fullPath = name
-			}
-			suggestions = append(suggestions, Suggestion{
-				Value:       fullPath + "/",
-				Description: "",
-			})
-			continue
-		}
-
-		// For files, check if extension matches
-		ext := filepath.Ext(name)
-		matched := false
-		for _, allowedExt := range extensions {
-			if ext == allowedExt {
-				matched = true
-				break
-			}
-		}
-
-		if matched {
-			fullPath := filepath.Join(searchDir, name)
-			if searchDir == "." {
-				fullPath = name
-			}
-			suggestions = append(suggestions, Suggestion{
-				Value:       fullPath,
-				Description: "",
-			})
-		}
-	}
-
-	return suggestions, nil
+	// Directories are always kept, so the user can navigate into them
+	return listPathCandidates(args, func(entry os.DirEntry) bool {
+		return entry.IsDir() || slices.Contains(extensions, filepath.Ext(entry.Name()))
+	}), nil
 }
 
 // completeDirectories lists only directories
 func (c *CobraCompleter) completeDirectories(args []string) ([]Suggestion, error) {
-	// Determine the directory and prefix to search
+	return listPathCandidates(args, os.DirEntry.IsDir), nil
+}
+
+// listPathCandidates lists the entries of the directory the word being
+// completed points into, keeping the visible ones that start with what was
+// typed of their name and that keep accepts. Directories end with a slash.
+func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion {
 	prefix := ""
 	searchDir := "."
 	if len(args) > 0 {
-		lastArg := args[len(args)-1]
-		if lastArg != "" {
-			dir := filepath.Dir(lastArg)
-			base := filepath.Base(lastArg)
-
-			// If lastArg ends with /, it's a directory
+		if lastArg := args[len(args)-1]; lastArg != "" {
 			if strings.HasSuffix(lastArg, "/") {
 				searchDir = lastArg
-				prefix = ""
 			} else {
-				searchDir = dir
-				prefix = base
+				searchDir = filepath.Dir(lastArg)
+				prefix = filepath.Base(lastArg)
 			}
 		}
 	}
 
-	// List directories
 	entries, err := os.ReadDir(searchDir)
 	if err != nil {
-		return []Suggestion{}, nil // Return empty on error, not an error
+		return []Suggestion{} // Nothing to offer is not an error
 	}
 
 	var suggestions []Suggestion
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-
 		name := entry.Name()
-
-		// Filter by prefix
-		if prefix != "" && !strings.HasPrefix(name, prefix) {
+		if strings.HasPrefix(name, ".") || !strings.HasPrefix(name, prefix) || !keep(entry) {
 			continue
 		}
 
-		// Skip hidden directories
-		if strings.HasPrefix(name, ".") {
-			continue
+		fullPath := name
+		if searchDir != "." {
+			fullPath = filepath.Join(searchDir, name)
 		}
-
-		fullPath := filepath.Join(searchDir, name)
-		if searchDir == "." {
-			fullPath = name
+		if entry.IsDir() {
+			fullPath += "/"
 		}
-		suggestions = append(suggestions, Suggestion{
-			Value:       fullPath + "/",
-			Description: "",
-		})
+		suggestions = append(suggestions, Suggestion{Value: fullPath})
 	}
 
-	return suggestions, nil
+	return suggestions
 }
