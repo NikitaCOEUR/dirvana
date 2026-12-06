@@ -72,3 +72,29 @@ func TestGenerated_ShellEnvMultiline(t *testing.T) {
 		})
 	}
 }
+
+// A completion command whose first word is not a command name (a subshell,
+// a quoted path with a space) has no native completion to delegate to, and
+// inserting it raw broke the syntax of the whole generated code.
+func TestGenerated_CompletionCommandNotAName(t *testing.T) {
+	aliases := map[string]config.AliasConfig{
+		"mk":  {Command: "(cd sub && make)"},
+		"app": {Command: `"/opt/My App/tool" x`},
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+			stdout, stderr := runGenerated(t, sh, "", code, "mk\napp y")
+			assert.Empty(t, stderr)
+			assert.Equal(t, "dirvana exec mk\ndirvana exec app y\n", stdout)
+		})
+	}
+}
+
+func TestBaseCommand_OnlyCommandNames(t *testing.T) {
+	assert.Equal(t, "kubectl", baseCommand("kubectl get pods"))
+	assert.Equal(t, "./deploy.sh", baseCommand("./deploy.sh prod"))
+	assert.Equal(t, "", baseCommand("(cd sub && make)"))
+	assert.Equal(t, "", baseCommand(`"/opt/My App/tool" x`))
+	assert.Equal(t, "", baseCommand("$EDITOR file"))
+}

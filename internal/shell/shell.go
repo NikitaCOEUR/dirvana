@@ -118,12 +118,33 @@ func aliasProofFunction(name, body string) string {
 	return fmt.Sprintf("unalias %s 2>/dev/null || true\nfunction %s {\n%s\n}", name, name, body)
 }
 
-// baseCommand extracts the first word from a command string (e.g., "git status" -> "git").
+// baseCommand returns the command whose native completion an alias can
+// borrow: the first word of cmd ("git status" -> "git"), or "" when that word
+// is not a plain command name - a subshell, a quoted path with a space, a
+// variable. Nothing native exists for those, and the name is written
+// unquoted into the generated code, where such a word broke the syntax of
+// everything that followed. "" leaves completion to dirvana alone.
 func baseCommand(cmd string) string {
-	if parts := strings.Fields(cmd); len(parts) > 0 {
-		return parts[0]
+	fields := strings.Fields(cmd)
+	if len(fields) == 0 || !isCommandName(fields[0]) {
+		return ""
 	}
-	return cmd
+	return fields[0]
+}
+
+// isCommandName reports whether s is made only of characters that bash, zsh
+// and fish all read literally, and cannot be taken for an option
+func isCommandName(s string) bool {
+	if s == "" || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		isAlnum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlnum && !strings.ContainsRune("_./+-", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // generateWithWrappers generates minimal shell code using dirvana exec wrappers
