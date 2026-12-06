@@ -115,7 +115,10 @@ func Export(params ExportParams) error {
 	if len(activeChain) > 0 {
 		mergedConfig, _, err = comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
 		if err != nil {
-			log.Warn().Err(err).Msg("Failed to load config hierarchy")
+			// The hook discards stderr: a log line alone would leave the
+			// user with aliases gone and no idea why
+			notifyUser("dirvana: " + err.Error() + "\n")
+			log.Debug().Err(err).Msg("Failed to load config hierarchy")
 		}
 	}
 	if mergedConfig == nil {
