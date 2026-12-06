@@ -201,5 +201,19 @@ See the [Sprig documentation](http://masterminds.github.io/sprig/) for all avail
 
 ---
 
+## Templates for Other Tools
+
+A string that refers to a key Dirvana does not define is left exactly as written, so Go templates meant for other tools pass through:
+
+```yaml
+aliases:
+  dps: docker ps --format "{{.Names}}"
+  kpods: kubectl get pods -o go-template="{{range .items}}{{.metadata.name}}{{end}}"
+```
+
+The same applies to a string whose template does not parse. Dirvana only expands a string when every key it uses is one of the variables above.
+
+---
+
 > [!NOTE]
 > See `examples/templating/` in the repository for comprehensive examples.

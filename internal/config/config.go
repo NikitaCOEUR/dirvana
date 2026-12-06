@@ -125,8 +125,10 @@ func (c *Config) expandTemplate(tmplStr string) string {
 		"USER_WORKING_DIR": cwd,
 	}
 
-	// Create template with cached Sprig functions
-	tmpl, err := template.New("dirvana").Funcs(getSprigFuncMap()).Parse(tmplStr)
+	// missingkey=error: a key dirvana does not define belongs to another tool's
+	// template (docker --format "{{.Names}}", kubectl -o go-template=...), so
+	// the string must come back untouched instead of rendering "<no value>".
+	tmpl, err := template.New("dirvana").Funcs(getSprigFuncMap()).Option("missingkey=error").Parse(tmplStr)
 	if err != nil {
 		// If template parsing fails, return original string
 		// This allows non-template strings to pass through
@@ -136,7 +138,6 @@ func (c *Config) expandTemplate(tmplStr string) string {
 	// Execute template
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, vars); err != nil {
-		// If execution fails, return original string
 		return tmplStr
 	}
 

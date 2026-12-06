@@ -519,3 +519,20 @@ func TestExpandTemplate_WithStringFunctions(t *testing.T) {
 		})
 	}
 }
+
+// Other tools take Go templates too (docker --format, kubectl -o go-template):
+// a key dirvana does not define must leave the string to that tool, not
+// render it as "<no value>" or empty.
+func TestExpandTemplate_ForeignTemplatesPassThrough(t *testing.T) {
+	cfg := &Config{ConfigDir: "/tmp/test/project"}
+
+	for _, s := range []string{
+		`docker ps --format "{{.Names}}"`,
+		`kubectl get pods -o go-template="{{range .items}}{{.metadata.name}}{{end}}"`,
+		`echo {{if .MISSING}}yes{{end}}`,
+	} {
+		assert.Equal(t, s, cfg.expandTemplate(s))
+	}
+
+	assert.Equal(t, "cd /tmp/test/project", cfg.expandTemplate("cd {{.DIRVANA_DIR}}"))
+}
