@@ -45,9 +45,13 @@ func TestNewEngine(t *testing.T) {
 	engine := NewEngine(tmpDir)
 
 	require.NotNil(t, engine)
-	assert.Equal(t, 4, len(engine.completers)) // Cobra, Flag, Env, Script
+	var names []string
+	for _, c := range engine.completers {
+		names = append(names, c.name)
+	}
+	// Persisted in the detection cache: renaming one forgets every detection
+	assert.Equal(t, []string{"Cobra", "Flag", "Env", "Script"}, names)
 	assert.NotNil(t, engine.detectionCache)
-	assert.Equal(t, 4, len(engine.completerByName))
 }
 
 func TestEngine_Complete_NoCommand(t *testing.T) {
@@ -108,8 +112,7 @@ func TestEngine_Complete_WithMockCompleter(t *testing.T) {
 	}
 
 	// Replace the completers with our mock
-	engine.completers = []Completer{mock}
-	engine.completerByName["Mock"] = mock
+	engine.completers = []namedCompleter{{"Mock", mock}}
 
 	// Test successful completion
 	result, err := engine.Complete("mockTool", []string{"arg1"})
@@ -133,7 +136,7 @@ func TestEngine_Complete_WithCache(t *testing.T) {
 		err: nil,
 	}
 
-	engine.completerByName["Mock"] = mock
+	engine.completers = append(engine.completers, namedCompleter{"Mock", mock})
 
 	// Manually set cache entry
 	engine.detectionCache.Set("cachedTool", "Mock")
@@ -166,8 +169,7 @@ func TestEngine_Complete_CacheInvalidAfterFailure(t *testing.T) {
 		err: nil,
 	}
 
-	engine.completers = []Completer{failingMock, successMock}
-	engine.completerByName["FailingMock"] = failingMock
+	engine.completers = []namedCompleter{{"FailingMock", failingMock}, {"Success", successMock}}
 
 	// Set cache to failing completer
 	engine.detectionCache.Set("tool", "FailingMock")
@@ -192,7 +194,7 @@ func TestEngine_Complete_NoSuggestions(t *testing.T) {
 		err:            nil,
 	}
 
-	engine.completers = []Completer{mock}
+	engine.completers = []namedCompleter{{"mock", mock}}
 
 	result, err := engine.Complete("tool", []string{})
 	assert.NoError(t, err)
@@ -224,7 +226,7 @@ func TestEngine_Complete_EmptyResultDoesNotShadowSlowerCompleter(t *testing.T) {
 		delay: 30 * time.Millisecond,
 	}
 
-	engine.completers = []Completer{fastEmpty, slowRich}
+	engine.completers = []namedCompleter{{"FastEmpty", fastEmpty}, {"SlowRich", slowRich}}
 
 	result, err := engine.Complete("tool", []string{""})
 	assert.NoError(t, err)
@@ -242,11 +244,11 @@ func TestEngine_Complete_SlowCompleterResultIsKept(t *testing.T) {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
 			t.Parallel()
 			engine := NewEngine(t.TempDir())
-			engine.completers = []Completer{&mockCompleter{
+			engine.completers = []namedCompleter{{"Mock", &mockCompleter{
 				supportsResult: true,
 				suggestions:    []Suggestion{{Value: "get"}},
 				delay:          250 * time.Millisecond,
-			}}
+			}}}
 
 			result, err := engine.Complete("tool", []string{""})
 			require.NoError(t, err)
@@ -260,9 +262,9 @@ func TestEngine_Complete_FirstAnswerDoesNotWaitForSlowerProbes(t *testing.T) {
 	// to its end: cancelling reached none of them, so a single TAB cost as
 	// much as the slowest protocol probed.
 	engine := NewEngine(t.TempDir())
-	engine.completers = []Completer{
-		&mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}},
-		&mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "slow"}}, delay: 3 * time.Second},
+	engine.completers = []namedCompleter{
+		{"Fast", &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}}},
+		{"Slow", &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "slow"}}, delay: 3 * time.Second}},
 	}
 
 	start := time.Now()
@@ -302,7 +304,7 @@ func TestEngine_Complete_UseKeepsDetectionAlive(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "completion-detection.json"), data, 0o600))
 
 	engine := NewEngine(cacheDir)
-	engine.completerByName["Mock"] = &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}}
+	engine.completers = append(engine.completers, namedCompleter{"Mock", &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}}})
 	result, err := engine.Complete("tool", []string{""})
 	require.NoError(t, err)
 	require.Equal(t, "Mock (cached)", result.Source)
@@ -310,18 +312,6 @@ func TestEngine_Complete_UseKeepsDetectionAlive(t *testing.T) {
 	reloaded := NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json"))
 	assert.WithinDuration(t, time.Now(), reloaded.cache["tool"].Timestamp, time.Minute,
 		"a detection in use must not age out")
-}
-
-func TestEngine_getCompleterType(t *testing.T) {
-	cobra := NewCobraCompleter()
-	flag := NewFlagCompleter()
-	env := NewEnvCompleter()
-	script := NewScriptCompleter("")
-
-	assert.Equal(t, "Cobra", getCompleterType(cobra))
-	assert.Equal(t, "Flag", getCompleterType(flag))
-	assert.Equal(t, "Env", getCompleterType(env))
-	assert.Equal(t, "Script", getCompleterType(script))
 }
 
 func TestEngine_HasCachedDetection(t *testing.T) {
@@ -341,8 +331,7 @@ func TestEngine_HasCachedDetection(t *testing.T) {
 	}
 
 	// Replace the completers with our mock
-	engine.completers = []Completer{mock}
-	engine.completerByName["Mock"] = mock
+	engine.completers = []namedCompleter{{"Mock", mock}}
 
 	// Simulate caching by completing (which caches)
 	_, _ = engine.Complete("testTool", []string{})

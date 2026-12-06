@@ -2,7 +2,6 @@ package completion
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,41 +11,43 @@ import (
 
 // Engine orchestrates multiple completion strategies
 type Engine struct {
-	completers      []Completer
-	detectionCache  *DetectionCache
-	completerByName map[string]Completer
+	completers     []namedCompleter
+	detectionCache *DetectionCache
+}
+
+// namedCompleter carries the name a completer is reported and cached under.
+// The names are persisted in the detection cache, so they must not change.
+type namedCompleter struct {
+	name string
+	Completer
 }
 
 // NewEngine creates a new completion engine with all strategies
 func NewEngine(cacheDir string) *Engine {
-	flag := NewFlagCompleter()
-	cobra := NewCobraCompleter()
-	env := NewEnvCompleter()
-	script := NewScriptCompleter(cacheDir)
-
-	// Load detection cache
-	detectionCache := NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json"))
-
 	return &Engine{
-		completers: []Completer{
-			cobra,  // Try Cobra first (kubectl, helm, etc.) - most specific
-			flag,   // Then flag-based (dirvana, and other Go CLI tools)
-			env,    // Then env-based (terraform, consul, vault, nomad, etc.)
-			script, // Finally script-based (git, docker, systemctl, etc.)
+		completers: []namedCompleter{
+			{"Cobra", NewCobraCompleter()},           // kubectl, helm, etc. - most specific
+			{"Flag", NewFlagCompleter()},             // dirvana, and other Go CLI tools
+			{"Env", NewEnvCompleter()},               // terraform, consul, vault, nomad, etc.
+			{"Script", NewScriptCompleter(cacheDir)}, // git, docker, systemctl, etc.
 		},
-		detectionCache: detectionCache,
-		completerByName: map[string]Completer{
-			"Flag":   flag,
-			"Cobra":  cobra,
-			"Env":    env,
-			"Script": script,
-		},
+		detectionCache: NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json")),
 	}
+}
+
+// completerNamed returns the completer cached under name, if any
+func (e *Engine) completerNamed(name string) (Completer, bool) {
+	for _, c := range e.completers {
+		if c.name == name {
+			return c.Completer, true
+		}
+	}
+	return nil, false
 }
 
 // completerResult holds the result of a parallel completer attempt
 type completerResult struct {
-	completer   Completer
+	source      string
 	suggestions []Suggestion
 }
 
@@ -57,7 +58,7 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 
 	// Check if we already know which completer works for this tool
 	if cachedType := e.detectionCache.Get(tool); cachedType != "" {
-		if completer, ok := e.completerByName[cachedType]; ok {
+		if completer, ok := e.completerNamed(cachedType); ok {
 			var suggestions []Suggestion
 			var err error
 			trace.WithRegion(ctx, "completer.Complete(cached:"+cachedType+")", func() {
@@ -90,7 +91,7 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	// Start a goroutine for each completer
 	for _, completer := range e.completers {
 		wg.Add(1)
-		go func(c Completer) {
+		go func(c namedCompleter) {
 			defer wg.Done()
 
 			// Check if this completer supports the tool
@@ -107,7 +108,7 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 			// The buffer holds one result per completer, so this never
 			// blocks; racing it against the deadline in a select dropped
 			// late answers at random
-			resultChan <- completerResult{completer: c, suggestions: suggestions}
+			resultChan <- completerResult{source: c.name, suggestions: suggestions}
 		}(completer)
 	}
 
@@ -127,12 +128,12 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	for result := range resultChan {
 		if len(result.suggestions) == 0 {
 			if emptySource == "" {
-				emptySource = getCompleterType(result.completer)
+				emptySource = result.source
 			}
 			continue
 		}
 
-		source := getCompleterType(result.completer)
+		source := result.source
 		e.detectionCache.Set(tool, source)
 		_ = e.detectionCache.Save()
 
@@ -183,11 +184,4 @@ func (e *Engine) Filter(suggestions []Suggestion, prefix string) []Suggestion {
 	}
 
 	return filtered
-}
-
-func getCompleterType(completer Completer) string {
-	source := fmt.Sprintf("%T", completer)
-	source = strings.TrimPrefix(source, "*completion.")
-	source = strings.TrimSuffix(source, "Completer")
-	return source
 }
