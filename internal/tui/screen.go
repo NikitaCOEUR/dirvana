@@ -113,12 +113,15 @@ func readKeys(in io.Reader) <-chan string {
 	return keys
 }
 
-// escapeSequences maps what follows a CSI introducer to a key name. A terminal
-// sends these as one burst, so they arrive in the same read as the escape that
-// introduces them.
+// escapeSequences maps what follows the escape of a CSI or SS3 sequence to a
+// key name. A terminal sends these as one burst, so they arrive in the same
+// read as the escape that introduces them.
 var escapeSequences = map[string]string{
 	"[A": "up", "[B": "down", "[C": "right", "[D": "left",
 	"[H": "home", "[F": "end",
+	// tmux and the Linux console send Home and End as [1~ and [4~, rxvt as
+	// [7~ and [8~
+	"[1~": "home", "[4~": "end", "[7~": "home", "[8~": "end",
 	"[5~": "pgup", "[6~": "pgdown",
 	"OA": "up", "OB": "down", "OC": "right", "OD": "left",
 	"OH": "home", "OF": "end",
@@ -132,13 +135,17 @@ func decodeKeys(input []byte) []string {
 		b := input[i]
 
 		if b == 0x1b {
-			if key, size := decodeEscape(input[i:]); key != "" {
-				keys = append(keys, key)
+			if key, size := decodeEscape(input[i:]); size > 0 {
+				// A complete sequence for a key the view has no name for is
+				// dropped whole: read as Esc, it would close the view
+				if key != "" {
+					keys = append(keys, key)
+				}
 				i += size
 				continue
 			}
-			// A lone escape, or one this does not know: treat it as Esc so
-			// the view can still be left with a single keypress
+			// A lone escape, or one cut short: treat it as Esc so the view
+			// can still be left with a single keypress
 			keys = append(keys, "esc")
 			i++
 			continue
@@ -152,21 +159,37 @@ func decodeKeys(input []byte) []string {
 	return keys
 }
 
-// decodeEscape recognises a CSI or SS3 sequence, returning how many bytes it
-// consumed.
+// decodeEscape delimits the CSI or SS3 sequence at the start of input and
+// names it. A size of zero means input does not start with a complete
+// sequence; an empty key with a positive size is a sequence with no name here.
 func decodeEscape(input []byte) (key string, size int) {
-	// Longest first, so "[5~" is not mistaken for an unknown "[5". A length
-	// that runs past the input is skipped, not a reason to give up: the burst
-	// may hold exactly one sequence and nothing more.
-	for length := 3; length >= 2; length-- {
-		if 1+length > len(input) {
-			continue
-		}
-		if key, ok := escapeSequences[string(input[1:1+length])]; ok {
-			return key, 1 + length
-		}
+	if len(input) < 3 {
+		return "", 0
 	}
-	return "", 0
+
+	switch input[1] {
+	case 'O':
+		// SS3 is always followed by exactly one byte
+		size = 3
+	case '[':
+		// CSI runs through parameter and intermediate bytes (0x20-0x3F) up
+		// to one final byte (0x40-0x7E): Ctrl+Up is [1;5A, F5 is [15~
+		for j := 2; j < len(input); j++ {
+			if b := input[j]; b >= 0x40 && b <= 0x7e {
+				size = j + 1
+				break
+			} else if b < 0x20 || b > 0x3f {
+				return "", 0
+			}
+		}
+		if size == 0 {
+			return "", 0
+		}
+	default:
+		return "", 0
+	}
+
+	return escapeSequences[string(input[1:size])], size
 }
 
 // decodeRune names a single keystroke, resolving control characters to the
