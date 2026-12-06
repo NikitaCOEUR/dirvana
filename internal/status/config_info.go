@@ -180,12 +180,9 @@ func GetCompletionOverrides(merged *config.Config) map[string]string {
 	}
 
 	result := make(map[string]string)
-	for aliasName, aliasValue := range merged.Aliases {
-		switch v := aliasValue.(type) {
-		case map[string]interface{}:
-			if cc, ok := v["completion"].(string); ok {
-				result[aliasName] = cc
-			}
+	for name, alias := range merged.GetAliases() {
+		if cc, ok := alias.Completion.(string); ok {
+			result[name] = cc
 		}
 	}
 	return result
