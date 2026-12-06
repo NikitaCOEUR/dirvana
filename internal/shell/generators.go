@@ -119,7 +119,7 @@ func GenerateHookCode(shell, binaryPath string) (string, error) {
 	data := struct {
 		BinaryPath string
 	}{
-		BinaryPath: binaryPath,
+		BinaryPath: commandWord(shell, binaryPath),
 	}
 	if err := t.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("failed to execute hook template: %w", err)

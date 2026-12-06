@@ -130,6 +130,15 @@ func baseCommand(cmd string) string {
 	return fields[0]
 }
 
+// commandWord makes path one command word of the given shell, leaving the
+// usual unquoted install paths as they read.
+func commandWord(shell, path string) string {
+	if isCommandName(path) {
+		return path
+	}
+	return quote(shell, path)
+}
+
 // isCommandName reports whether s is made only of characters that bash, zsh
 // and fish all read literally, and cannot be taken for an option
 func isCommandName(s string) bool {

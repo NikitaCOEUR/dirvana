@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBashCodeGenerator_Name(t *testing.T) {
@@ -427,4 +428,21 @@ func TestGenerateHookCode_Fish(t *testing.T) {
 	// Fish hook should contain fish-specific syntax
 	assert.Contains(t, code, "function")
 	assert.Contains(t, code, "dirvana export")
+}
+
+func TestGenerateHookCode_BinaryPathWithSpace(t *testing.T) {
+	const path = "/opt/My Tools/dirvana"
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code, err := GenerateHookCode(sh, path)
+			require.NoError(t, err)
+			// Unquoted, the path splits into "/opt/My" and "Tools/dirvana"
+			// and the hook runs neither
+			assert.Contains(t, code, "'"+path+"'")
+		})
+	}
+
+	code, err := GenerateHookCode(Bash, "/usr/local/bin/dirvana")
+	require.NoError(t, err)
+	assert.NotContains(t, code, "'/usr/local/bin/dirvana'", "a plain path stays as installed hooks have it")
 }
