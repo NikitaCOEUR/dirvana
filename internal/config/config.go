@@ -556,13 +556,11 @@ func (l *Loader) Hash(path string) (string, error) {
 	return hashStr, nil
 }
 
-// Merge merges parent and child configs, with child taking precedence
-// If child has LocalOnly=true, parent is ignored
+// Merge merges parent and child configs, with child taking precedence.
+// local_only is not applied here: it drops the parent directories' configs,
+// which LoadHierarchyWithAuth leaves out of the chain, while the global
+// config is governed by ignore_global alone.
 func Merge(parent, child *Config) *Config {
-	if child.LocalOnly {
-		return child
-	}
-
 	merged := &Config{
 		Aliases:      make(map[string]interface{}),
 		Functions:    make(map[string]string),

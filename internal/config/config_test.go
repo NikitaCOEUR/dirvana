@@ -175,20 +175,29 @@ func TestConfig_Merge(t *testing.T) {
 	assert.Equal(t, "child", merged.Env["SHARED"])
 }
 
-func TestConfig_MergeWithLocalOnly(t *testing.T) {
-	parent := &Config{
-		Aliases: map[string]interface{}{"ll": "ls -la"},
-	}
+// local_only drops the parent directories' configs, not the global one:
+// that is ignore_global's job, and the two flags are documented apart
+func TestLoadHierarchy_LocalOnlyKeepsGlobal(t *testing.T) {
+	xdg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	globalPath, err := GetGlobalConfigPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(globalPath), 0o755))
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo global\n"), 0o644))
 
-	child := &Config{
-		Aliases:   map[string]interface{}{"gs": "git status"},
-		LocalOnly: true,
-	}
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	require.NoError(t, os.MkdirAll(child, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".dirvana.yml"), []byte("aliases:\n  p: echo parent\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(child, ".dirvana.yml"), []byte("local_only: true\naliases:\n  c: echo child\n"), 0o644))
 
-	// When child has local_only, parent should be ignored
-	merged := Merge(parent, child)
-	assert.Equal(t, "git status", merged.Aliases["gs"])
-	assert.NotContains(t, merged.Aliases, "ll")
+	merged, files, err := New().LoadHierarchyWithAuth(child, nil)
+	require.NoError(t, err)
+
+	assert.Contains(t, merged.Aliases, "c")
+	assert.Contains(t, merged.Aliases, "g", "the global config still applies")
+	assert.NotContains(t, merged.Aliases, "p", "the parent directory's config does not")
+	assert.Equal(t, []string{globalPath, filepath.Join(child, ".dirvana.yml")}, files)
 }
 
 func TestFindConfigFiles(t *testing.T) {
