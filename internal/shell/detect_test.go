@@ -2,6 +2,7 @@ package shell
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -340,4 +341,27 @@ func TestGenerateHookCode_ContainsBinaryPath(t *testing.T) {
 			assert.True(t, containsPath, "Hook code should contain binary path reference")
 		})
 	}
+}
+
+// A package manager's link survives upgrades, the versioned file behind it
+// does not: what dirvana was started by is what the hook must call
+func TestBinaryPath_KeepsTheLinkItWasStartedBy(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Cellar", "dirvana", "1.0", "dirvana")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	require.NoError(t, os.WriteFile(target, []byte("#!/bin/sh\n"), 0o755))
+	bin := filepath.Join(root, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o755))
+	link := filepath.Join(bin, "dirvana")
+	require.NoError(t, os.Symlink(target, link))
+
+	assert.Equal(t, link, binaryPath(link, target), "started by its path")
+
+	t.Setenv("PATH", bin)
+	assert.Equal(t, link, binaryPath("dirvana", target), "started through $PATH")
+
+	other := filepath.Join(root, "other")
+	require.NoError(t, os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755))
+	assert.Equal(t, target, binaryPath(other, target), "a name that is not the running file is not trusted")
+	assert.Equal(t, target, binaryPath("not-on-path", target))
 }

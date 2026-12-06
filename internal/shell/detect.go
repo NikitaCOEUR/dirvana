@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -101,5 +102,31 @@ func BinaryPath() string {
 	if err != nil {
 		return "dirvana"
 	}
-	return exe
+	return binaryPath(os.Args[0], exe)
+}
+
+// binaryPath prefers the path dirvana was started by over exe, the file it
+// resolves to. Package managers (Homebrew, nix, mise) install a link that
+// stays put and point it at a versioned file that the next upgrade and
+// cleanup remove: a hook or an alias holding the resolved path would stop
+// working then. The started path is only kept if it is the running file.
+func binaryPath(arg0, exe string) string {
+	started := arg0
+	if !strings.ContainsRune(arg0, filepath.Separator) {
+		found, err := exec.LookPath(arg0)
+		if err != nil {
+			return exe
+		}
+		started = found
+	}
+	abs, err := filepath.Abs(started)
+	if err != nil {
+		return exe
+	}
+	startedInfo, err1 := os.Stat(abs) //nolint:gosec // how this process was started, only compared with the running file
+	exeInfo, err2 := os.Stat(exe)
+	if err1 != nil || err2 != nil || !os.SameFile(startedInfo, exeInfo) {
+		return exe
+	}
+	return abs
 }
