@@ -1,6 +1,7 @@
 package completion
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -221,6 +222,28 @@ func TestEngine_Complete_EmptyResultDoesNotShadowSlowerCompleter(t *testing.T) {
 	require.NotNil(t, result)
 	assert.Len(t, result.Suggestions, 2, "the slower non-empty completer must win")
 	assert.Equal(t, "get", result.Suggestions[0].Value)
+}
+
+func TestEngine_Complete_SlowCompleterResultIsKept(t *testing.T) {
+	// Regression: the result was sent in a select racing the engine's own
+	// deadline. The buffered send is always ready, so once the deadline had
+	// passed Go picked a branch at random and dropped the only answer about
+	// half the time. Several runs make a coin flip show up.
+	for i := range 8 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			t.Parallel()
+			engine := NewEngine(t.TempDir())
+			engine.completers = []Completer{&mockCompleter{
+				supportsResult: true,
+				suggestions:    []Suggestion{{Value: "get"}},
+				delay:          250 * time.Millisecond,
+			}}
+
+			result, err := engine.Complete("tool", []string{""})
+			require.NoError(t, err)
+			assert.Len(t, result.Suggestions, 1)
+		})
+	}
 }
 
 func TestEngine_getCompleterType(t *testing.T) {

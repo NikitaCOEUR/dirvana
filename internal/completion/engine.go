@@ -48,7 +48,6 @@ func NewEngine(cacheDir string) *Engine {
 type completerResult struct {
 	completer   Completer
 	suggestions []Suggestion
-	err         error
 }
 
 // Complete tries all completers in parallel and returns the first successful result
@@ -75,9 +74,6 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	}
 
 	// Launch all completers in parallel
-	ctxTimeout, cancel := context.WithTimeout(ctx, DefaultCommandTimeout)
-	defer cancel()
-
 	resultChan := make(chan completerResult, len(e.completers))
 	var wg sync.WaitGroup
 
@@ -98,12 +94,10 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 				return
 			}
 
-			// Send result to channel
-			select {
-			case resultChan <- completerResult{completer: c, suggestions: suggestions, err: nil}:
-			case <-ctxTimeout.Done():
-				return
-			}
+			// The buffer holds one result per completer, so this never
+			// blocks; racing it against the deadline in a select dropped
+			// late answers at random
+			resultChan <- completerResult{completer: c, suggestions: suggestions}
 		}(completer)
 	}
 
@@ -131,8 +125,6 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 		source := getCompleterType(result.completer)
 		e.detectionCache.Set(tool, source)
 		_ = e.detectionCache.Save()
-
-		cancel() // Stop other goroutines
 
 		// Wait for all goroutines to finish cleanup
 		// This ensures subprocesses are terminated and files are closed
