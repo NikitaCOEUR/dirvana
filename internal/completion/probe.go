@@ -48,7 +48,7 @@ var nativeMagics = [][]byte{
 	{0xca, 0xfe, 0xba, 0xbe},
 }
 
-// inspectTool returns the absolute path tool runs by, and which of markers
+// inspectTool returns the absolute path the probes run tool by, and which of markers
 // the binary behind it contains. None are found when the tool cannot be
 // resolved to a native binary.
 func inspectTool(ctx context.Context, tool string, markers []string) (string, map[string]bool) {
@@ -89,7 +89,10 @@ func resolveTool(ctx context.Context, tool string) (path, binary string, err err
 	if binary, err = filepath.EvalSymlinks(strings.TrimSpace(string(out))); err != nil {
 		return "", "", err
 	}
-	return path, binary, nil
+	// The probes run the real binary: run through the proxy from their
+	// empty directory, aqua would look the tool up without the project's
+	// aqua.yaml, and fail for a tool only that file declares
+	return binary, binary, nil
 }
 
 // scanMarkers reports which of markers the native binary at path contains.

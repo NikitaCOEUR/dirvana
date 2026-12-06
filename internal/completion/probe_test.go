@@ -123,7 +123,8 @@ func TestEngine_Complete_ProbesRunOutsideTheCurrentDirectory(t *testing.T) {
 }
 
 // installAquaTool puts on the PATH a tool named faketool the way aqua
-// does: a link to aqua-proxy, which runs target, and an aqua command whose
+// does: a link to aqua-proxy, which runs target only from a directory with
+// an aqua.yaml declaring it (as for a tool a project pins), and an aqua command whose
 // "which" answers which - or fails when which is empty. It returns the
 // file where aqua logs the directory of each call.
 func installAquaTool(t *testing.T, target, which string) string {
@@ -135,7 +136,7 @@ func installAquaTool(t *testing.T, target, which string) string {
 		answer = "echo " + which
 	}
 	writeScript(t, filepath.Join(bin, "aqua"), "[ \"$1\" = which ] || exit 1\npwd >> "+log+"\n"+answer)
-	writeScript(t, filepath.Join(bin, aquaProxy), "exec "+target+" \"$@\"")
+	writeScript(t, filepath.Join(bin, aquaProxy), "[ -f aqua.yaml ] || exit 1\nexec "+target+" \"$@\"")
 	require.NoError(t, os.Symlink(aquaProxy, filepath.Join(bin, "faketool")))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
@@ -169,6 +170,9 @@ func TestEngine_Complete_AquaTool(t *testing.T) {
 		target := filepath.Join(installTestTool(t, "faketool", "cobra"), "faketool")
 		log := installAquaTool(t, target, target)
 		wd := enterTempDir(t)
+		// Only the project declares the tool: the probe, which runs away
+		// from the project, has to run the binary aqua resolved
+		require.NoError(t, os.WriteFile(filepath.Join(wd, "aqua.yaml"), nil, 0o644))
 
 		result, err := NewEngine(t.TempDir()).Complete("faketool", []string{""})
 		require.NoError(t, err)
@@ -202,7 +206,8 @@ func TestEngine_Complete_AquaTool(t *testing.T) {
 	t.Run("cached detection inspects nothing", func(t *testing.T) {
 		target := filepath.Join(installTestTool(t, "faketool", "cobra"), "faketool")
 		log := installAquaTool(t, target, target)
-		enterTempDir(t)
+		wd := enterTempDir(t)
+		require.NoError(t, os.WriteFile(filepath.Join(wd, "aqua.yaml"), nil, 0o644))
 		cacheDir := t.TempDir()
 		data, err := json.Marshal(map[string]CacheEntry{"faketool": {CompleterType: "Cobra", Timestamp: time.Now()}})
 		require.NoError(t, err)
