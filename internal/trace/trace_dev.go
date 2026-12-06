@@ -75,19 +75,6 @@ func Region(ctx context.Context, regionType string) func() {
 	return region.End
 }
 
-// StartRegion starts a named region (for manual end control).
-func StartRegion(ctx context.Context, regionType string) {
-	if traceActive {
-		trace.StartRegion(ctx, regionType)
-	}
-}
-
-// EndRegion ends the current region.
-func EndRegion() {
-	// Note: trace.StartRegion returns a *Region that must be ended via End()
-	// This function is kept for API compatibility but Region() is preferred
-}
-
 // Log logs a message to the trace.
 func Log(ctx context.Context, category, message string) {
 	if traceActive {
@@ -102,9 +89,4 @@ func WithRegion(ctx context.Context, regionType string, f func()) {
 	} else {
 		f()
 	}
-}
-
-// IsEnabled returns true if tracing is enabled.
-func IsEnabled() bool {
-	return traceActive
 }

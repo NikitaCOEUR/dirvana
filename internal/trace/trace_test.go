@@ -18,16 +18,11 @@ func TestTracingIsInertWhenNotRequested(t *testing.T) {
 	require.NotNil(t, stop)
 	defer stop()
 
-	assert.False(t, IsEnabled())
-
 	ctx := context.Background()
 
 	endRegion := Region(ctx, "test.region")
 	require.NotNil(t, endRegion)
 	endRegion()
-
-	StartRegion(ctx, "test.manual")
-	EndRegion()
 
 	Log(ctx, "category", "message")
 
