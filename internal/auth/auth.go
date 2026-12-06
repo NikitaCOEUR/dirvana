@@ -120,6 +120,10 @@ type Auth struct {
 	path       string
 	mu         sync.RWMutex
 	authorized map[string]*DirAuth
+	// loadErr is why an existing auth file could not be read. Nothing is
+	// authorized then, and nothing may be written: persisting the empty
+	// state would wipe every authorization the file still holds.
+	loadErr error
 }
 
 // New creates or loads an Auth instance from the given auth file path
@@ -135,8 +139,9 @@ func New(path string) (*Auth, error) {
 	}
 
 	if err := a.load(); err != nil && !os.IsNotExist(err) {
-		// Start with empty state on errors
+		// Fail closed for reads: nothing is authorized
 		a.authorized = make(map[string]*DirAuth)
+		a.loadErr = err
 	}
 
 	return a, nil
@@ -237,6 +242,10 @@ func (a *Auth) load() error {
 
 // persist writes authorized directories to disk
 func (a *Auth) persist() error {
+	if a.loadErr != nil {
+		return fmt.Errorf("refusing to overwrite %s, which could not be read (%w): fix or remove it first", a.path, a.loadErr)
+	}
+
 	authFile := File{
 		Version:     currentAuthVersion,
 		Directories: a.authorized,
