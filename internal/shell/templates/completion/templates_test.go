@@ -128,3 +128,15 @@ func TestBash_ColonInCurrentWordIsNotInsertedTwice(t *testing.T) {
 	assert.Equal(t, []string{"bar  (first)", "baz  (second)"},
 		bashComplete(t, []string{"k", "foo", ":", "ba"}, "foo:bar\tfirst", "foo:baz\tsecond"))
 }
+
+// TestZsh_RegisterWithoutCompinit is the session of someone who never ran
+// compinit: _comps does not exist, and under no_unset subscripting it
+// printed "parameter not set" for every alias dirvana registered.
+func TestZsh_RegisterWithoutCompinit(t *testing.T) {
+	zsh := requireShell(t, "zsh")
+
+	script := "setopt no_unset; source zsh_function.tmpl; __dirvana_register_completion k kubectl; print done"
+	out, err := exec.CommandContext(t.Context(), zsh, "-f", "-c", script).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "done\n", string(out))
+}
