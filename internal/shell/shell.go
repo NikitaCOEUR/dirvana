@@ -187,8 +187,12 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 		for _, key := range keys {
 			shellCmd := shellEnv[key]
 			if g.Shell == Fish {
-				// Fish syntax: set -gx VAR (command)
-				parts = append(parts, fmt.Sprintf("set -gx %s (%s)", key, shellCmd))
+				// A bare substitution splits the output into a list, one
+				// element per line; string collect keeps it one value like
+				// "$(...)" does. begin/end makes it collect every statement
+				// of the command (a && b), on lines of their own so a
+				// trailing comment cannot swallow the end.
+				parts = append(parts, fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)", key, shellCmd))
 			} else {
 				// Bash/Zsh syntax: export VAR="$(command)"
 				parts = append(parts, fmt.Sprintf("export %s=\"$(%s)\"", key, shellCmd))

@@ -58,3 +58,17 @@ func TestGenerated_StaticEnvVerbatim(t *testing.T) {
 		})
 	}
 }
+
+// A dynamic value keeps its newlines in every shell; fish used to split it
+// into a list, one element per line.
+func TestGenerated_ShellEnvMultiline(t *testing.T) {
+	shellEnv := map[string]string{"ML": `printf 'a\nb\n'`, "SEQ": "echo a && echo b"}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, nil, shellEnv, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, `printf '[%s]\n' "$ML" "$SEQ"`)
+			assert.Empty(t, stderr)
+			assert.Equal(t, "[a\nb]\n[a\nb]\n", stdout)
+		})
+	}
+}
