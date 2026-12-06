@@ -111,30 +111,7 @@ func (s *ExternalHookStrategy) Uninstall() error {
 		return fmt.Errorf("failed to read RC file: %w", err)
 	}
 
-	lines := strings.Split(string(data), "\n")
-	var newLines []string
-	skipNext := false
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Skip comment line
-		if trimmed == DirvanaComment {
-			skipNext = true
-			continue
-		}
-
-		// Skip source line
-		if skipNext && strings.Contains(line, s.hookPath) {
-			skipNext = false
-			continue
-		}
-
-		skipNext = false
-		newLines = append(newLines, line)
-	}
-
-	newContent := strings.Join(newLines, "\n")
+	newContent := removeSourcedHook(string(data), s.hookPath)
 	if err := atomicWrite(s.rcFile, []byte(newContent)); err != nil {
 		return fmt.Errorf("failed to update RC file: %w", err)
 	}

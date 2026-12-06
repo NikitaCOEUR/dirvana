@@ -339,7 +339,7 @@ func TestFishHookStrategy_UninstallKeepsUnrelatedLines(t *testing.T) {
 
 	after, err := os.ReadFile(strategy.rcFile)
 	require.NoError(t, err)
-	assert.Contains(t, string(after), "set -g dirvana_like_setting 1")
+	assert.Contains(t, string(after), "# Dirvana\nset -g dirvana_like_setting 1")
 	assert.NotContains(t, string(after), strategy.hookPath)
 }
 

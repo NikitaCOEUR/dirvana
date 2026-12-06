@@ -165,30 +165,7 @@ func (s *FishHookStrategy) Uninstall() error {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	lines := strings.Split(string(data), "\n")
-	var newLines []string
-	skipNext := false
-
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		// Skip Dirvana comment
-		if trimmed == "# Dirvana" {
-			skipNext = true
-			continue
-		}
-
-		// Skip source line
-		if skipNext && strings.Contains(line, s.hookPath) {
-			skipNext = false
-			continue
-		}
-
-		skipNext = false
-		newLines = append(newLines, line)
-	}
-
-	newContent := strings.Join(newLines, "\n")
+	newContent := removeSourcedHook(string(data), s.hookPath)
 	if err := atomicWrite(s.rcFile, []byte(newContent)); err != nil {
 		return fmt.Errorf("failed to update config file: %w", err)
 	}

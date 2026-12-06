@@ -1,6 +1,8 @@
 package setup
 
 import (
+	"strings"
+
 	"github.com/NikitaCOEUR/dirvana/internal/fsutil"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
@@ -50,4 +52,26 @@ func SelectInstallStrategy(shellName string) (InstallStrategy, error) {
 // files are conventionally world-readable)
 func atomicWrite(filename string, data []byte) error {
 	return fsutil.AtomicWrite(filename, data, 0o644)
+}
+
+// removeSourcedHook drops the comment and source line Install added for
+// hookPath, and the blank line Install puts before them so that cycles of
+// install and uninstall do not grow the file. A comment not followed by that
+// source line belongs to the user and stays.
+func removeSourcedHook(content, hookPath string) string {
+	lines := strings.Split(content, "\n")
+	kept := make([]string, 0, len(lines))
+
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == DirvanaComment && i+1 < len(lines) && strings.Contains(lines[i+1], hookPath) {
+			if n := len(kept); n > 0 && strings.TrimSpace(kept[n-1]) == "" {
+				kept = kept[:n-1]
+			}
+			i++
+			continue
+		}
+		kept = append(kept, lines[i])
+	}
+
+	return strings.Join(kept, "\n")
 }
