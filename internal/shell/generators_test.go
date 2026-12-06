@@ -446,3 +446,11 @@ func TestGenerateHookCode_BinaryPathWithSpace(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, code, "'/usr/local/bin/dirvana'", "a plain path stays as installed hooks have it")
 }
+
+func TestUnquoteWord_ReversesQuote(t *testing.T) {
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		for _, s := range []string{"plain", "with space", "it's", `C:\`, `a\\b`, "''"} {
+			assert.Equal(t, s, UnquoteWord(sh, quote(sh, s)), "%s %q", sh, s)
+		}
+	}
+}

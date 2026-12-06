@@ -130,6 +130,19 @@ func baseCommand(cmd string) string {
 	return fields[0]
 }
 
+// UnquoteWord reverses quote: a word wrapped in single quotes gives back the
+// string quote was given. Anything else is returned as is.
+func UnquoteWord(shell, word string) string {
+	if len(word) < 2 || word[0] != '\'' || word[len(word)-1] != '\'' {
+		return word
+	}
+	inner := word[1 : len(word)-1]
+	if shell == Fish {
+		return strings.NewReplacer(`\\`, `\`, `\'`, "'").Replace(inner)
+	}
+	return strings.ReplaceAll(inner, `'\''`, "'")
+}
+
 // commandWord makes path one command word of the given shell, leaving the
 // usual unquoted install paths as they read.
 func commandWord(shell, path string) string {
