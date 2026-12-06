@@ -160,12 +160,19 @@ func TestValidateWithSchema_InvalidTOML(t *testing.T) {
 	assert.Contains(t, result.Errors[0].Message, "TOML")
 }
 
+// Load reads an upper-case extension; validate must accept the same files.
+func TestValidateWithSchema_UpperCaseExtension(t *testing.T) {
+	result, err := ValidateWithSchema("test.YML", []byte("aliases:\n  ll: ls -la\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid)
+}
+
 func TestValidateWithSchema_UnsupportedFormat(t *testing.T) {
 	content := []byte(`some content`)
 
 	_, err := ValidateWithSchema("test.txt", content)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported file format")
+	assert.Contains(t, err.Error(), "unsupported config format")
 }
 
 func TestValidateWithSchema_InvalidYAMLSchema(t *testing.T) {

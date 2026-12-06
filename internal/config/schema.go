@@ -6,13 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/knadh/koanf/parsers/toml/v2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
-	"go.yaml.in/yaml/v3"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -46,43 +43,21 @@ func ValidateWithSchema(path string, content []byte) (*ValidationResult, error) 
 		Errors: []ValidationError{},
 	}
 
-	// Determine file format and convert to JSON-compatible structure.
-	// All formats are parsed into a generic map so the schema sees the
-	// document as written, not a round-trip through typed config structs.
-	var data interface{}
-
-	switch filepath.Ext(path) {
-	case ".yml", ".yaml":
-		if err := yaml.Unmarshal(content, &data); err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid YAML syntax: %v", err),
-			})
-			return result, nil
-		}
-	case ".json":
-		if err := json.Unmarshal(content, &data); err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid JSON syntax: %v", err),
-			})
-			return result, nil
-		}
-	case ".toml":
-		parsed, err := toml.Parser().Unmarshal(content)
-		if err != nil {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "syntax",
-				Message: fmt.Sprintf("Invalid TOML syntax: %v", err),
-			})
-			return result, nil
-		}
-		data = parsed
-	default:
-		return nil, fmt.Errorf("unsupported file format")
+	// Parse with the same parser Load uses, into a generic map, so the
+	// schema sees the document as written, not a round-trip through typed
+	// config structs.
+	parser, format, err := parserFor(path)
+	if err != nil {
+		return nil, err
+	}
+	data, err := parser.Unmarshal(content)
+	if err != nil {
+		result.Valid = false
+		result.Errors = append(result.Errors, ValidationError{
+			Field:   "syntax",
+			Message: fmt.Sprintf("Invalid %s syntax: %v", format, err),
+		})
+		return result, nil
 	}
 
 	schema, err := compiledSchema()

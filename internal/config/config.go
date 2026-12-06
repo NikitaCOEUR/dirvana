@@ -441,19 +441,9 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// Create a new koanf instance for isolated loading
 	k := koanf.New(".")
 
-	// Determine parser based on file extension
-	ext := strings.ToLower(filepath.Ext(path))
-	var parser koanf.Parser
-
-	switch ext {
-	case ".yml", ".yaml":
-		parser = yaml.Parser()
-	case ".toml":
-		parser = toml.Parser()
-	case ".json":
-		parser = json.Parser()
-	default:
-		return nil, fmt.Errorf("unsupported config format: %s", ext)
+	parser, _, err := parserFor(path)
+	if err != nil {
+		return nil, err
 	}
 
 	// Load from already-read data instead of reading file again
@@ -489,6 +479,21 @@ func (l *Loader) Load(path string) (*Config, error) {
 	l.mu.Unlock()
 
 	return cfg, nil
+}
+
+// parserFor returns the parser for a config file, chosen by its extension,
+// and the format name syntax errors report
+func parserFor(path string) (koanf.Parser, string, error) {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".yml", ".yaml":
+		return yaml.Parser(), "YAML", nil
+	case ".toml":
+		return toml.Parser(), "TOML", nil
+	case ".json":
+		return json.Parser(), "JSON", nil
+	default:
+		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
+	}
 }
 
 // Hash computes SHA-256 hash of a config file
