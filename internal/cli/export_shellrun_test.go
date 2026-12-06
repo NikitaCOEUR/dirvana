@@ -55,7 +55,9 @@ func runExportedCode(t *testing.T, sh string, env map[string]string, codes []str
 	var out, errOut bytes.Buffer
 	cmd := exec.Command(bin, append(args, scriptPath)...)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
+	// The shell keeps its own state (fish writes config.fish and
+	// fish_variables) under these: never the real user's
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
 	for name, value := range env {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}

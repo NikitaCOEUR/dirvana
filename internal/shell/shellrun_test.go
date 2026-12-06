@@ -60,6 +60,9 @@ func runGenerated(t *testing.T, sh, setup, code, check string) (stdout, stderr s
 
 	var out, errOut bytes.Buffer
 	cmd := exec.Command(bin, append(args, scriptPath)...)
+	// The shell keeps its own state (fish writes config.fish and
+	// fish_variables) under these: never the real user's
+	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
 	cmd.Dir = dir
 	cmd.Stdout = &out
 	cmd.Stderr = &errOut
