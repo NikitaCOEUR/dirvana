@@ -22,9 +22,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@a78671ff723534c879a9c8aa62c99a3a05dddb49 # v4.0.5
+        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
         with:
-          aqua_version: v2.62.3
+          aqua_version: v2.66.1
 
       - name: Run linter
         run: task lint
@@ -68,9 +68,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@a78671ff723534c879a9c8aa62c99a3a05dddb49 # v4.0.5
+        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
         with:
-          aqua_version: v2.62.3
+          aqua_version: v2.66.1
 
       - name: Build with version injection
         run: task build
@@ -98,9 +98,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@a78671ff723534c879a9c8aa62c99a3a05dddb49 # v4.0.5
+        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
         with:
-          aqua_version: v2.62.3
+          aqua_version: v2.66.1
 
       - name: Regenerate schema and fail on drift
         run: |
@@ -119,7 +119,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '26'
 
       - name: Install commitlint
         run: |

@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git
@@ -19,7 +19,7 @@ COPY pkg/ ./pkg/
 RUN CGO_ENABLED=0 go build -o dirvana ./cmd/dirvana
 
 # Final stage
-FROM bash:5.2
+FROM bash:5.3
 
 # Install required tools
 RUN apk add --no-cache git
