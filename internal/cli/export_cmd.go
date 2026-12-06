@@ -29,18 +29,13 @@ type activeChains struct {
 	current []string
 }
 
-// calculateActiveChains computes active config chains for previous and current directories
+// calculateActiveChains computes active config chains for previous and current
+// directories. Staying in the same directory leaves nothing to clean up.
 func calculateActiveChains(prevDir, currentDir string, authMgr *auth.Auth, configLoader *config.Loader) activeChains {
-	chains := activeChains{}
-
+	chains := activeChains{current: core.ActiveConfigChain(currentDir, authMgr, configLoader)}
 	if prevDir != "" && prevDir != currentDir {
 		chains.prev = core.ActiveConfigChain(prevDir, authMgr, configLoader)
-		chains.current = core.ActiveConfigChain(currentDir, authMgr, configLoader)
-	} else {
-		// Same directory or no previous directory
-		chains.current = core.ActiveConfigChain(currentDir, authMgr, configLoader)
 	}
-
 	return chains
 }
 
@@ -225,8 +220,7 @@ func cacheMergedConfig(currentDir string, hierarchyHash string, hierarchyPaths [
 func Export(params ExportParams) error {
 	// Check if Dirvana is disabled via environment variable
 	if os.Getenv("DIRVANA_ENABLED") == "false" {
-		// Return empty output (no error) so shell hook succeeds silently
-		fmt.Print("")
+		// No output and no error: the shell hook succeeds silently
 		return nil
 	}
 
@@ -270,11 +264,7 @@ func Export(params ExportParams) error {
 
 	// If no active configs in current directory, just output cleanup and return
 	if len(chains.current) == 0 {
-		if cleanupCode != "" {
-			fmt.Print(cleanupCode)
-		} else {
-			fmt.Print("") // Output empty string so shell hook doesn't fail
-		}
+		fmt.Print(cleanupCode)
 		return nil
 	}
 
@@ -284,11 +274,7 @@ func Export(params ExportParams) error {
 
 	// If no valid configs loaded, output cleanup and return
 	if mergedConfig == nil {
-		if cleanupCode != "" {
-			fmt.Print(cleanupCode)
-		} else {
-			fmt.Print("")
-		}
+		fmt.Print(cleanupCode)
 		return nil
 	}
 	timer.Mark("load_configs")

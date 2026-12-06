@@ -81,7 +81,7 @@ func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, fu
 		}
 	} else {
 		// Handle function
-		command = "__dirvana_function__" + functionBody
+		command = core.FunctionPrefix + functionBody
 		log.Debug().Str("function", params.Alias).Msg("Resolving function")
 	}
 
@@ -104,10 +104,9 @@ func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, curren
 			return "", fmt.Errorf("invalid condition for alias '%s': %w", params.Alias, err)
 		}
 
-		ok, msg, err := cond.Evaluate(condition.Context{
-			Env:        buildEnvMap(),
-			WorkingDir: currentDir,
-		})
+		// No Env snapshot: the conditions read the process environment
+		// whenever a variable is not in Env
+		ok, msg, err := cond.Evaluate(condition.Context{WorkingDir: currentDir})
 		switch {
 		case err != nil:
 			return "", fmt.Errorf("failed to evaluate condition for alias '%s': %w", params.Alias, err)
@@ -166,21 +165,4 @@ func executeCommand(params ExecParams, command string, log *logger.Logger) error
 
 	// If we reach here, syscall.Exec failed (extremely rare)
 	return fmt.Errorf("failed to execute command: %w", err)
-}
-
-// buildEnvMap creates a map of environment variables for condition evaluation
-func buildEnvMap() map[string]string {
-	envMap := make(map[string]string)
-	for _, env := range os.Environ() {
-		// Split on first '=' only
-		for i := 0; i < len(env); i++ {
-			if env[i] == '=' {
-				key := env[:i]
-				value := env[i+1:]
-				envMap[key] = value
-				break
-			}
-		}
-	}
-	return envMap
 }
