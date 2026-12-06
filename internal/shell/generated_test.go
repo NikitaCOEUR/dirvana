@@ -109,7 +109,9 @@ func TestGenerated_UnknownShellLoadsInBash(t *testing.T) {
 	code := NewGenerator().Generate(aliases, map[string]string{"f": "echo f"}, nil, nil, testCompletionMap(aliases))
 	stdout, stderr := runGenerated(t, Bash, "", code, "k get\nf\ncomplete -p k")
 	assert.Empty(t, stderr)
-	assert.Equal(t, "dirvana exec k get\nf\ncomplete -o nosort -F __dirvana_complete k\n", stdout)
+	// nosort only exists from bash 4.4; the bash 3.2 of macOS registers
+	// the completion without it
+	assert.Regexp(t, `^dirvana exec k get\nf\ncomplete (-o nosort )?-F __dirvana_complete k\n$`, stdout)
 }
 
 // The generated code calls back the dirvana that produced it, the one the
