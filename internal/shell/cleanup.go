@@ -66,6 +66,23 @@ func NextState(prev State, aliases, functions, envVars []string) State {
 	return next
 }
 
+// WithUnknownOrigins adds variables whose value before dirvana is unknown:
+// leaving unsets them, and setting them again records no original value
+func (s State) WithUnknownOrigins(envVars []string) State {
+	if len(envVars) == 0 {
+		return s
+	}
+	env := make(map[string]*string, len(s.Env)+len(envVars))
+	for name, origin := range s.Env {
+		env[name] = origin
+	}
+	for _, name := range envVars {
+		env[name] = nil
+	}
+	s.Env = env
+	return s
+}
+
 // Empty reports whether the session holds nothing from dirvana
 func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0

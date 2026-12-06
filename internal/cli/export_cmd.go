@@ -56,6 +56,25 @@ func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log
 	}
 }
 
+// stateFromConfig rebuilds what a session that carries no state was given in
+// prevDir, from the config that applies there. Such a session predates the
+// state, or lost it (env -u, a tool resetting the environment): without
+// this, leaving the project would undo nothing, and coming back would take
+// the project's values for the user's own. No variable gets an original
+// value, since what the shell had before cannot be known any more.
+func stateFromConfig(prevDir string, comps *components) shell.State {
+	if len(core.ActiveConfigChain(prevDir, comps.auth, comps.config)) == 0 {
+		return shell.State{}
+	}
+	cfg, _, err := comps.config.LoadHierarchyWithAuth(prevDir, comps.auth)
+	if err != nil {
+		return shell.State{}
+	}
+	staticEnv, shellEnv := cfg.GetEnvVars()
+	return shell.NextState(shell.State{}, mapKeys(cfg.GetAliases()), mapKeys(cfg.Functions), nil).
+		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
+}
+
 // cacheMergedConfig caches the merged configuration of the current directory
 // for the exec and completion hot paths
 func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
@@ -101,6 +120,9 @@ func Export(params ExportParams) error {
 	prevState, err := shell.ParseState(os.Getenv(shell.StateVar))
 	if err != nil {
 		log.Debug().Err(err).Msg("Ignoring the session state")
+	}
+	if prevState.Empty() && params.PrevDir != "" {
+		prevState = stateFromConfig(params.PrevDir, comps)
 	}
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)

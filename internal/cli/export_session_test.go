@@ -183,3 +183,26 @@ func TestExport_SessionsDoNotDisturbEachOther(t *testing.T) {
 	assert.Contains(t, out, "unalias xkeep")
 	assert.NotContains(t, out, "xold", "the second shell never had that alias")
 }
+
+// A shell opened before dirvana kept a session state, or that lost it, has
+// only the directory it left to go by
+func TestExport_SessionWithoutStateStillCleansUpThePreviousDirectory(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  xa: echo a\nenv:\n  XV: project\n")
+	env.allow(t)
+	project, err := os.Getwd()
+	require.NoError(t, err)
+
+	session := newShellSession(t, env)
+	session.cd(t, project)
+	// What the project set leaked into the environment of a stateless
+	// session, as with an export from before the state existed
+	session.state = ""
+	t.Setenv("XV", "project")
+
+	// Unset rather than kept: left in place, the project's value would be
+	// taken for the user's own on the way back in
+	out := session.cd(t, env.Root)
+	assert.Contains(t, out, "unalias xa")
+	assert.Contains(t, out, "unset XV")
+}
