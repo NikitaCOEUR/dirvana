@@ -135,6 +135,24 @@ func TestValidate_MultilineShellCommand(t *testing.T) {
 	assert.Contains(t, result.Errors[0].Message, "multiline")
 }
 
+// A folded block scalar (sh: >) ends with a newline; that is still a
+// one-line command.
+func TestValidate_FoldedShellCommand(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, ".dirvana.yml")
+	content := `env:
+  REV:
+    sh: >
+      git rev-parse
+      --short HEAD
+`
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+	result, err := Validate(configPath)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+}
+
 func TestValidate_MultipleErrors(t *testing.T) {
 	tmpDir := t.TempDir()
 	configPath := filepath.Join(tmpDir, ".dirvana.yml")

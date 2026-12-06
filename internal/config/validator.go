@@ -62,7 +62,10 @@ func Validate(path string) (*ValidationResult, error) {
 		case map[string]interface{}:
 			// Shell-based env var
 			if sh, ok := v["sh"].(string); ok {
-				if strings.TrimSpace(sh) == "" {
+				// A folded block scalar (sh: >) ends with a newline that is
+				// not part of the command
+				sh = strings.TrimSpace(sh)
+				if sh == "" {
 					result.Valid = false
 					result.Errors = append(result.Errors, ValidationError{
 						Field:   "env/" + name,
