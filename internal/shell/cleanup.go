@@ -23,6 +23,16 @@ type State struct {
 	Aliases   []string           `json:"aliases,omitempty"`
 	Functions []string           `json:"functions,omitempty"`
 	Env       map[string]*string `json:"env,omitempty"`
+	// recorded says the session carried a state at all. Every export
+	// leaves one, empty or not, so only a session whose hook ran an older
+	// dirvana - or that lost its environment - has none.
+	recorded bool
+}
+
+// Recorded reports whether the session carried a state, as opposed to one
+// that never had dirvana record what it gave
+func (s State) Recorded() bool {
+	return s.recorded
 }
 
 // ParseState reads back a StateVar value. An empty value is an empty state:
@@ -40,6 +50,7 @@ func ParseState(value string) (State, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
 	}
+	state.recorded = true
 	return state, nil
 }
 
@@ -88,8 +99,9 @@ func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
 }
 
-// encode makes the state a single word of plain characters
-func (s State) encode() string {
+// Value is the state as StateVar holds it: a single word of plain
+// characters, which ParseState reads back
+func (s State) Value() string {
 	// Marshalling strings, slices and maps cannot fail
 	data, _ := json.Marshal(s)
 	return base64.RawURLEncoding.EncodeToString(data)
@@ -107,8 +119,8 @@ func sortedNames(names []string) []string {
 // GenerateCleanupCode generates the code moving a session from prev to
 // next: it removes what prev defined and next does not, gives the variables
 // leaving the session the value they had before dirvana, and records next as
-// the session state - or forgets it once nothing is left. Returns "" when
-// there is nothing to do. shell can be "bash", "zsh" or "fish"; anything else
+// the session state, even an empty one: a session without any is taken for
+// one dirvana never recorded. Returns "" when there is nothing to do. shell can be "bash", "zsh" or "fish"; anything else
 // gets bash syntax.
 func GenerateCleanupCode(prev, next State, shell string) string {
 	var lines []string
@@ -119,11 +131,8 @@ func GenerateCleanupCode(prev, next State, shell string) string {
 		lines = append([]string{"# Dirvana cleanup"}, lines...)
 	}
 
-	switch {
-	case !next.Empty():
-		lines = append(lines, exportLine(shell, StateVar, next.encode()))
-	case !prev.Empty():
-		lines = append(lines, unsetLine(shell, StateVar))
+	if !next.Empty() || !prev.Empty() || !prev.recorded {
+		lines = append(lines, exportLine(shell, StateVar, next.Value()))
 	}
 
 	if len(lines) == 0 {

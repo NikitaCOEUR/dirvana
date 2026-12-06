@@ -35,7 +35,9 @@ func TestGenerateCleanupCode(t *testing.T) {
 
 		assert.Contains(t, code, "unset PROJECT_NAME")
 		assert.Contains(t, code, "export EDITOR='vim'")
-		assert.Contains(t, code, "unset "+StateVar)
+		// An empty state rather than none: a session without one would be
+		// taken for one dirvana never recorded
+		assert.Contains(t, code, exportLine(Bash, StateVar, State{}.Value()))
 	})
 
 	t.Run("fish", func(t *testing.T) {
@@ -49,7 +51,7 @@ func TestGenerateCleanupCode(t *testing.T) {
 
 		assert.Contains(t, code, "set -e PROJECT_NAME")
 		assert.Contains(t, code, "set -gx EDITOR 'vim'")
-		assert.Contains(t, code, "set -e "+StateVar)
+		assert.Contains(t, code, exportLine(Fish, StateVar, State{}.Value()))
 	})
 }
 
@@ -76,8 +78,13 @@ func TestGenerateCleanupCode_KeepsWhatTheNextStateStillHas(t *testing.T) {
 }
 
 func TestGenerateCleanupCode_NothingBeforeNothingAfter(t *testing.T) {
-	// A shell that never had anything from dirvana gets no code at all
-	assert.Empty(t, GenerateCleanupCode(State{}, State{}, Bash))
+	// A session already recorded as holding nothing gets no code at all
+	recorded, err := ParseState(State{}.Value())
+	require.NoError(t, err)
+	assert.Empty(t, GenerateCleanupCode(recorded, State{}, Bash))
+
+	// One without any state is given the empty one, once
+	assert.Equal(t, exportLine(Bash, StateVar, State{}.Value())+"\n", GenerateCleanupCode(State{}, State{}, Bash))
 }
 
 func TestGenerateCleanupCode_QuotesTheRestoredValue(t *testing.T) {
@@ -95,8 +102,10 @@ func TestState_RoundTrip(t *testing.T) {
 		Env:       map[string]*string{"EDITOR": ptr("it's"), "NEW": nil},
 	}
 
-	got, err := ParseState(state.encode())
+	got, err := ParseState(state.Value())
 	require.NoError(t, err)
+	assert.True(t, got.Recorded())
+	state.recorded = true
 	assert.Equal(t, state, got)
 }
 

@@ -121,7 +121,7 @@ func Export(params ExportParams) error {
 	if err != nil {
 		log.Debug().Err(err).Msg("Ignoring the session state")
 	}
-	if prevState.Empty() && params.PrevDir != "" {
+	if !prevState.Recorded() && params.PrevDir != "" {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
 

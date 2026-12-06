@@ -134,12 +134,15 @@ func TestExport_LeavingAProjectRestoresTheShell(t *testing.T) {
 			require.NoError(t, os.Unsetenv(shell.StateVar))
 			require.NoError(t, os.Unsetenv("PROJECT_VAR"))
 			after := parseCheck(runExportedCode(t, sh, userEnv, []string{enter, leave}, check))
+			state, err := shell.ParseState(after["STATE"])
+			require.NoError(t, err)
+			assert.True(t, state.Recorded() && state.Empty(), "an empty state is left, not none")
+			delete(after, "STATE")
 			assert.Equal(t, map[string]string{
 				"ll":          "absent",
 				"greet":       "absent",
 				"EDITOR":      userEditor,
 				"PROJECT_VAR": "<unset>",
-				"STATE":       "<unset>",
 			}, after)
 		})
 	}

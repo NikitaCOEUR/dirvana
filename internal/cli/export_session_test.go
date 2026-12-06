@@ -76,7 +76,9 @@ func TestExport_CleansUpWhatWasDefinedNotWhatTheFileSaysNow(t *testing.T) {
 	out = session.cd(t, env.Root)
 	assert.Contains(t, out, "unalias xkeep")
 	assert.NotContains(t, out, "xold")
-	assert.Contains(t, out, "unset "+shell.StateVar, "nothing is active any more")
+	state, err := shell.ParseState(session.state)
+	require.NoError(t, err)
+	assert.True(t, state.Empty(), "nothing is active any more")
 }
 
 func TestExport_RemovingAnAliasFromTheFileUnsetsItOnTheNextExport(t *testing.T) {
@@ -205,4 +207,25 @@ func TestExport_SessionWithoutStateStillCleansUpThePreviousDirectory(t *testing.
 	out := session.cd(t, env.Root)
 	assert.Contains(t, out, "unalias xa")
 	assert.Contains(t, out, "unset XV")
+}
+
+// A recent session that was given nothing - an unauthorized project then
+// allowed, declined sh: commands - must not have the user's own definitions
+// removed on the way out, as if dirvana had set them
+func TestExport_SessionGivenNothingKeepsTheUsersDefinitions(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  k: echo project\nenv:\n  AWS_PROFILE: project\n")
+	project, err := os.Getwd()
+	require.NoError(t, err)
+	failingTTY(t)
+
+	session := newShellSession(t, env)
+	session.cd(t, env.Root)
+	// Not authorized yet: nothing is given, and the session records that
+	captureStderr(t, func() { session.cd(t, project) })
+	env.allow(t)
+
+	out := session.cd(t, env.Root)
+	assert.NotContains(t, out, "unalias k")
+	assert.NotContains(t, out, "AWS_PROFILE")
 }
