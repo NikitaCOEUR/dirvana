@@ -1,4 +1,7 @@
-FROM golang:1.27-alpine AS builder
+# Passed by CI from go.mod, the single source of the Go version; the default
+# only serves a plain docker build and must follow go.mod
+ARG GO_VERSION=1.27.4
+FROM golang:${GO_VERSION}-alpine AS builder
 
 # Install build dependencies
 RUN apk add --no-cache git

@@ -40,13 +40,14 @@ task test-all
 
 ### Manual Docker commands
 
-```bash
-# Build the binary first
-cd ../../..
-go build -o bin/dirvana ./cmd/dirvana
+The Dockerfiles build dirvana themselves. go.mod sets the Go version; pass it
+so the image does not fall back to the Dockerfile's default:
 
-# Run specific shell test
-docker build -t dirvana-test-bash -f tests/integration/shells/Dockerfile.bash .
+```bash
+# From the repository root
+docker build -t dirvana-test-bash \
+  --build-arg GO_VERSION="$(awk '/^go /{print $2}' go.mod)" \
+  -f tests/integration/shells/Dockerfile.bash .
 docker run --rm dirvana-test-bash
 ```
 

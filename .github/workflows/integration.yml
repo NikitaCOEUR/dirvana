@@ -21,9 +21,13 @@ jobs:
         uses: actions/checkout@v7
 
       # The Dockerfiles are multi-stage and build dirvana themselves;
-      # no host Go toolchain is needed.
+      # no host Go toolchain is needed. go.mod sets the Go version.
       - name: Build Docker image
-        run: docker build -t dirvana-test-${{ matrix.shell }} -f tests/integration/shells/Dockerfile.${{ matrix.shell }} .
+        run: |
+          docker build \
+            --build-arg GO_VERSION="$(awk '/^go /{print $2}' go.mod)" \
+            -t dirvana-test-${{ matrix.shell }} \
+            -f tests/integration/shells/Dockerfile.${{ matrix.shell }} .
 
       - name: Run ${{ matrix.shell }} integration tests
         run: docker run --rm dirvana-test-${{ matrix.shell }}
