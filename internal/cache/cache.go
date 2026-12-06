@@ -17,7 +17,6 @@ import (
 // Entry represents a cached configuration entry
 type Entry struct {
 	Path      string    `json:"path"`
-	Hash      string    `json:"hash"`
 	Timestamp time.Time `json:"timestamp"`
 	Version   string    `json:"version"`
 	LocalOnly bool      `json:"local_only"`
@@ -34,10 +33,8 @@ type Entry struct {
 	MergedAliases   map[string]config.AliasConfig `json:"merged_aliases"`
 	MergedFunctions map[string]string             `json:"merged_functions"`
 	// Hash of the full hierarchy (all config files that contributed to the merge)
-	// Format: "hash1:hash2:hash3:..." from root to leaf
+	// Format: "hash1:hash2:hash3:..." from global, then root to leaf
 	HierarchyHash string `json:"hierarchy_hash,omitempty"`
-	// Paths of all configs in the hierarchy that contributed to this merge
-	HierarchyPaths []string `json:"hierarchy_paths,omitempty"`
 }
 
 // Cache manages persistent and in-memory cache
@@ -187,16 +184,6 @@ func isParentOf(parent, child string) bool {
 	// element escapes: "..data" (as Kubernetes mounts ConfigMaps) is an
 	// ordinary subdirectory.
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// IsValid checks if cached entry is valid for given hash and version
-func (c *Cache) IsValid(path, hash, version string) bool {
-	entry, found := c.Get(path)
-	if !found {
-		return false
-	}
-
-	return entry.Hash == hash && entry.Version == version
 }
 
 // load reads cache from disk

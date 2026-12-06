@@ -133,7 +133,6 @@ func loadAndMergeConfigs(currentActiveChain []string, comps *components, log *lo
 		}
 
 		// Cache individual config definitions for future cleanup
-		hash, _ := comps.config.Hash(configPath)
 		staticEnv, shellEnv := cfg.GetEnvVars()
 		aliases := cfg.GetAliases()
 		aliasKeys := mapKeys(aliases)
@@ -142,7 +141,6 @@ func loadAndMergeConfigs(currentActiveChain []string, comps *components, log *lo
 
 		entry := &cache.Entry{
 			Path:      configDir,
-			Hash:      hash,
 			Timestamp: time.Now(),
 			Version:   version.Version,
 			LocalOnly: cfg.LocalOnly,
@@ -160,7 +158,7 @@ func loadAndMergeConfigs(currentActiveChain []string, comps *components, log *lo
 }
 
 // cacheMergedConfig creates and caches the merged configuration for the current directory
-func cacheMergedConfig(currentDir string, hierarchyHash string, hierarchyPaths []string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
+func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *config.Config, dctx *core.Context, comps *components, log *logger.Logger) {
 	if hierarchyHash == "" {
 		return
 	}
@@ -179,21 +177,12 @@ func cacheMergedConfig(currentDir string, hierarchyHash string, hierarchyPaths [
 		envVars = mergeTwoKeyLists(staticEnv, shellEnv)
 	}
 
-	mergedEntry := &cache.Entry{
-		Path:            currentDir,
-		Hash:            hierarchyHash,
-		Timestamp:       time.Now(),
-		Version:         version.Version,
-		MergedAliases:   dctx.Aliases,
-		MergedFunctions: dctx.Functions,
-		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
-		// Store cleanup data only for directories with local config
-		// This avoids duplicating cleanup data for inherited configs
-		Aliases:   aliasKeys, // nil if !hasLocalConfig
-		Functions: functions, // nil if !hasLocalConfig
-		EnvVars:   envVars,   // nil if !hasLocalConfig
-	}
+	mergedEntry := core.NewMergedEntry(currentDir, hierarchyHash, dctx, mergedConfig.LocalOnly)
+	// Store cleanup data only for directories with local config
+	// This avoids duplicating cleanup data for inherited configs
+	mergedEntry.Aliases = aliasKeys   // nil if !hasLocalConfig
+	mergedEntry.Functions = functions // nil if !hasLocalConfig
+	mergedEntry.EnvVars = envVars     // nil if !hasLocalConfig
 
 	if err := comps.cache.Set(mergedEntry); err != nil {
 		log.Debug().Err(err).Str("dir", currentDir).Msg("Failed to cache merged config")
@@ -283,13 +272,13 @@ func Export(params ExportParams) error {
 	dctx := core.NewContext(mergedConfig.GetAliases(), mergedConfig.Functions)
 
 	// Compute hierarchy hash from all active config paths
-	hierarchyHash, hierarchyPaths, err := core.HierarchyHash(chains.current, comps.config)
+	hierarchyHash, err := core.HierarchyHash(chains.current, comps.config)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
 	}
 
 	// Cache the merged result for the current directory
-	cacheMergedConfig(currentDir, hierarchyHash, hierarchyPaths, mergedConfig, dctx, comps, log)
+	cacheMergedConfig(currentDir, hierarchyHash, mergedConfig, dctx, comps, log)
 	timer.Mark("cache_merged")
 
 	// Get environment variables and aliases

@@ -33,7 +33,7 @@ functions:
 	require.NoError(t, err)
 	dctx := core.NewContext(cfg.GetAliases(), cfg.Functions)
 
-	cacheMergedConfig(env.Dir, "test_hash", []string{env.Dir}, cfg, dctx, comps, testLogger())
+	cacheMergedConfig(env.Dir, "test_hash", cfg, dctx, comps, testLogger())
 
 	entry, found := comps.cache.Get(env.Dir)
 	require.True(t, found)
@@ -65,8 +65,7 @@ func TestCacheMergedConfig_WithoutLocalConfig(t *testing.T) {
 	require.NoError(t, err)
 	dctx := core.NewContext(cfg.GetAliases(), cfg.Functions)
 
-	hierarchyPaths := []string{env.Dir}
-	cacheMergedConfig(subDir, "test_hash", hierarchyPaths, cfg, dctx, comps, testLogger())
+	cacheMergedConfig(subDir, "test_hash", cfg, dctx, comps, testLogger())
 
 	entry, found := comps.cache.Get(subDir)
 	require.True(t, found)
@@ -80,7 +79,6 @@ func TestCacheMergedConfig_WithoutLocalConfig(t *testing.T) {
 	assert.NotNil(t, entry.MergedAliases)
 	assert.NotNil(t, entry.MergedFunctions)
 	assert.Equal(t, "test_hash", entry.HierarchyHash)
-	assert.Equal(t, hierarchyPaths, entry.HierarchyPaths)
 }
 
 func TestCacheMergedConfig_EmptyHash(t *testing.T) {
@@ -91,8 +89,28 @@ func TestCacheMergedConfig_EmptyHash(t *testing.T) {
 
 	// Without a hierarchy hash there is nothing to invalidate against, so
 	// nothing may be cached
-	cacheMergedConfig(env.Dir, "", []string{}, nil, nil, comps, testLogger())
+	cacheMergedConfig(env.Dir, "", nil, nil, comps, testLogger())
 
 	_, found := comps.cache.Get(env.Dir)
 	assert.False(t, found)
+}
+
+func TestExport_CachedEntryKeepsLocalOnly(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "local_only: true\naliases:\n  ll: ls -la\n")
+	env.allow(t)
+
+	captureStdout(t, func() {
+		require.NoError(t, Export(env.exportParams("")))
+	})
+
+	// What 'dirvana status' reports as "local only" for the cache
+	comps, err := initializeComponents(env.CachePath, env.AuthPath)
+	require.NoError(t, err)
+	currentDir, err := os.Getwd()
+	require.NoError(t, err)
+	entry, found := comps.cache.Get(currentDir)
+	require.True(t, found)
+	assert.True(t, entry.LocalOnly)
 }

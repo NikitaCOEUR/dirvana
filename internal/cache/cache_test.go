@@ -27,11 +27,11 @@ func TestCache_Set(t *testing.T) {
 	require.NoError(t, err)
 
 	entry := &Entry{
-		Path:      "/test/path",
-		Hash:      "abc123",
-		Timestamp: time.Now(),
-		Version:   "1.0.0",
-		LocalOnly: false,
+		Path:          "/test/path",
+		HierarchyHash: "abc123",
+		Timestamp:     time.Now(),
+		Version:       "1.0.0",
+		LocalOnly:     false,
 	}
 
 	err = c.Set(entry)
@@ -40,7 +40,7 @@ func TestCache_Set(t *testing.T) {
 	// Verify it was set
 	got, found := c.Get("/test/path")
 	assert.True(t, found)
-	assert.Equal(t, entry.Hash, got.Hash)
+	assert.Equal(t, entry.HierarchyHash, got.HierarchyHash)
 }
 
 func TestCache_Get(t *testing.T) {
@@ -56,14 +56,14 @@ func TestCache_Get(t *testing.T) {
 
 	// Existing key
 	entry := &Entry{
-		Path: "/test/path",
-		Hash: "abc123",
+		Path:          "/test/path",
+		HierarchyHash: "abc123",
 	}
 	require.NoError(t, c.Set(entry))
 
 	got, found := c.Get("/test/path")
 	assert.True(t, found)
-	assert.Equal(t, "abc123", got.Hash)
+	assert.Equal(t, "abc123", got.HierarchyHash)
 }
 
 func TestCache_Delete(t *testing.T) {
@@ -73,7 +73,7 @@ func TestCache_Delete(t *testing.T) {
 	c, err := New(cachePath)
 	require.NoError(t, err)
 
-	entry := &Entry{Path: "/test/path", Hash: "abc123"}
+	entry := &Entry{Path: "/test/path", HierarchyHash: "abc123"}
 	require.NoError(t, c.Set(entry))
 
 	err = c.Delete("/test/path")
@@ -92,9 +92,9 @@ func TestCache_Persistence(t *testing.T) {
 	require.NoError(t, err)
 
 	entry := &Entry{
-		Path:    "/test/path",
-		Hash:    "abc123",
-		Version: "1.0.0",
+		Path:          "/test/path",
+		HierarchyHash: "abc123",
+		Version:       "1.0.0",
 	}
 	require.NoError(t, c1.Set(entry))
 
@@ -104,7 +104,7 @@ func TestCache_Persistence(t *testing.T) {
 
 	got, found := c2.Get("/test/path")
 	assert.True(t, found)
-	assert.Equal(t, entry.Hash, got.Hash)
+	assert.Equal(t, entry.HierarchyHash, got.HierarchyHash)
 }
 
 func TestCache_InvalidPath(t *testing.T) {
@@ -121,8 +121,8 @@ func TestCache_Clear(t *testing.T) {
 	require.NoError(t, err)
 
 	// Add multiple entries
-	require.NoError(t, c.Set(&Entry{Path: "/path1", Hash: "hash1"}))
-	require.NoError(t, c.Set(&Entry{Path: "/path2", Hash: "hash2"}))
+	require.NoError(t, c.Set(&Entry{Path: "/path1", HierarchyHash: "hash1"}))
+	require.NoError(t, c.Set(&Entry{Path: "/path2", HierarchyHash: "hash2"}))
 
 	err = c.Clear()
 	require.NoError(t, err)
@@ -131,38 +131,6 @@ func TestCache_Clear(t *testing.T) {
 	_, found2 := c.Get("/path2")
 	assert.False(t, found1)
 	assert.False(t, found2)
-}
-
-func TestCache_IsValid(t *testing.T) {
-	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
-
-	c, err := New(cachePath)
-	require.NoError(t, err)
-
-	entry := &Entry{
-		Path:      "/test/path",
-		Hash:      "abc123",
-		Version:   "1.0.0",
-		Timestamp: time.Now(),
-	}
-	require.NoError(t, c.Set(entry))
-
-	// Same hash should be valid
-	valid := c.IsValid("/test/path", "abc123", "1.0.0")
-	assert.True(t, valid)
-
-	// Different hash should be invalid
-	valid = c.IsValid("/test/path", "different", "1.0.0")
-	assert.False(t, valid)
-
-	// Different version should be invalid
-	valid = c.IsValid("/test/path", "abc123", "2.0.0")
-	assert.False(t, valid)
-
-	// Non-existent path should be invalid
-	valid = c.IsValid("/non/existent", "abc123", "1.0.0")
-	assert.False(t, valid)
 }
 
 func TestCache_ClearHierarchy(t *testing.T) {
@@ -178,10 +146,10 @@ func TestCache_ClearHierarchy(t *testing.T) {
 	subSubDir := "/home/user/projects/myapp/src"
 	otherDir := "/home/user/other"
 
-	require.NoError(t, c.Set(&Entry{Path: baseDir, Hash: "hash1"}))
-	require.NoError(t, c.Set(&Entry{Path: subDir, Hash: "hash2"}))
-	require.NoError(t, c.Set(&Entry{Path: subSubDir, Hash: "hash3"}))
-	require.NoError(t, c.Set(&Entry{Path: otherDir, Hash: "hash4"}))
+	require.NoError(t, c.Set(&Entry{Path: baseDir, HierarchyHash: "hash1"}))
+	require.NoError(t, c.Set(&Entry{Path: subDir, HierarchyHash: "hash2"}))
+	require.NoError(t, c.Set(&Entry{Path: subSubDir, HierarchyHash: "hash3"}))
+	require.NoError(t, c.Set(&Entry{Path: otherDir, HierarchyHash: "hash4"}))
 
 	// Clear hierarchy from subDir
 	err = c.ClearHierarchy(subDir)
@@ -208,9 +176,9 @@ func TestCache_ClearHierarchy_RootDir(t *testing.T) {
 	require.NoError(t, err)
 
 	// Add entries
-	require.NoError(t, c.Set(&Entry{Path: "/home/user/project", Hash: "hash1"}))
-	require.NoError(t, c.Set(&Entry{Path: "/home/user/project/sub", Hash: "hash2"}))
-	require.NoError(t, c.Set(&Entry{Path: "/other", Hash: "hash3"}))
+	require.NoError(t, c.Set(&Entry{Path: "/home/user/project", HierarchyHash: "hash1"}))
+	require.NoError(t, c.Set(&Entry{Path: "/home/user/project/sub", HierarchyHash: "hash2"}))
+	require.NoError(t, c.Set(&Entry{Path: "/other", HierarchyHash: "hash3"}))
 
 	// Clear hierarchy from project dir
 	err = c.ClearHierarchy("/home/user/project")
@@ -311,28 +279,28 @@ func TestCache_DeleteWithSubdirs(t *testing.T) {
 
 	// Create entries for parent, child, grandchild, and sibling
 	parent := &Entry{
-		Path:      "/home/user",
-		Hash:      "hash1",
-		Timestamp: time.Now(),
-		Version:   "1.0.0",
+		Path:          "/home/user",
+		HierarchyHash: "hash1",
+		Timestamp:     time.Now(),
+		Version:       "1.0.0",
 	}
 	child := &Entry{
-		Path:      "/home/user/project",
-		Hash:      "hash2",
-		Timestamp: time.Now(),
-		Version:   "1.0.0",
+		Path:          "/home/user/project",
+		HierarchyHash: "hash2",
+		Timestamp:     time.Now(),
+		Version:       "1.0.0",
 	}
 	grandchild := &Entry{
-		Path:      "/home/user/project/subdir",
-		Hash:      "hash3",
-		Timestamp: time.Now(),
-		Version:   "1.0.0",
+		Path:          "/home/user/project/subdir",
+		HierarchyHash: "hash3",
+		Timestamp:     time.Now(),
+		Version:       "1.0.0",
 	}
 	sibling := &Entry{
-		Path:      "/home/other",
-		Hash:      "hash4",
-		Timestamp: time.Now(),
-		Version:   "1.0.0",
+		Path:          "/home/other",
+		HierarchyHash: "hash4",
+		Timestamp:     time.Now(),
+		Version:       "1.0.0",
 	}
 
 	require.NoError(t, c.Set(parent))
@@ -386,15 +354,14 @@ func TestCache_SymlinkedPathSharesOneEntry(t *testing.T) {
 	c, err := New(filepath.Join(tmp, "cache.json"))
 	require.NoError(t, err)
 
-	require.NoError(t, c.Set(&Entry{Path: link, Hash: "h", Version: "v1"}))
+	require.NoError(t, c.Set(&Entry{Path: link, HierarchyHash: "h", Version: "v1"}))
 
 	entry, found := c.Get(target)
 	require.True(t, found, "the entry filed through the symlink must be found by the target path")
-	assert.Equal(t, "h", entry.Hash)
-	assert.True(t, c.IsValid(target, "h", "v1"))
+	assert.Equal(t, "h", entry.HierarchyHash)
 
 	// And one entry, not two
-	require.NoError(t, c.Set(&Entry{Path: target, Hash: "h2", Version: "v1"}))
+	require.NoError(t, c.Set(&Entry{Path: target, HierarchyHash: "h2", Version: "v1"}))
 	assert.Len(t, c.entries, 1)
 
 	require.NoError(t, c.Delete(link))

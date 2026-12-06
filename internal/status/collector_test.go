@@ -522,14 +522,13 @@ func TestCollectAll_ValidCache(t *testing.T) {
 func fillCacheLikeExport(t *testing.T, cachePath string, authMgr *auth.Auth, dir string) {
 	t.Helper()
 	loader := config.New()
-	hierarchyHash, _, err := core.HierarchyHash(core.ActiveConfigChain(dir, authMgr, loader), loader)
+	hierarchyHash, err := core.HierarchyHash(core.ActiveConfigChain(dir, authMgr, loader), loader)
 	require.NoError(t, err)
 
 	cacheObj, err := cache.New(cachePath)
 	require.NoError(t, err)
 	require.NoError(t, cacheObj.Set(&cache.Entry{
 		Path:            dir,
-		Hash:            hierarchyHash,
 		HierarchyHash:   hierarchyHash,
 		Timestamp:       time.Now(),
 		Version:         version.Version,

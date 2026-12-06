@@ -139,10 +139,10 @@ func TestAllowWithParams_InvalidatesCache(t *testing.T) {
 	cacheStore, err := cache.New(env.CachePath)
 	require.NoError(t, err)
 	require.NoError(t, cacheStore.Set(&cache.Entry{
-		Path:      env.Dir,
-		Hash:      "stale",
-		Timestamp: time.Now(),
-		Version:   version.Version,
+		Path:          env.Dir,
+		HierarchyHash: "stale",
+		Timestamp:     time.Now(),
+		Version:       version.Version,
 	}))
 
 	out := captureStdout(t, func() {
@@ -219,10 +219,10 @@ func TestRevokeWithParams_InvalidatesCacheOfSubdirectories(t *testing.T) {
 	require.NoError(t, err)
 	for _, dir := range []string{env.Dir, child} {
 		require.NoError(t, cacheStore.Set(&cache.Entry{
-			Path:      dir,
-			Hash:      "hash",
-			Timestamp: time.Now(),
-			Version:   version.Version,
+			Path:          dir,
+			HierarchyHash: "hash",
+			Timestamp:     time.Now(),
+			Version:       version.Version,
 		}))
 	}
 

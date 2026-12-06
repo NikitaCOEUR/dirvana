@@ -132,7 +132,8 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	}
 
 	// FAST PATH: check cache TTL before loading heavy components (auth, config)
-	if entry, found := cacheStore.Get(dir); found && entryValidFast(entry) {
+	entry, found := cacheStore.Get(dir)
+	if found && entryValidFast(entry) {
 		trace.Log(ctx, "cache", "hit-fast")
 		return NewContext(entry.MergedAliases, entry.MergedFunctions), nil
 	}
@@ -144,7 +145,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	}
 	loader := config.New()
 
-	if entry, found := cacheStore.Get(dir); found {
+	if found {
 		var valid bool
 		trace.WithRegion(ctx, "EntryUpToDate", func() {
 			valid = EntryUpToDate(entry, dir, loader, authMgr)
@@ -173,36 +174,41 @@ func (e *Engine) Load(dir string) (*Context, error) {
 
 	// Write the refreshed snapshot back so the next exec/completion hits
 	// the fast path, preserving any cleanup bookkeeping written by export.
-	e.writeBack(cacheStore, loader, authMgr, dir, c)
+	e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
 
 	return c, nil
 }
 
+// NewMergedEntry builds the cache entry holding the merged snapshot of dir:
+// the one export writes and the exec and completion fast paths read back.
+// The cleanup bookkeeping (Aliases, Functions, EnvVars) is the caller's.
+func NewMergedEntry(dir, hierarchyHash string, c *Context, localOnly bool) *cache.Entry {
+	return &cache.Entry{
+		Path:            dir,
+		Timestamp:       time.Now(),
+		Version:         version.Version,
+		LocalOnly:       localOnly,
+		MergedAliases:   c.Aliases,
+		MergedFunctions: c.Functions,
+		HierarchyHash:   hierarchyHash,
+	}
+}
+
 // writeBack refreshes the cached merged snapshot for dir
-func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context) {
+func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context, localOnly bool) {
 	chain := ActiveConfigChain(dir, authMgr, loader)
-	hierarchyHash, hierarchyPaths, err := HierarchyHash(chain, loader)
+	hierarchyHash, err := HierarchyHash(chain, loader)
 	if err != nil || hierarchyHash == "" {
 		return
 	}
 
-	entry := &cache.Entry{
-		Path:            dir,
-		Hash:            hierarchyHash,
-		Timestamp:       time.Now(),
-		Version:         version.Version,
-		MergedAliases:   c.Aliases,
-		MergedFunctions: c.Functions,
-		HierarchyHash:   hierarchyHash,
-		HierarchyPaths:  hierarchyPaths,
-	}
+	entry := NewMergedEntry(dir, hierarchyHash, c, localOnly)
 
 	// Preserve the cleanup bookkeeping maintained by export
 	if old, found := cacheStore.Get(dir); found {
 		entry.Aliases = old.Aliases
 		entry.Functions = old.Functions
 		entry.EnvVars = old.EnvVars
-		entry.LocalOnly = old.LocalOnly
 	}
 
 	// Best effort: a failed write only costs the next call a slow path
@@ -227,7 +233,7 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 	}
 
 	activeChain := ActiveConfigChain(dir, authMgr, loader)
-	currentHash, _, err := HierarchyHash(activeChain, loader)
+	currentHash, err := HierarchyHash(activeChain, loader)
 	if err != nil {
 		return false
 	}
@@ -236,17 +242,13 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 }
 
 // HierarchyHash computes a composite hash from the global config and all
-// configs in the chain. Returns the colon-joined per-file hashes and the
-// config file paths, making the result sensitive to changes in any file the
-// merged context can come from.
+// configs in the chain: the colon-joined per-file hashes, sensitive to
+// changes in any file the merged context can come from.
 //
 // The global config is hashed whether or not the chain opts out of it with
 // ignore_global: telling would mean loading every config of the chain, and
 // an opted-out project only pays a needless rebuild when global changes.
-func HierarchyHash(configDirs []string, loader *config.Loader) (string, []string, error) {
-	var hashes []string
-	var paths []string
-
+func HierarchyHash(configDirs []string, loader *config.Loader) (string, error) {
 	configPaths := make([]string, 0, len(configDirs)+1)
 	if globalPath, err := config.GetGlobalConfigPath(); err == nil {
 		if _, err := os.Stat(globalPath); err == nil {
@@ -259,15 +261,14 @@ func HierarchyHash(configDirs []string, loader *config.Loader) (string, []string
 		}
 	}
 
+	hashes := make([]string, 0, len(configPaths))
 	for _, configPath := range configPaths {
 		hash, err := loader.Hash(configPath)
 		if err != nil {
-			return "", nil, fmt.Errorf("failed to hash %s: %w", configPath, err)
+			return "", fmt.Errorf("failed to hash %s: %w", configPath, err)
 		}
-
 		hashes = append(hashes, hash)
-		paths = append(paths, configPath)
 	}
 
-	return strings.Join(hashes, ":"), paths, nil
+	return strings.Join(hashes, ":"), nil
 }
