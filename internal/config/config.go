@@ -18,10 +18,8 @@ import (
 	"github.com/Masterminds/sprig/v3"
 	"github.com/knadh/koanf/parsers/json"
 	"github.com/knadh/koanf/parsers/toml/v2"
-	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/rawbytes"
 	"github.com/knadh/koanf/v2"
-	goyaml "go.yaml.in/yaml/v3"
 )
 
 // AuthChecker defines the interface for checking directory authorization
@@ -332,82 +330,6 @@ func envScalar(v interface{}, jsonNumbers bool) (string, bool) {
 	return "", false
 }
 
-// keepYAMLEnvLiterals gives the unquoted numbers and booleans of env the
-// text they have in the file. The YAML parser reads 0755 as 493, 0x10 as 16
-// and 1.20 as 1.2, while a variable is meant to hold the characters written.
-func (c *Config) keepYAMLEnvLiterals(data []byte) {
-	if !c.hasEnvScalars() {
-		return
-	}
-	var doc goyaml.Node
-	if goyaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
-		return
-	}
-	env := yamlMappingValue(doc.Content[0], "env")
-	if env == nil || env.Kind != goyaml.MappingNode {
-		return
-	}
-	for i := 0; i+1 < len(env.Content); i += 2 {
-		name, node := env.Content[i].Value, env.Content[i+1]
-		if node.Kind == goyaml.MappingNode {
-			node = yamlMappingValue(node, "value")
-			if node == nil {
-				continue
-			}
-		}
-		literal, ok := yamlScalarLiteral(node)
-		if !ok {
-			continue
-		}
-		if m, isMap := c.Env[name].(map[string]interface{}); isMap {
-			m["value"] = literal
-		} else {
-			c.Env[name] = literal
-		}
-	}
-}
-
-// hasEnvScalars reports whether an env value, plain or as value:, is not
-// already a string - the only case worth reading the file a second time for
-func (c *Config) hasEnvScalars() bool {
-	for _, value := range c.Env {
-		if m, ok := value.(map[string]interface{}); ok {
-			value = m["value"]
-		}
-		switch value.(type) {
-		case string, nil:
-		default:
-			return true
-		}
-	}
-	return false
-}
-
-// yamlMappingValue returns the value node of key in a mapping node
-func yamlMappingValue(mapping *goyaml.Node, key string) *goyaml.Node {
-	if mapping.Kind != goyaml.MappingNode {
-		return nil
-	}
-	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		if mapping.Content[i].Value == key {
-			return mapping.Content[i+1]
-		}
-	}
-	return nil
-}
-
-// yamlScalarLiteral returns the text of an unquoted number or boolean
-func yamlScalarLiteral(node *goyaml.Node) (string, bool) {
-	if node.Kind != goyaml.ScalarNode {
-		return "", false
-	}
-	switch node.ShortTag() {
-	case "!!int", "!!float", "!!bool":
-		return node.Value, true
-	}
-	return "", false
-}
-
 // normalizeEnvScalars turns unquoted numbers and booleans in env into the
 // strings GetEnvVars expects. Values envScalar refuses stay as parsed for
 // Validate to report.
@@ -585,7 +507,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 func parserFor(path string) (koanf.Parser, string, error) {
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
-		return yaml.Parser(), "YAML", nil
+		return yamlParser{}, "YAML", nil
 	case ".toml":
 		return toml.Parser(), "TOML", nil
 	case ".json":

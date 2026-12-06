@@ -42,3 +42,17 @@ func TestBinaryStaysCheapToStart(t *testing.T) {
 		require.False(t, banned, "%s must not be linked into dirvana: %s", dep, reason)
 	}
 }
+
+// TestBinaryLinksOneYAMLParser keeps a single YAML implementation in the
+// binary: goccy/go-yaml, which kaptinlin/jsonschema needs anyway. Configs,
+// the completion registry and koanf's parser all go through it.
+func TestBinaryLinksOneYAMLParser(t *testing.T) {
+	forbidden := []string{"go.yaml.in/yaml/v3", "gopkg.in/yaml.v3", "gopkg.in/yaml.v2", "github.com/knadh/koanf/parsers/yaml"}
+
+	out, err := exec.Command("go", "list", "-deps", ".").Output()
+	require.NoError(t, err, "go list failed")
+
+	for _, dep := range strings.Split(string(out), "\n") {
+		require.NotContains(t, forbidden, strings.TrimSpace(dep), "a second YAML parser is linked into dirvana; use github.com/goccy/go-yaml")
+	}
+}

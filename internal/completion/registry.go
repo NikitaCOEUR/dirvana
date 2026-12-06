@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/fsutil"
-	"go.yaml.in/yaml/v3"
+	"github.com/goccy/go-yaml"
 )
 
 const (
