@@ -173,8 +173,14 @@ func setupSection(data *Data) Section {
 // would write into the hook whenever that is not the one already there - a
 // binary run from a download would otherwise be baked in silently.
 func hookFixRow(data *Data, label string) Row {
+	// Where the installer writes today, which is not where an old hook may
+	// have been found (~/.config/dirvana before XDG_CONFIG_HOME was honoured)
+	target := data.HookFile
+	if strategy, err := setup.SelectInstallStrategy(data.Shell); err == nil {
+		target = strategy.HookFile()
+	}
 	row := Row{
-		Value:  fmt.Sprintf("run 'dirvana setup %s' to write the hook to %s", data.Shell, shorten(data.HookFile)),
+		Value:  fmt.Sprintf("run 'dirvana setup %s' to write the hook to %s", data.Shell, shorten(target)),
 		Tone:   ToneMuted,
 		Detail: true,
 		Action: installHookAction(data.Shell, label),
