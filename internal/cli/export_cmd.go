@@ -313,20 +313,20 @@ func Export(params ExportParams) error {
 		if err := displayShellCommandsForApproval(shellEnv); err != nil {
 			return err
 		}
-		// Prompt user for approval
 		approved, err := promptShellApproval()
-		if err != nil {
-			return err
+		if err != nil || !approved {
+			// Only the commands are withheld. Failing the export instead
+			// would leave the hook with nothing to eval: the previous
+			// directory's aliases would stay defined, and since the hook
+			// does not record the move, bash would ask again at every prompt
+			notifyUser("⚠️  Shell commands not approved - skipped; you will be asked again on the next cd\n")
+			shellEnv = nil
+		} else {
+			if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
+				return err
+			}
+			notifyUser("\n✓ Shell commands approved and cached\n\n")
 		}
-		if !approved {
-			return fmt.Errorf("shell commands not approved")
-		}
-		// Save approval
-		if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
-			return err
-		}
-
-		notifyUser("\n✓ Shell commands approved and cached\n\n")
 	}
 
 	// Configure shell generator

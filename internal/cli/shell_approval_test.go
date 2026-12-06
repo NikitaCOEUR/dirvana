@@ -415,3 +415,33 @@ func TestHandleShellApproval_RecordsOnTheConfigDirectory(t *testing.T) {
 	})
 	assert.False(t, authMgr.RequiresShellApproval(env.Dir, map[string]string{"USER_NAME": "whoami"}))
 }
+
+func TestExport_DecliningShellCommandsKeepsTheRestOfTheExport(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+
+	prev := filepath.Join(env.Root, "prev")
+	env.writeConfigIn(t, prev, "aliases:\n  prevalias: echo prev\n")
+	env.allowDir(t, prev)
+	chdir(t, prev)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+
+	chdir(t, env.Dir)
+	env.writeConfig(t, "aliases:\n  ll: ls -la\nenv:\n  EVIL:\n    sh: echo pwned\n")
+	env.allow(t)
+	answerPrompt(t, "n")
+
+	var out string
+	prompt := captureStderr(t, func() {
+		out = captureStdout(t, func() {
+			// A failing export leaves the hook nothing to eval and the
+			// move unrecorded
+			require.NoError(t, Export(env.exportParams(prev)))
+		})
+	})
+
+	assert.Contains(t, prompt, "not approved")
+	assert.Contains(t, out, "prevalias", "the directory being left must still be cleaned up")
+	assert.Contains(t, out, "dirvana exec ll")
+	assert.NotContains(t, out, "echo pwned")
+}
