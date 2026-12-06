@@ -43,7 +43,7 @@ func Exec(params ExecParams) error {
 	}
 
 	// Resolve the command to execute
-	command, err := resolveCommand(params, dctx.Aliases, dctx.Functions, currentDir, log)
+	command, isFunction, err := resolveCommand(params, dctx.Aliases, dctx.Functions, currentDir, log)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func Exec(params ExecParams) error {
 	}
 
 	// Execute the command via shell
-	return executeCommand(params, command, log)
+	return executeCommand(params, command, isFunction, log)
 }
 
 // execve is a seam over syscall.Exec: the real call replaces the current
@@ -61,31 +61,25 @@ func Exec(params ExecParams) error {
 // the coverage flush) the moment a test reaches it
 var execve = syscall.Exec
 
-// resolveCommand resolves an alias or function and handles conditions/completion
-func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, functions map[string]string, currentDir string, log *logger.Logger) (string, error) {
+// resolveCommand resolves an alias or function and handles conditions/completion.
+// isFunction reports a function body, which reads the arguments as its own
+// positional parameters instead of having them appended.
+func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, functions map[string]string, currentDir string, log *logger.Logger) (command string, isFunction bool, err error) {
 	// Check if alias exists
 	aliasConf, foundAlias := aliases[params.Alias]
 	functionBody, foundFunction := functions[params.Alias]
 
 	if !foundAlias && !foundFunction {
-		return "", fmt.Errorf("alias '%s' not found in dirvana context", params.Alias)
+		return "", false, fmt.Errorf("alias '%s' not found in dirvana context", params.Alias)
 	}
-
-	var command string
 
 	if foundAlias {
-		var err error
 		command, err = resolveAliasCommand(params, aliasConf, currentDir, log)
-		if err != nil {
-			return "", err
-		}
-	} else {
-		// Handle function
-		command = core.FunctionPrefix + functionBody
-		log.Debug().Str("function", params.Alias).Msg("Resolving function")
+		return command, false, err
 	}
 
-	return command, nil
+	log.Debug().Str("function", params.Alias).Msg("Resolving function")
+	return functionBody, true, nil
 }
 
 // resolveAliasCommand handles alias resolution with conditions and completion.
@@ -138,7 +132,7 @@ func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, curren
 }
 
 // executeCommand executes the resolved command via shell
-func executeCommand(params ExecParams, command string, log *logger.Logger) error {
+func executeCommand(params ExecParams, command string, isFunction bool, log *logger.Logger) error {
 	// Detect shell type
 	shellType := shell.Detect("auto")
 
@@ -152,7 +146,11 @@ func executeCommand(params ExecParams, command string, log *logger.Logger) error
 	}
 
 	// Build argv for shell execution
-	argv := shell.BuildArgs(shellExec, shellType, command, params.Args)
+	buildArgs := shell.BuildArgs
+	if isFunction {
+		buildArgs = shell.BuildScriptArgs
+	}
+	argv := buildArgs(shellExec, shellType, command, params.Args)
 
 	log.Debug().
 		Str("shell", shellExec).
