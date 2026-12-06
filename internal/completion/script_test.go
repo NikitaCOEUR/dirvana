@@ -49,7 +49,7 @@ func TestScriptCompleter_Supports(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := s.Supports(tt.tool, nil)
+			result := s.Supports(t.Context(), tt.tool, nil)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -115,7 +115,7 @@ func TestScriptCompleter_Complete(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			suggestions, err := s.Complete(tt.tool, tt.args)
+			suggestions, err := s.Complete(t.Context(), tt.tool, tt.args)
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -238,7 +238,7 @@ func TestScriptCompleter_Integration(t *testing.T) {
 	}
 
 	t.Run("complete git subcommands", func(t *testing.T) {
-		suggestions, err := s.Complete("git", []string{""})
+		suggestions, err := s.Complete(t.Context(), "git", []string{""})
 		if err != nil {
 			t.Logf("Completion error: %v", err)
 			t.Skip("Git completion not working in test environment")
@@ -291,7 +291,7 @@ func TestScriptCompleter_Complete_Errors(t *testing.T) {
 		tmpDir := t.TempDir()
 		s := NewScriptCompleter(tmpDir)
 
-		_, err := s.Complete("nonexistent-tool-xyz-123", []string{})
+		_, err := s.Complete(t.Context(), "nonexistent-tool-xyz-123", []string{})
 		assert.Error(t, err)
 	})
 }
@@ -318,7 +318,7 @@ tools:
 		assert.NoError(t, err)
 
 		// Tool should be supported even though script doesn't exist yet
-		result := s.Supports("mock-tool", nil)
+		result := s.Supports(t.Context(), "mock-tool", nil)
 		assert.True(t, result, "Should support tool that's in registry")
 	})
 
@@ -336,7 +336,7 @@ tools: {}
 		assert.NoError(t, err)
 
 		// Tool should not be supported
-		result := s.Supports("nonexistent-tool", nil)
+		result := s.Supports(t.Context(), "nonexistent-tool", nil)
 		assert.False(t, result, "Should not support tool not in registry")
 	})
 }
@@ -400,7 +400,7 @@ func TestScriptCompleter_ExecuteBashScript_ErrorFormatting(t *testing.T) {
 		badScript := `#!/bin/bash
 exit 1
 `
-		output, err := s.executeBashScript(badScript, "test-tool")
+		output, err := s.executeBashScript(t.Context(), badScript, "test-tool")
 
 		assert.Error(t, err)
 		assert.Nil(t, output)
@@ -424,7 +424,7 @@ exit 1
 				badScript := `#!/bin/bash
 exit 42
 `
-				_, err := s.executeBashScript(badScript, tc.toolName)
+				_, err := s.executeBashScript(t.Context(), badScript, tc.toolName)
 
 				assert.Error(t, err)
 				assert.Contains(t, err.Error(), tc.toolName,

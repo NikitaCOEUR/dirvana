@@ -59,7 +59,7 @@ func (s *ScriptCompleter) findCompletionScript(tool string) string {
 
 // Supports checks if the tool has a bash completion script available
 // or can have one auto-installed
-func (s *ScriptCompleter) Supports(tool string, _ []string) bool {
+func (s *ScriptCompleter) Supports(_ context.Context, tool string, _ []string) bool {
 	// Check if script already exists
 	if s.findCompletionScript(tool) != "" {
 		return true
@@ -80,7 +80,7 @@ func (s *ScriptCompleter) Supports(tool string, _ []string) bool {
 
 // Complete uses bash completion scripts to get suggestions
 // It sources the completion script and calls the completion function
-func (s *ScriptCompleter) Complete(tool string, args []string) ([]Suggestion, error) {
+func (s *ScriptCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Ensure script is available (find locally or download from registry)
 	scriptPath, err := s.ensureScriptAvailable(tool)
 	if err != nil {
@@ -91,7 +91,7 @@ func (s *ScriptCompleter) Complete(tool string, args []string) ([]Suggestion, er
 	bashScript := s.buildBashCompletionScript(scriptPath, tool, args)
 
 	// Execute the bash script
-	output, err := s.executeBashScript(bashScript, tool)
+	output, err := s.executeBashScript(ctx, bashScript, tool)
 	if err != nil {
 		return nil, err
 	}
@@ -203,11 +203,10 @@ done
 }
 
 // executeBashScript executes the bash completion script with timeout
-func (s *ScriptCompleter) executeBashScript(bashScript, tool string) ([]byte, error) {
+func (s *ScriptCompleter) executeBashScript(ctx context.Context, bashScript, tool string) ([]byte, error) {
 	// Debug: uncomment to see the generated script
 	// fmt.Fprintf(os.Stderr, "=== Bash script for %s ===\n%s\n===\n", tool, bashScript)
 
-	ctx := context.Background()
 	output, err := execWithTimeoutAndEnv(ctx, os.Environ(), "bash", "-c", bashScript)
 	if err != nil {
 		return nil, fmt.Errorf("completion script failed for %s: %w", tool, err)

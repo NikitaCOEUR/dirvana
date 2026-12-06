@@ -61,7 +61,7 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 			var suggestions []Suggestion
 			var err error
 			trace.WithRegion(ctx, "completer.Complete(cached:"+cachedType+")", func() {
-				suggestions, err = completer.Complete(tool, args)
+				suggestions, err = completer.Complete(ctx, tool, args)
 			})
 			if err == nil {
 				// Return immediately, even with empty suggestions
@@ -73,7 +73,11 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 		}
 	}
 
-	// Launch all completers in parallel
+	// Launch all completers in parallel. Cancelling kills the tool runs of
+	// the probes that lost the race once one of them has answered.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	resultChan := make(chan completerResult, len(e.completers))
 	var wg sync.WaitGroup
 
@@ -84,12 +88,12 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 			defer wg.Done()
 
 			// Check if this completer supports the tool
-			if !c.Supports(tool, args) {
+			if !c.Supports(ctx, tool, args) {
 				return
 			}
 
 			// Try to complete
-			suggestions, err := c.Complete(tool, args)
+			suggestions, err := c.Complete(ctx, tool, args)
 			if err != nil {
 				return
 			}
@@ -125,6 +129,8 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 		source := getCompleterType(result.completer)
 		e.detectionCache.Set(tool, source)
 		_ = e.detectionCache.Save()
+
+		cancel()
 
 		// Wait for all goroutines to finish cleanup
 		// This ensures subprocesses are terminated and files are closed

@@ -29,9 +29,8 @@ func NewCobraCompleter() *CobraCompleter {
 
 // Supports checks if the tool supports Cobra's __complete API
 // We verify by checking for Cobra's directive format in the output
-func (c *CobraCompleter) Supports(tool string, _ []string) bool {
+func (c *CobraCompleter) Supports(ctx context.Context, tool string, _ []string) bool {
 	// Try calling tool __complete with empty arg (with timeout)
-	ctx := context.Background()
 	output, err := execWithTimeout(ctx, tool, "__complete", "")
 
 	// If command failed or returned nothing, doesn't support
@@ -56,12 +55,11 @@ func (c *CobraCompleter) Supports(tool string, _ []string) bool {
 }
 
 // Complete executes the tool's __complete command and parses the output
-func (c *CobraCompleter) Complete(tool string, args []string) ([]Suggestion, error) {
+func (c *CobraCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Build the __complete command
 	// tool __complete <args...>
 	completeArgs := append([]string{"__complete"}, args...)
 
-	ctx := context.Background()
 	output, err := execWithTimeout(ctx, tool, completeArgs...)
 	if err != nil {
 		return nil, err

@@ -1,7 +1,10 @@
 package completion
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,13 +76,18 @@ type mockCompleter struct {
 	delay          time.Duration
 }
 
-func (m *mockCompleter) Supports(_ string, _ []string) bool {
+func (m *mockCompleter) Supports(_ context.Context, _ string, _ []string) bool {
 	return m.supportsResult
 }
 
-func (m *mockCompleter) Complete(_ string, _ []string) ([]Suggestion, error) {
+// Complete honours cancellation the way a real tool run bound to ctx does
+func (m *mockCompleter) Complete(ctx context.Context, _ string, _ []string) ([]Suggestion, error) {
 	if m.delay > 0 {
-		time.Sleep(m.delay)
+		select {
+		case <-time.After(m.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return m.suggestions, m.err
 }
@@ -244,6 +252,42 @@ func TestEngine_Complete_SlowCompleterResultIsKept(t *testing.T) {
 			assert.Len(t, result.Suggestions, 1)
 		})
 	}
+}
+
+func TestEngine_Complete_FirstAnswerDoesNotWaitForSlowerProbes(t *testing.T) {
+	// The winner used to be returned only once every losing probe had run
+	// to its end: cancelling reached none of them, so a single TAB cost as
+	// much as the slowest protocol probed.
+	engine := NewEngine(t.TempDir())
+	engine.completers = []Completer{
+		&mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}},
+		&mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "slow"}}, delay: 3 * time.Second},
+	}
+
+	start := time.Now()
+	result, err := engine.Complete("tool", []string{""})
+	require.NoError(t, err)
+
+	assert.Equal(t, "get", result.Suggestions[0].Value)
+	assert.Less(t, time.Since(start), time.Second)
+}
+
+func TestEngine_Complete_KillsLosingToolRuns(t *testing.T) {
+	// The same race with real tool runs: the tool answers __complete at
+	// once but hangs when probed any other way (no argument, or the
+	// --generate-shell-completion flag), as an interactive tool would.
+	tool := filepath.Join(t.TempDir(), "hangs-unless-complete")
+	require.NoError(t, os.WriteFile(tool, []byte("#!/bin/sh\n"+
+		"if [ \"$1\" = __complete ]; then printf 'get\\n:4\\n'; exit 0; fi\n"+
+		"sleep 5\n"), 0o755))
+
+	engine := NewEngine(t.TempDir())
+	start := time.Now()
+	result, err := engine.Complete(tool, []string{""})
+	require.NoError(t, err)
+
+	assert.Equal(t, "Cobra", result.Source)
+	assert.Less(t, time.Since(start), time.Second, "the hanging probes must be killed, not awaited")
 }
 
 func TestEngine_getCompleterType(t *testing.T) {

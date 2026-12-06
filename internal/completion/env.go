@@ -19,9 +19,8 @@ func NewEnvCompleter() *EnvCompleter {
 
 // Supports checks if the tool supports env-based completion protocol by testing it
 // We verify by checking that it returns actual suggestions
-func (e *EnvCompleter) Supports(tool string, _ []string) bool {
+func (e *EnvCompleter) Supports(ctx context.Context, tool string, _ []string) bool {
 	// Test if the tool responds to COMP_LINE environment variable (with timeout)
-	ctx := context.Background()
 	env := append(os.Environ(),
 		"COMP_LINE="+tool+" ",
 		"COMP_POINT=0",
@@ -62,7 +61,7 @@ func (e *EnvCompleter) Supports(tool string, _ []string) bool {
 }
 
 // Complete uses the environment variable protocol to get suggestions
-func (e *EnvCompleter) Complete(tool string, args []string) ([]Suggestion, error) {
+func (e *EnvCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
 	// Build the COMP_LINE (the full command line)
 	compLine := tool
 	if len(args) > 0 {
@@ -73,7 +72,6 @@ func (e *EnvCompleter) Complete(tool string, args []string) ([]Suggestion, error
 	compPoint := len(compLine)
 
 	// Call the tool with completion environment variables (with timeout)
-	ctx := context.Background()
 	env := append(os.Environ(),
 		"COMP_LINE="+compLine,
 		fmt.Sprintf("COMP_POINT=%d", compPoint),
