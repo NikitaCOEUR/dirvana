@@ -226,7 +226,7 @@ func TestValidateEntry_Valid(t *testing.T) {
 		HierarchyPaths:  hierarchyPaths,
 	}
 
-	assert.True(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.True(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_InvalidVersion(t *testing.T) {
@@ -248,7 +248,7 @@ func TestValidateEntry_InvalidVersion(t *testing.T) {
 		HierarchyHash:   "somehash",
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NoMergedSnapshot(t *testing.T) {
@@ -270,7 +270,7 @@ func TestValidateEntry_NoMergedSnapshot(t *testing.T) {
 		HierarchyHash: "somehash",
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NoHierarchyHash(t *testing.T) {
@@ -292,7 +292,7 @@ func TestValidateEntry_NoHierarchyHash(t *testing.T) {
 		HierarchyHash:   "", // Missing hierarchy hash
 	}
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_HierarchyChanged(t *testing.T) {
@@ -332,7 +332,7 @@ func TestValidateEntry_HierarchyChanged(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(modifiedConfig), 0o644))
 
-	assert.False(t, validateEntry(entry, configDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NewConfigAdded(t *testing.T) {
@@ -376,7 +376,7 @@ func TestValidateEntry_NewConfigAdded(t *testing.T) {
 
 	// Now the hierarchy includes both root and child:
 	// the entry must be invalid because the hierarchy changed
-	assert.False(t, validateEntry(entry, childDir, loader, authMgr))
+	assert.False(t, EntryUpToDate(entry, childDir, loader, authMgr))
 }
 
 func TestEngine_Load_FastPathAndInvalidation(t *testing.T) {

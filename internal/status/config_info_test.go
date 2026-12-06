@@ -73,7 +73,7 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 	err = authMgr.Allow(tmpDir)
 	require.NoError(t, err)
 
-	shellEnv := map[string]string{"TEST_VAR": "echo test"}
+	shellEnv := map[string]string{"SHELL_VAR": "echo test"}
 	err = authMgr.ApproveShellCommands(tmpDir, shellEnv)
 	require.NoError(t, err)
 

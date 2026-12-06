@@ -63,8 +63,14 @@ func (a *Auth) RequiresShellApproval(dir string, shellCmds map[string]string) bo
 	if auth == nil || !auth.Allowed {
 		return false // Directory authorization required first
 	}
-	currentHash := hashShellCommands(shellCmds)
-	return auth.ShellCommandsHash == "" || auth.ShellCommandsHash != currentHash
+	return auth.ShellCommandsHash != hashShellCommands(shellCmds)
+}
+
+// ShellCommandsApproved reports whether exactly these commands were approved
+// for dir: an approval given for other commands does not count
+func (a *Auth) ShellCommandsApproved(dir string, shellCmds map[string]string) bool {
+	auth := a.GetAuth(dir)
+	return auth != nil && auth.ShellCommandsHash == hashShellCommands(shellCmds)
 }
 
 // hashShellCommands computes a deterministic hash of shell commands

@@ -126,8 +126,10 @@ type EnvShellInfo struct {
 	Approved bool
 }
 
-// GetConfigDetails extracts detailed information from a merged configuration
-func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, currentDir string) *DetailsInfo {
+// GetConfigDetails extracts detailed information from a merged configuration.
+// approvalDir is where the consent for its env sh: commands is recorded
+// (core.ShellApprovalDir).
+func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, approvalDir string) *DetailsInfo {
 	if merged == nil {
 		return &DetailsInfo{
 			Aliases:   make(map[string]AliasInfo),
@@ -149,12 +151,9 @@ func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, currentDir stri
 	staticEnv, shellEnv := merged.GetEnvVars()
 	details.EnvStatic = staticEnv
 
-	// Get shell env vars with approval status
-	var shellApproved bool
-	if authMgr != nil {
-		dirAuth := authMgr.GetAuth(currentDir)
-		shellApproved = dirAuth != nil && dirAuth.ShellCommandsHash != ""
-	}
+	// Approved only for the very commands the export would run: a consent
+	// given before they changed does not count, the export asks again
+	shellApproved := authMgr != nil && authMgr.ShellCommandsApproved(approvalDir, shellEnv)
 
 	for name, cmd := range shellEnv {
 		details.EnvShell[name] = EnvShellInfo{

@@ -146,8 +146,8 @@ func (e *Engine) Load(dir string) (*Context, error) {
 
 	if entry, found := cacheStore.Get(dir); found {
 		var valid bool
-		trace.WithRegion(ctx, "validateEntry", func() {
-			valid = validateEntry(entry, dir, loader, authMgr)
+		trace.WithRegion(ctx, "EntryUpToDate", func() {
+			valid = EntryUpToDate(entry, dir, loader, authMgr)
 		})
 		if valid {
 			trace.Log(ctx, "cache", "hit-validated")
@@ -218,9 +218,10 @@ func entryValidFast(entry *cache.Entry) bool {
 		time.Since(entry.Timestamp) < cacheValidationTTL
 }
 
-// validateEntry checks an expired entry against the config files on disk:
-// the entry stays valid while the hierarchy hash matches
-func validateEntry(entry *cache.Entry, dir string, loader *config.Loader, authMgr *auth.Auth) bool {
+// EntryUpToDate checks an entry against the config files on disk: it stays
+// valid while the hierarchy hash matches. Everything that reports on the
+// cache must ask this, so it agrees with what export and exec will serve.
+func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMgr *auth.Auth) bool {
 	if entry.Version != version.Version || entry.MergedAliases == nil || entry.HierarchyHash == "" {
 		return false
 	}

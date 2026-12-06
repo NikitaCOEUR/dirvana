@@ -10,6 +10,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/setup"
 	"github.com/NikitaCOEUR/dirvana/pkg/version"
 	"github.com/stretchr/testify/assert"
@@ -508,21 +509,114 @@ func TestCollectAll_ValidCache(t *testing.T) {
 	currentDir, err := os.Getwd()
 	require.NoError(t, err)
 
-	// Fill the cache the way the export path does
-	cacheObj, err := cache.New(cachePath)
-	require.NoError(t, err)
-	configHash, err := config.New().Hash(configPath)
-	require.NoError(t, err)
-	require.NoError(t, cacheObj.Set(&cache.Entry{
-		Path:      currentDir,
-		Hash:      configHash,
-		Timestamp: time.Now(),
-		Version:   version.Version,
-	}))
+	fillCacheLikeExport(t, cachePath, authMgr, currentDir)
 
 	data, err := CollectAll(cachePath, authPath)
 	require.NoError(t, err)
 
 	assert.True(t, data.CacheValid)
 	assert.False(t, data.CacheUpdated.IsZero(), "a valid entry carries when it was generated")
+}
+
+// fillCacheLikeExport writes the merged entry export leaves for dir
+func fillCacheLikeExport(t *testing.T, cachePath string, authMgr *auth.Auth, dir string) {
+	t.Helper()
+	loader := config.New()
+	hierarchyHash, _, err := core.HierarchyHash(core.ActiveConfigChain(dir, authMgr, loader), loader)
+	require.NoError(t, err)
+
+	cacheObj, err := cache.New(cachePath)
+	require.NoError(t, err)
+	require.NoError(t, cacheObj.Set(&cache.Entry{
+		Path:            dir,
+		Hash:            hierarchyHash,
+		HierarchyHash:   hierarchyHash,
+		Timestamp:       time.Now(),
+		Version:         version.Version,
+		MergedAliases:   map[string]config.AliasConfig{},
+		MergedFunctions: map[string]string{},
+	}))
+}
+
+// projectWithSubdir lays out an authorized project whose config is given, a
+// subdirectory without a config of its own, and isolated state files
+func projectWithSubdir(t *testing.T, projectConfig string) (project, sub, cachePath, authPath string, authMgr *auth.Auth) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	cachePath = filepath.Join(root, "cache.json")
+
+	project = filepath.Join(root, "project")
+	sub = filepath.Join(project, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(project, ".dirvana.yml"), []byte(projectConfig), 0o644))
+
+	authPath = filepath.Join(root, "auth.json")
+	authMgr, err = auth.New(authPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(project))
+	return project, sub, cachePath, authPath, authMgr
+}
+
+func TestCollectAll_ValidCacheInHierarchy(t *testing.T) {
+	project, _, cachePath, authPath, authMgr := projectWithSubdir(t, "aliases:\n  parent: echo parent\n")
+	child := filepath.Join(project, "child")
+	require.NoError(t, os.MkdirAll(child, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(child, ".dirvana.yml"), []byte("aliases:\n  child: echo child\n"), 0o644))
+	require.NoError(t, authMgr.Allow(child))
+
+	chdirStatus(t, child)
+	currentDir, err := os.Getwd()
+	require.NoError(t, err)
+	fillCacheLikeExport(t, cachePath, authMgr, currentDir)
+
+	data, err := CollectAll(cachePath, authPath)
+	require.NoError(t, err)
+	assert.True(t, data.CacheValid, "two merged configs are not a stale cache")
+}
+
+func TestCollectAll_SubdirectoryOfAnAuthorizedProject(t *testing.T) {
+	_, sub, cachePath, authPath, _ := projectWithSubdir(t, "aliases:\n  ll: ls -la\n")
+	chdirStatus(t, sub)
+
+	data, err := CollectAll(cachePath, authPath)
+	require.NoError(t, err)
+
+	// The export loads the project's config here: status must say so
+	assert.True(t, data.Authorized)
+	assert.Equal(t, "ls -la", data.Aliases["ll"].Command)
+}
+
+func TestCollectAll_ShellCommandsApproval(t *testing.T) {
+	approved := map[string]string{"WHO": "whoami"}
+
+	t.Run("approved on the project, seen from a subdirectory", func(t *testing.T) {
+		project, sub, cachePath, authPath, authMgr := projectWithSubdir(t, "env:\n  WHO:\n    sh: whoami\n")
+		require.NoError(t, authMgr.ApproveShellCommands(project, approved))
+		chdirStatus(t, sub)
+
+		data, err := CollectAll(cachePath, authPath)
+		require.NoError(t, err)
+		assert.True(t, data.EnvShell["WHO"].Approved)
+	})
+
+	t.Run("changed since the approval", func(t *testing.T) {
+		project, _, cachePath, authPath, authMgr := projectWithSubdir(t, "env:\n  WHO:\n    sh: id -un\n")
+		require.NoError(t, authMgr.ApproveShellCommands(project, approved))
+		chdirStatus(t, project)
+
+		data, err := CollectAll(cachePath, authPath)
+		require.NoError(t, err)
+		assert.False(t, data.EnvShell["WHO"].Approved, "the export will ask again for these commands")
+	})
+}
+
+// chdirStatus enters dir for the duration of the test
+func chdirStatus(t *testing.T, dir string) {
+	t.Helper()
+	orig, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(orig) })
 }
