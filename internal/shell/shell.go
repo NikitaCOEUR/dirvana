@@ -79,7 +79,7 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 				// Clean up any existing completion before defining function
 				// This prevents completion conflicts when reusing alias names
 				parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
-				parts = append(parts, fmt.Sprintf("%s() { dirvana exec %s \"$@\"; }", key, key))
+				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("dirvana exec %s \"$@\"", key)))
 			}
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
@@ -99,6 +99,16 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 	}
 
 	return parts, aliasCommands
+}
+
+// aliasProofFunction defines a bash or zsh function that replaces any alias of
+// the same name, which the user's own configuration often has (gst from
+// oh-my-zsh, ll from most distributions). Written as name(), the definition
+// would have its name alias-expanded and fail to parse - in zsh, taking the
+// whole eval down with it. The name that follows the function keyword is not
+// subject to alias expansion; unalias makes the function the one that runs.
+func aliasProofFunction(name, body string) string {
+	return fmt.Sprintf("unalias %s 2>/dev/null || true\nfunction %s {\n%s\n}", name, name, body)
 }
 
 // baseCommand extracts the first word from a command string (e.g., "git status" -> "git").
@@ -140,8 +150,7 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 				// Fish syntax: function name; ...; end
 				parts = append(parts, fmt.Sprintf("function %s\n%s\nend", key, indent(body)))
 			} else {
-				// Bash/Zsh syntax: name() { ...; }
-				parts = append(parts, fmt.Sprintf("%s() {\n%s\n}", key, indent(body)))
+				parts = append(parts, aliasProofFunction(key, indent(body)))
 			}
 			// Functions have no underlying command
 			aliasCommands[key] = ""
