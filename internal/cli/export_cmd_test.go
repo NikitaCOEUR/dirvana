@@ -81,17 +81,14 @@ func TestExport_CleansUpTheDirectoryBeingLeft(t *testing.T) {
 	env.writeConfigIn(t, child, "aliases:\n  childalias: echo child\n")
 	env.allowDir(t, child)
 
-	chdir(t, parent)
-	require.NoError(t, Export(env.exportParams("")))
+	session := newShellSession(t, env)
+	session.cd(t, parent)
 
 	// Moving to a sibling: the parent's aliases must be unset first
-	chdir(t, child)
-	out := captureStdout(t, func() {
-		require.NoError(t, Export(env.exportParams(parent)))
-	})
+	out := session.cd(t, child)
 
 	assert.Contains(t, out, "cleanup")
-	assert.Contains(t, out, "parentalias")
+	assert.Contains(t, out, "unalias parentalias")
 	assert.Contains(t, out, "childalias")
 }
 
@@ -173,19 +170,16 @@ func TestExport_InvalidConfigStillEmitsCleanup(t *testing.T) {
 	env.writeConfigIn(t, prev, "aliases:\n  prevalias: echo prev\n")
 	env.allowDir(t, prev)
 
-	chdir(t, prev)
-	require.NoError(t, Export(env.exportParams("")))
-	chdir(t, env.Dir)
+	session := newShellSession(t, env)
+	session.cd(t, prev)
 
 	// The current directory has an unloadable config
 	env.writeConfig(t, "aliases:\n  ll: [unterminated\n")
 	env.allow(t)
 
-	out := captureStdout(t, func() {
-		require.NoError(t, Export(env.exportParams(prev)))
-	})
+	out := session.cd(t, env.Dir)
 
-	assert.Contains(t, out, "prevalias")
+	assert.Contains(t, out, "unalias prevalias")
 	assert.NotContains(t, out, "alias ll")
 }
 

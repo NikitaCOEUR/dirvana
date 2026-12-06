@@ -71,25 +71,3 @@ func ShellApprovalDir(chain []string) string {
 	}
 	return chain[len(chain)-1]
 }
-
-// CalculateCleanup determines which directories need cleanup when moving
-// from prevChain to currentChain. Returns directories that were in prevChain
-// but are not in currentChain.
-func CalculateCleanup(prevChain, currentChain []string) []string {
-	// Convert currentChain to a set for O(1) lookup
-	currentSet := make(map[string]bool, len(currentChain))
-	for _, dir := range currentChain {
-		currentSet[dir] = true
-	}
-
-	// Find directories that need cleanup
-	// Pre-allocate with prevChain length capacity (worst case: all need cleanup)
-	cleanup := make([]string, 0, len(prevChain))
-	for _, dir := range prevChain {
-		if !currentSet[dir] {
-			cleanup = append(cleanup, dir)
-		}
-	}
-
-	return cleanup
-}

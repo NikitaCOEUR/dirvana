@@ -1,21 +1,129 @@
 package shell
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 )
 
-// GenerateCleanupCode generates shell code to unset aliases, functions and
-// environment variables when leaving a dirvana context.
-// shell parameter can be "bash", "zsh" or "fish"; anything else gets bash syntax
-func GenerateCleanupCode(aliases []string, functions []string, envVars []string, shell string) string {
+// StateVar names the environment variable in which a shell session keeps
+// what dirvana defined in it. The hook runs 'dirvana export' as a child of
+// that shell, so the next export reads it back from its own environment:
+// each session undoes what it was actually given, whatever the config files
+// say by now and whatever other sessions did, with no change to the hooks
+// already installed.
+const StateVar = "DIRVANA_STATE"
+
+// State is what dirvana defined in a shell session. Env maps each variable
+// to the value it had before dirvana first set it, nil when it had none.
+type State struct {
+	Aliases   []string           `json:"aliases,omitempty"`
+	Functions []string           `json:"functions,omitempty"`
+	Env       map[string]*string `json:"env,omitempty"`
+}
+
+// ParseState reads back a StateVar value. An empty value is an empty state:
+// the session has nothing from dirvana, or was opened before dirvana kept
+// one, in which case there is nothing known to undo.
+func ParseState(value string) (State, error) {
+	var state State
+	if value == "" {
+		return state, nil
+	}
+	data, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
+	}
+	return state, nil
+}
+
+// NextState is the state of a session that had prev and is given these
+// definitions. A variable dirvana already set keeps the value it had before
+// dirvana: the one the process sees now is dirvana's own.
+func NextState(prev State, aliases, functions, envVars []string) State {
+	next := State{
+		Aliases:   sortedNames(aliases),
+		Functions: sortedNames(functions),
+	}
+	if len(envVars) > 0 {
+		next.Env = make(map[string]*string, len(envVars))
+	}
+	for _, name := range envVars {
+		if origin, ok := prev.Env[name]; ok {
+			next.Env[name] = origin
+		} else if value, ok := os.LookupEnv(name); ok {
+			next.Env[name] = &value
+		} else {
+			next.Env[name] = nil
+		}
+	}
+	return next
+}
+
+// Empty reports whether the session holds nothing from dirvana
+func (s State) Empty() bool {
+	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
+}
+
+// encode makes the state a single word of plain characters
+func (s State) encode() string {
+	// Marshalling strings, slices and maps cannot fail
+	data, _ := json.Marshal(s)
+	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// sortedNames copies names in a stable order, so the same definitions
+// always give the same state and the same code
+func sortedNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	return slices.Sorted(slices.Values(names))
+}
+
+// GenerateCleanupCode generates the code moving a session from prev to
+// next: it removes what prev defined and next does not, gives the variables
+// leaving the session the value they had before dirvana, and records next as
+// the session state - or forgets it once nothing is left. Returns "" when
+// there is nothing to do. shell can be "bash", "zsh" or "fish"; anything else
+// gets bash syntax.
+func GenerateCleanupCode(prev, next State, shell string) string {
 	var lines []string
+	lines = append(lines, generateAliasCleanup(missing(prev.Aliases, next.Aliases), shell)...)
+	lines = append(lines, generateFunctionCleanup(missing(prev.Functions, next.Functions), shell)...)
+	lines = append(lines, generateEnvRestore(prev.Env, next.Env, shell)...)
+	if len(lines) > 0 {
+		lines = append([]string{"# Dirvana cleanup"}, lines...)
+	}
 
-	lines = append(lines, "# Dirvana cleanup")
-	lines = append(lines, generateAliasCleanup(aliases, shell)...)
-	lines = append(lines, generateFunctionCleanup(functions, shell)...)
-	lines = append(lines, generateEnvCleanup(envVars, shell)...)
+	switch {
+	case !next.Empty():
+		lines = append(lines, exportLine(shell, StateVar, next.encode()))
+	case !prev.Empty():
+		lines = append(lines, unsetLine(shell, StateVar))
+	}
 
+	if len(lines) == 0 {
+		return ""
+	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// missing returns the names of prev that are not in next
+func missing(prev, next []string) []string {
+	var out []string
+	for _, name := range prev {
+		if !slices.Contains(next, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // generateAliasCleanup generates shell commands to remove aliases
@@ -24,10 +132,6 @@ func GenerateCleanupCode(aliases []string, functions []string, envVars []string,
 // cost - complete -r takes about 10µs in bash - and compdef only exists once
 // compinit has run, so removing them would need guarding as well.
 func generateAliasCleanup(aliases []string, shell string) []string {
-	if len(aliases) == 0 {
-		return nil
-	}
-
 	var lines []string
 	for _, alias := range aliases {
 		if shell == Fish {
@@ -40,7 +144,6 @@ func generateAliasCleanup(aliases []string, shell string) []string {
 			lines = append(lines, "{ unalias "+alias+" || unset -f "+alias+"; } 2>/dev/null || true")
 		}
 	}
-
 	return lines
 }
 
@@ -59,17 +162,35 @@ func generateFunctionCleanup(functions []string, shell string) []string {
 	return lines
 }
 
-// generateEnvCleanup generates shell commands to unset environment variables
-func generateEnvCleanup(envVars []string, shell string) []string {
+// generateEnvRestore gives each variable of prev that next no longer sets
+// the value it had before dirvana, or unsets it when it had none
+func generateEnvRestore(prev, next map[string]*string, shell string) []string {
 	var lines []string
-	for _, env := range envVars {
-		if shell == Fish {
-			// Fish uses 'set -e' to unset variables
-			lines = append(lines, "set -e "+env)
+	for _, name := range sortedKeys(prev) {
+		if _, kept := next[name]; kept {
+			continue
+		}
+		if origin := prev[name]; origin != nil {
+			lines = append(lines, exportLine(shell, name, *origin))
 		} else {
-			// Bash/Zsh use 'unset'
-			lines = append(lines, "unset "+env)
+			lines = append(lines, unsetLine(shell, name))
 		}
 	}
 	return lines
+}
+
+// exportLine sets and exports a variable
+func exportLine(shell, name, value string) string {
+	if shell == Fish {
+		return "set -gx " + name + " " + quote(Fish, value)
+	}
+	return "export " + name + "=" + quote(shell, value)
+}
+
+// unsetLine removes a variable
+func unsetLine(shell, name string) string {
+	if shell == Fish {
+		return "set -e " + name
+	}
+	return "unset " + name
 }

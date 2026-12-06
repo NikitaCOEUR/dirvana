@@ -173,7 +173,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	c := NewContext(merged.GetAliases(), merged.Functions)
 
 	// Write the refreshed snapshot back so the next exec/completion hits
-	// the fast path, preserving any cleanup bookkeeping written by export.
+	// the fast path
 	e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
 
 	return c, nil
@@ -181,7 +181,6 @@ func (e *Engine) Load(dir string) (*Context, error) {
 
 // NewMergedEntry builds the cache entry holding the merged snapshot of dir:
 // the one export writes and the exec and completion fast paths read back.
-// The cleanup bookkeeping (Aliases, Functions, EnvVars) is the caller's.
 func NewMergedEntry(dir, hierarchyHash string, c *Context, localOnly bool) *cache.Entry {
 	return &cache.Entry{
 		Path:            dir,
@@ -203,13 +202,6 @@ func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authM
 	}
 
 	entry := NewMergedEntry(dir, hierarchyHash, c, localOnly)
-
-	// Preserve the cleanup bookkeeping maintained by export
-	if old, found := cacheStore.Get(dir); found {
-		entry.Aliases = old.Aliases
-		entry.Functions = old.Functions
-		entry.EnvVars = old.EnvVars
-	}
 
 	// Best effort: a failed write only costs the next call a slow path
 	_ = cacheStore.Set(entry)

@@ -423,21 +423,18 @@ func TestExport_DecliningShellCommandsKeepsTheRestOfTheExport(t *testing.T) {
 	prev := filepath.Join(env.Root, "prev")
 	env.writeConfigIn(t, prev, "aliases:\n  prevalias: echo prev\n")
 	env.allowDir(t, prev)
-	chdir(t, prev)
-	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	session := newShellSession(t, env)
+	session.cd(t, prev)
 
-	chdir(t, env.Dir)
 	env.writeConfig(t, "aliases:\n  ll: ls -la\nenv:\n  EVIL:\n    sh: echo pwned\n")
 	env.allow(t)
 	answerPrompt(t, "n")
 
 	var out string
 	prompt := captureStderr(t, func() {
-		out = captureStdout(t, func() {
-			// A failing export leaves the hook nothing to eval and the
-			// move unrecorded
-			require.NoError(t, Export(env.exportParams(prev)))
-		})
+		// A failing export leaves the hook nothing to eval and the move
+		// unrecorded
+		out = session.cd(t, env.Dir)
 	})
 
 	assert.Contains(t, prompt, "not approved")

@@ -20,10 +20,6 @@ type Entry struct {
 	Timestamp time.Time `json:"timestamp"`
 	Version   string    `json:"version"`
 	LocalOnly bool      `json:"local_only"`
-	// Track what was defined for cleanup
-	Aliases   []string `json:"aliases,omitempty"`
-	Functions []string `json:"functions,omitempty"`
-	EnvVars   []string `json:"env_vars,omitempty"`
 
 	// Merged configuration snapshot for fast completion/exec:
 	// the result after applying hierarchy, auth, global config, etc.

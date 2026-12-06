@@ -5,16 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// cacheMergedConfig stores two different things in one entry: the merged
-// snapshot every directory needs for fast exec/completion, and the cleanup
-// bookkeeping only directories owning a config need.
-
-func TestCacheMergedConfig_WithLocalConfig(t *testing.T) {
+func TestCacheMergedConfig_StoresTheMergedSnapshot(t *testing.T) {
 	env := newTestEnv(t)
 	env.writeConfig(t, `aliases:
   test: echo test
@@ -37,59 +34,23 @@ functions:
 
 	entry, found := comps.cache.Get(env.Dir)
 	require.True(t, found)
-
-	// Cleanup bookkeeping: this directory owns the definitions
-	assert.Contains(t, entry.Aliases, "test")
-	assert.Contains(t, entry.EnvVars, "TEST_VAR")
-	assert.Contains(t, entry.Functions, "test_func")
-
-	// Merged snapshot for the exec/completion fast path
-	assert.NotNil(t, entry.MergedAliases)
-	assert.NotNil(t, entry.MergedFunctions)
-	assert.Equal(t, "test_hash", entry.HierarchyHash)
-}
-
-func TestCacheMergedConfig_WithoutLocalConfig(t *testing.T) {
-	env := newTestEnv(t)
-	env.writeConfig(t, "aliases:\n  test: echo test\nenv:\n  TEST_VAR: value\n")
-	env.allow(t)
-
-	// A subdirectory that only inherits: nothing of its own to clean up
-	subDir := filepath.Join(env.Dir, "subdir")
-	require.NoError(t, os.MkdirAll(subDir, 0o755))
-
-	comps, err := initializeComponents(env.CachePath, env.AuthPath)
-	require.NoError(t, err)
-
-	cfg, err := comps.config.Load(filepath.Join(env.Dir, ".dirvana.yml"))
-	require.NoError(t, err)
-	dctx := core.NewContext(cfg.GetAliases(), cfg.Functions)
-
-	cacheMergedConfig(subDir, "test_hash", cfg, dctx, comps, testLogger())
-
-	entry, found := comps.cache.Get(subDir)
-	require.True(t, found)
-
-	// No cleanup data: unsetting inherited definitions is the owner's job
-	assert.Nil(t, entry.Aliases)
-	assert.Nil(t, entry.EnvVars)
-	assert.Nil(t, entry.Functions)
-
-	// The merged snapshot is still cached, for speed
-	assert.NotNil(t, entry.MergedAliases)
-	assert.NotNil(t, entry.MergedFunctions)
+	assert.Contains(t, entry.MergedAliases, "test")
+	assert.Contains(t, entry.MergedFunctions, "test_func")
 	assert.Equal(t, "test_hash", entry.HierarchyHash)
 }
 
 func TestCacheMergedConfig_EmptyHash(t *testing.T) {
 	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  test: echo test\n")
 
 	comps, err := initializeComponents(env.CachePath, env.AuthPath)
+	require.NoError(t, err)
+	cfg, err := comps.config.Load(filepath.Join(env.Dir, ".dirvana.yml"))
 	require.NoError(t, err)
 
 	// Without a hierarchy hash there is nothing to invalidate against, so
 	// nothing may be cached
-	cacheMergedConfig(env.Dir, "", nil, nil, comps, testLogger())
+	cacheMergedConfig(env.Dir, "", cfg, core.NewContext(cfg.GetAliases(), cfg.Functions), comps, testLogger())
 
 	_, found := comps.cache.Get(env.Dir)
 	assert.False(t, found)
@@ -113,4 +74,38 @@ func TestExport_CachedEntryKeepsLocalOnly(t *testing.T) {
 	entry, found := comps.cache.Get(currentDir)
 	require.True(t, found)
 	assert.True(t, entry.LocalOnly)
+}
+
+// cachedEntry reads back what the cache file holds for dir
+func cachedEntry(t *testing.T, cachePath, dir string) *cache.Entry {
+	t.Helper()
+	c, err := cache.New(cachePath)
+	require.NoError(t, err)
+	entry, found := c.Get(dir)
+	require.True(t, found, "no cache entry for %s", dir)
+	return entry
+}
+
+func TestExport_KeepsTheParentSnapshotWhenEnteringAChild(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases:\n  parentalias: echo parent\n")
+	env.allow(t)
+	parent, err := os.Getwd()
+	require.NoError(t, err)
+	child := filepath.Join(parent, "child")
+	env.writeConfigIn(t, child, "aliases:\n  childalias: echo child\n")
+	env.allowDir(t, child)
+
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	before := cachedEntry(t, env.CachePath, parent)
+
+	chdir(t, child)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(parent))) })
+
+	// The parent's merged snapshot is what exec and completion read there:
+	// exporting in the child must not replace it
+	after := cachedEntry(t, env.CachePath, parent)
+	assert.Contains(t, after.MergedAliases, "parentalias")
+	assert.True(t, before.Timestamp.Equal(after.Timestamp))
 }

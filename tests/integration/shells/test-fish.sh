@@ -291,19 +291,21 @@ printf '%s\n' \
 dirvana allow /test/project/subglobal >/dev/null
 cd /test/project/subglobal
 set shell_code (echo y | env DIRVANA_TEST_MODE=1 dirvana export --prev /test/project)
-if string match -q "*globalcmd*" "$shell_code"
-    echo "✗ ignore_global still emitted the global alias"
-    exit 1
-end
 if not string match -q "*sgcmd*" "$shell_code"; or not string match -q "*testcmd*" "$shell_code"
     echo "✗ ignore_global dropped local hierarchy definitions"
     exit 1
 end
-echo "✓ ignore_global skips the global config but keeps the hierarchy"
 set tmp_file (mktemp)
 printf '%s\n' $shell_code > $tmp_file
 source $tmp_file
 rm -f $tmp_file
+# The code mentions globalcmd to remove it: only whether it is still
+# defined tells
+if functions -q globalcmd
+    echo "✗ ignore_global left the global alias defined"
+    exit 1
+end
+echo "✓ ignore_global skips the global config but keeps the hierarchy"
 rm -f ~/.config/dirvana/global.yml
 echo ""
 
