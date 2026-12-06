@@ -411,6 +411,24 @@ func TestBuildHeader_BrokenHook(t *testing.T) {
 	assert.Contains(t, texts, "bash, hook broken")
 }
 
+func TestShorten_OnlyWholePathComponents(t *testing.T) {
+	t.Setenv("HOME", "/home/al")
+
+	// Another user whose name starts like this one's
+	assert.Equal(t, "/home/alice/project", shorten("/home/alice/project"))
+	assert.Equal(t, "/home/alé", shorten("/home/alé"))
+	// The same path under another root
+	assert.Equal(t, "/mnt/home/al/x", shorten("/mnt/home/al/x"))
+
+	assert.Equal(t, "~", shorten("/home/al"))
+	assert.Equal(t, "cd ~ && ls", shorten("cd /home/al && ls"))
+	assert.Equal(t, "PATH=~/bin:~/.local/bin", shorten("PATH=/home/al/bin:/home/al/.local/bin"))
+	assert.Equal(t, "cat '~/notes' /home/alice", shorten("cat '/home/al/notes' /home/alice"))
+
+	t.Setenv("HOME", "/home/al/")
+	assert.Equal(t, "~/x", shorten("/home/al/x"))
+}
+
 func TestShorten_WithoutAUsableHome(t *testing.T) {
 	// A home of "/" would turn every absolute path into a bare "~"
 	t.Setenv("HOME", "/")

@@ -465,8 +465,46 @@ func firstWord(command string) string {
 // a path the user can paste back.
 func shorten(s string) string {
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" || home == string(filepath.Separator) {
+	if err != nil || home == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, home, "~")
+	// HOME=/home/al/ must still match /home/al/x at a separator
+	if home = filepath.Clean(home); home == string(filepath.Separator) {
+		return s
+	}
+
+	var out strings.Builder
+	for {
+		i := strings.Index(s, home)
+		if i < 0 {
+			break
+		}
+		end := i + len(home)
+		// Only a whole path: /home/al must leave /home/alice and
+		// /mnt/home/al alone
+		if (i == 0 || !continuesPath(s[i-1], true)) && (end == len(s) || !continuesPath(s[end], false)) {
+			out.WriteString(s[:i])
+			out.WriteString("~")
+		} else {
+			out.WriteString(s[:end])
+		}
+		s = s[end:]
+	}
+	out.WriteString(s)
+	return out.String()
+}
+
+// continuesPath reports whether b, next to a match, would make it part of a
+// longer path: a byte of a file name, or before it a separator too. Non-ASCII
+// bytes count as name bytes, since names are UTF-8.
+func continuesPath(b byte, before bool) bool {
+	switch {
+	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9', b >= 0x80:
+		return true
+	case b == '.' || b == '_' || b == '-':
+		return true
+	case b == '/' || b == '~':
+		return before
+	}
+	return false
 }
