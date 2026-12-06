@@ -147,7 +147,7 @@ func TestExec_Conditions(t *testing.T) {
 		assert.Contains(t, call.command(), "condition-missing")
 	})
 
-	t.Run("unmet without else keeps the main command", func(t *testing.T) {
+	t.Run("unmet without else refuses to run", func(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, `aliases:
   cond:
@@ -158,13 +158,16 @@ func TestExec_Conditions(t *testing.T) {
 		env.allow(t)
 
 		call := stubExecve(t)
-		_ = Exec(env.execParams("cond"))
+		err := Exec(env.execParams("cond"))
 
-		require.True(t, call.called)
-		assert.Contains(t, call.command(), "condition-met")
+		// The condition guards the command: it must not run anyway
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "condition not met for alias 'cond'")
+		assert.Contains(t, err.Error(), "DIRVANA_TEST_UNSET_VAR", "the error must say which condition failed")
+		assert.False(t, call.called)
 	})
 
-	t.Run("unparsable falls back to the main command", func(t *testing.T) {
+	t.Run("unparsable refuses to run", func(t *testing.T) {
 		env := newTestEnv(t)
 		// Mixing an atomic condition with a composite one is rejected by
 		// the condition parser
@@ -179,10 +182,11 @@ func TestExec_Conditions(t *testing.T) {
 		env.allow(t)
 
 		call := stubExecve(t)
-		_ = Exec(env.execParams("cond"))
+		err := Exec(env.execParams("cond"))
 
-		require.True(t, call.called)
-		assert.Contains(t, call.command(), "main")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid condition for alias 'cond'")
+		assert.False(t, call.called)
 	})
 }
 

@@ -74,7 +74,11 @@ func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, fu
 	var command string
 
 	if foundAlias {
-		command = resolveAliasCommand(params, aliasConf, currentDir, log)
+		var err error
+		command, err = resolveAliasCommand(params, aliasConf, currentDir, log)
+		if err != nil {
+			return "", err
+		}
 	} else {
 		// Handle function
 		command = "__dirvana_function__" + functionBody
@@ -84,51 +88,39 @@ func resolveCommand(params ExecParams, aliases map[string]config.AliasConfig, fu
 	return command, nil
 }
 
-// resolveAliasCommand handles alias resolution with conditions and completion
-func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, currentDir string, log *logger.Logger) string {
+// resolveAliasCommand handles alias resolution with conditions and completion.
+//
+// A when: guards the command: when it does not hold - or cannot be told to
+// hold - the main command must not run, so without an else: this is an
+// error that says which condition failed.
+func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, currentDir string, log *logger.Logger) (string, error) {
 	command := aliasConf.Command
 
-	// Evaluate conditions if present
 	if aliasConf.When != nil {
 		log.Debug().Str("alias", params.Alias).Msg("Evaluating conditions")
 
-		// Parse the When struct into a Condition
 		cond, err := condition.Parse(aliasConf.When)
 		if err != nil {
-			// For now, return the main command if condition parsing fails
-			// In the original code, this would return an error
-			log.Debug().Err(err).Str("alias", params.Alias).Msg("Failed to parse conditions, using main command")
-		} else {
-			// Create evaluation context
-			ctx := condition.Context{
-				Env:        buildEnvMap(),
-				WorkingDir: currentDir,
-			}
+			return "", fmt.Errorf("invalid condition for alias '%s': %w", params.Alias, err)
+		}
 
-			// Evaluate the condition
-			ok, msg, err := cond.Evaluate(ctx)
-			if err != nil {
-				// For now, return the main command if evaluation fails
-				log.Debug().Err(err).Str("alias", params.Alias).Msg("Failed to evaluate conditions, using main command")
-			} else if !ok {
-				// Condition not met
-				if aliasConf.Else != "" {
-					// Use fallback command
-					log.Debug().
-						Str("alias", params.Alias).
-						Str("reason", msg).
-						Msg("Condition not met, using fallback command")
-					command = aliasConf.Else
-				} else {
-					// No fallback, would return error in original code
-					log.Debug().
-						Str("alias", params.Alias).
-						Str("reason", msg).
-						Msg("Condition not met, no fallback command")
-				}
-			} else {
-				log.Debug().Str("alias", params.Alias).Msg("Conditions met")
-			}
+		ok, msg, err := cond.Evaluate(condition.Context{
+			Env:        buildEnvMap(),
+			WorkingDir: currentDir,
+		})
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("failed to evaluate condition for alias '%s': %w", params.Alias, err)
+		case ok:
+			log.Debug().Str("alias", params.Alias).Msg("Conditions met")
+		case aliasConf.Else != "":
+			log.Debug().
+				Str("alias", params.Alias).
+				Str("reason", msg).
+				Msg("Condition not met, using fallback command")
+			command = aliasConf.Else
+		default:
+			return "", fmt.Errorf("condition not met for alias '%s':\n%s", params.Alias, msg)
 		}
 	}
 
@@ -143,7 +135,7 @@ func resolveAliasCommand(params ExecParams, aliasConf config.AliasConfig, curren
 	}
 
 	log.Debug().Str("alias", params.Alias).Str("command", command).Msg("Resolving alias")
-	return command
+	return command, nil
 }
 
 // executeCommand executes the resolved command via shell
