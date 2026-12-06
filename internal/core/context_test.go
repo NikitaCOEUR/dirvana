@@ -547,3 +547,42 @@ func TestHierarchyHash_UnreadableConfig(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to hash")
 }
+
+func TestEngine_Load_SeesGlobalConfigEditsAfterTTL(t *testing.T) {
+	tmpDir := t.TempDir()
+	xdg := filepath.Join(tmpDir, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	globalPath, err := config.GetGlobalConfigPath()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(globalPath), 0o755))
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo one\n"), 0o644))
+
+	cachePath := filepath.Join(tmpDir, "cache.json")
+	authPath := filepath.Join(tmpDir, "auth.json")
+	projectDir := filepath.Join(tmpDir, "project")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, ".dirvana.yml"), []byte(testAliasConfig), 0o644))
+
+	authMgr, err := auth.New(authPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(projectDir))
+
+	engine := NewEngine(cachePath, authPath)
+	ctx1, err := engine.Load(projectDir)
+	require.NoError(t, err)
+	assert.Equal(t, "echo one", ctx1.Aliases["g"].Command)
+
+	// Edit the global config only, then expire the TTL
+	require.NoError(t, os.WriteFile(globalPath, []byte("aliases:\n  g: echo two\n"), 0o644))
+	cacheStore, err := cache.New(cachePath)
+	require.NoError(t, err)
+	entry, found := cacheStore.Get(projectDir)
+	require.True(t, found)
+	entry.Timestamp = time.Now().Add(-2 * cacheValidationTTL)
+	require.NoError(t, cacheStore.Set(entry))
+
+	ctx2, err := engine.Load(projectDir)
+	require.NoError(t, err)
+	assert.Equal(t, "echo two", ctx2.Aliases["g"].Command,
+		"a global config edit must be seen once the TTL expired, not on the next cd")
+}

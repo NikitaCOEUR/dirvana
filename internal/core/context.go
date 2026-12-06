@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -233,19 +234,31 @@ func validateEntry(entry *cache.Entry, dir string, loader *config.Loader, authMg
 	return currentHash == entry.HierarchyHash
 }
 
-// HierarchyHash computes a composite hash from all configs in the chain.
-// Returns the colon-joined per-file hashes and the config file paths,
-// making the result sensitive to changes in any file of the hierarchy.
+// HierarchyHash computes a composite hash from the global config and all
+// configs in the chain. Returns the colon-joined per-file hashes and the
+// config file paths, making the result sensitive to changes in any file the
+// merged context can come from.
+//
+// The global config is hashed whether or not the chain opts out of it with
+// ignore_global: telling would mean loading every config of the chain, and
+// an opted-out project only pays a needless rebuild when global changes.
 func HierarchyHash(configDirs []string, loader *config.Loader) (string, []string, error) {
 	var hashes []string
 	var paths []string
 
-	for _, configDir := range configDirs {
-		configPath := config.FindConfigInDir(configDir)
-		if configPath == "" {
-			continue
+	configPaths := make([]string, 0, len(configDirs)+1)
+	if globalPath, err := config.GetGlobalConfigPath(); err == nil {
+		if _, err := os.Stat(globalPath); err == nil {
+			configPaths = append(configPaths, globalPath)
 		}
+	}
+	for _, configDir := range configDirs {
+		if configPath := config.FindConfigInDir(configDir); configPath != "" {
+			configPaths = append(configPaths, configPath)
+		}
+	}
 
+	for _, configPath := range configPaths {
 		hash, err := loader.Hash(configPath)
 		if err != nil {
 			return "", nil, fmt.Errorf("failed to hash %s: %w", configPath, err)
