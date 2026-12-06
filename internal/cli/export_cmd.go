@@ -307,7 +307,8 @@ func Export(params ExportParams) error {
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
 	// Shell command approval logic
-	if comps.auth.RequiresShellApproval(currentDir, shellEnv) {
+	approvalDir := core.ShellApprovalDir(chains.current)
+	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
 		// Show shell commands for approval
 		if err := displayShellCommandsForApproval(shellEnv); err != nil {
 			return err
@@ -321,7 +322,7 @@ func Export(params ExportParams) error {
 			return fmt.Errorf("shell commands not approved")
 		}
 		// Save approval
-		if err := comps.auth.ApproveShellCommands(currentDir, shellEnv); err != nil {
+		if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
 			return err
 		}
 

@@ -11,6 +11,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 )
 
@@ -99,12 +100,17 @@ func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log 
 		log.Debug().Msg("No shell commands found in config hierarchy")
 		return nil
 	}
-	if !authMgr.RequiresShellApproval(path, shellEnv) {
+
+	// Recorded where the export gate looks for it, which is not
+	// necessarily path: allowing a directory without a config of its own
+	// settles the commands of the config above it
+	approvalDir := core.ShellApprovalDir(core.ActiveConfigChain(path, authMgr, config.New()))
+	if !authMgr.RequiresShellApproval(approvalDir, shellEnv) {
 		return nil
 	}
 
 	if autoApprove {
-		if err := authMgr.ApproveShellCommands(path, shellEnv); err != nil {
+		if err := authMgr.ApproveShellCommands(approvalDir, shellEnv); err != nil {
 			return fmt.Errorf("failed to auto-approve shell commands: %w", err)
 		}
 		fmt.Println("✓ Shell commands auto-approved")
@@ -123,7 +129,7 @@ func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log 
 		fmt.Println("   (or rerun with: dirvana allow --auto-approve-shell)")
 		return nil
 	}
-	if err := authMgr.ApproveShellCommands(path, shellEnv); err != nil {
+	if err := authMgr.ApproveShellCommands(approvalDir, shellEnv); err != nil {
 		return fmt.Errorf("failed to approve shell commands: %w", err)
 	}
 	fmt.Println("✓ Shell commands approved")

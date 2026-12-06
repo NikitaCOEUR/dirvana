@@ -57,6 +57,21 @@ func ActiveConfigChain(dir string, auth config.AuthChecker, configProvider Confi
 	return activeChain
 }
 
+// ShellApprovalDir returns the directory on which the consent for the env sh:
+// commands of an active chain is recorded: the deepest config of the chain.
+//
+// The commands come from merging the whole chain, so every directory below
+// that config runs the very same set. Recording the consent on the working
+// directory instead would leave a subdirectory without any entry - and
+// therefore without any prompt - while the parent's commands run there.
+// Returns "" for an empty chain, where there is nothing to consent to.
+func ShellApprovalDir(chain []string) string {
+	if len(chain) == 0 {
+		return ""
+	}
+	return chain[len(chain)-1]
+}
+
 // CalculateCleanup determines which directories need cleanup when moving
 // from prevChain to currentChain. Returns directories that were in prevChain
 // but are not in currentChain.
