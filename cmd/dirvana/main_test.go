@@ -51,11 +51,8 @@ func TestDetectShell(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Clean up shell version environment variables that might interfere
-			envVars := []string{"FISH_VERSION", "ZSH_VERSION", "BASH_VERSION", "DIRVANA_SHELL"}
-			for _, envVar := range envVars {
-				_ = os.Unsetenv(envVar)
-			}
+			// The hook sets it in a real session, and it wins over $SHELL
+			_ = os.Unsetenv("DIRVANA_SHELL")
 
 			if tt.shellEnv != "" {
 				_ = os.Setenv("SHELL", tt.shellEnv)

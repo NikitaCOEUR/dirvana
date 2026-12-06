@@ -73,8 +73,8 @@ func generateCleanupCodeForDirs(cleanupDirs []string, cacheStorage *cache.Cache,
 }
 
 // detectTargetShell determines the target shell for code generation.
-// Returns "" (generate for all shells) when no shell could actually be
-// detected, instead of silently assuming bash.
+// Returns "" when no shell could actually be detected; the generators then
+// write bash, the syntax the cleanup code uses in that case too.
 func detectTargetShell() string {
 	return shell.DetectRaw("auto")
 }
