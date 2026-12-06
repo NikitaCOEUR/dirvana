@@ -19,15 +19,19 @@ import (
 //     a terminal that never sends one.
 //   - go-runewidth fills 2.2MB of Unicode lookup tables at init, 24ms on every
 //     single command, for a `dirvana export` that measures nothing.
+//   - santhosh-tekuri/jsonschema compiles five draft metaschemas at init,
+//     2.6ms and 1.7MB on every command, for a `dirvana validate` run now
+//     and then. Swapping it for kaptinlin/jsonschema halved exec and export.
 //
 // Listing dependencies is coarse but cheap and stable; the alternative is a
 // pty harness for a property that is really about what gets linked in.
 func TestBinaryStaysCheapToStart(t *testing.T) {
 	forbidden := map[string]string{
-		"github.com/charmbracelet/bubbletea": "queries the terminal from init()",
-		"github.com/mattn/go-runewidth":      "builds 2.2MB of lookup tables at init; use clipperhouse/displaywidth",
-		"github.com/charmbracelet/lipgloss":  "pulls in go-runewidth through x/ansi; use internal/tui",
-		"charm.land/bubbletea/v2":            "pulls in go-runewidth through x/ansi; use internal/tui",
+		"github.com/charmbracelet/bubbletea":       "queries the terminal from init()",
+		"github.com/mattn/go-runewidth":            "builds 2.2MB of lookup tables at init; use clipperhouse/displaywidth",
+		"github.com/charmbracelet/lipgloss":        "pulls in go-runewidth through x/ansi; use internal/tui",
+		"charm.land/bubbletea/v2":                  "pulls in go-runewidth through x/ansi; use internal/tui",
+		"github.com/santhosh-tekuri/jsonschema/v6": "compiles every draft metaschema at init; use kaptinlin/jsonschema",
 	}
 
 	out, err := exec.Command("go", "list", "-deps", ".").Output()

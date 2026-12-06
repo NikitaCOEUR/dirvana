@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -211,4 +212,23 @@ func TestValidateWithSchema_ScalarEnvValues(t *testing.T) {
 	result, err = ValidateWithSchema("test.yml", []byte("env:\n  LIST: [a, b]\n"))
 	require.NoError(t, err)
 	assert.False(t, result.Valid)
+}
+
+// Each mistake reads once, as what to fix: the missing property itself,
+// not a "Value is null" for it, nor the summaries of the branches below
+func TestValidateWithSchema_ReportsTheActualMistakes(t *testing.T) {
+	result, err := ValidateWithSchema("test.yml", []byte("aliases:\n  k:\n    comand: kubectl\nlocal_only: \"yes\"\nenv:\n  A:\n    sh: 1\n"))
+	require.NoError(t, err)
+	require.False(t, result.Valid)
+
+	var lines []string
+	for _, e := range result.Errors {
+		lines = append(lines, e.Message)
+	}
+	all := strings.Join(lines, "\n")
+	assert.Contains(t, all, "/aliases/k: Required property 'command' is missing")
+	assert.Contains(t, all, "/local_only: Value is string but should be boolean")
+	assert.Contains(t, all, "/env/A/sh: Value is integer but should be string")
+	assert.NotContains(t, all, "null")
+	assert.NotContains(t, all, "does not match the")
 }
