@@ -26,10 +26,17 @@ type prober interface {
 	probeMarker() string
 }
 
-// aquaProxy is the binary aqua links every tool it manages to. It picks the
-// real binary from the aqua configuration of the current directory, so the
-// link says nothing about the tool.
+// aquaProxy is the binary aqua links every tool it manages to
 const aquaProxy = "aqua-proxy"
+
+// versionManagers maps the binary a version manager links every tool it
+// manages to, to the command naming the real binary of a tool. The manager
+// picks the version from the configuration of the current directory, so
+// the link says nothing about the tool.
+var versionManagers = map[string]string{
+	aquaProxy: "aqua", // ~/.local/share/aquaproj-aqua/bin/<tool> -> aqua-proxy
+	"mise":    "mise", // ~/.local/share/mise/shims/<tool> -> mise
+}
 
 // scanChunkSize is how much of a binary is searched at a time: tools weigh
 // up to a hundred megabytes, and reading one whole into memory on a TAB
@@ -77,21 +84,23 @@ func resolveTool(ctx context.Context, tool string) (path, binary string, err err
 	if binary, err = filepath.EvalSymlinks(path); err != nil {
 		return "", "", err
 	}
-	if filepath.Base(binary) != aquaProxy {
+	name := filepath.Base(tool)
+	manager, managed := versionManagers[filepath.Base(binary)]
+	if !managed || name == filepath.Base(binary) {
 		return path, binary, nil
 	}
 
-	// Run in the current directory, whose aqua.yaml picks the version
-	out, err := execWithTimeout(ctx, "aqua", "which", filepath.Base(tool))
+	// Run in the current directory, whose configuration picks the version
+	out, err := execWithTimeout(ctx, manager, "which", name)
 	if err != nil {
 		return "", "", err
 	}
 	if binary, err = filepath.EvalSymlinks(strings.TrimSpace(string(out))); err != nil {
 		return "", "", err
 	}
-	// The probes run the real binary: run through the proxy from their
-	// empty directory, aqua would look the tool up without the project's
-	// aqua.yaml, and fail for a tool only that file declares
+	// The probes run the real binary: run through the link from their
+	// empty directory, the manager would look the tool up without the
+	// project's configuration, and fail for a tool only that declares
 	return binary, binary, nil
 }
 

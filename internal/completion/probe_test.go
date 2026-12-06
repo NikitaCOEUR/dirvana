@@ -253,3 +253,23 @@ func TestScanMarkers(t *testing.T) {
 func concat(parts ...[]byte) []byte {
 	return bytes.Join(parts, nil)
 }
+
+// mise links its shims to its own binary, which carries none of the
+// markers: the binary to inspect and probe is the one mise names
+func TestEngine_Complete_MiseTool(t *testing.T) {
+	target := filepath.Join(installTestTool(t, "faketool", "cobra"), "faketool")
+	bin := t.TempDir()
+	// Called by a shim's name, mise runs that tool; called as mise, it
+	// answers which
+	writeScript(t, filepath.Join(bin, "mise"), `case "$(basename "$0")" in
+mise) [ "$1" = which ] && echo `+target+` ;;
+*) exec `+target+` "$@" ;;
+esac`)
+	require.NoError(t, os.Symlink("mise", filepath.Join(bin, "faketool")))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	enterTempDir(t)
+
+	result, err := NewEngine(t.TempDir()).Complete("faketool", []string{""})
+	require.NoError(t, err)
+	assert.Equal(t, "Cobra", result.Source)
+}

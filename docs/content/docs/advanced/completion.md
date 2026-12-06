@@ -73,8 +73,13 @@ directory; once a protocol has answered, it is remembered for 24 hours and
 completion runs in your current directory.
 
 Tools installed by [aqua](https://aquaproj.github.io/) are all links to
-`aqua-proxy`: Dirvana asks `aqua which` for the binary it runs in the
-current directory and reads that one.
+`aqua-proxy`, and [mise](https://mise.jdx.dev/) shims are all links to
+`mise`: Dirvana asks `aqua which` or `mise which` for the binary the
+current directory uses, then reads and runs that one.
+
+Other launchers that do not lead to the tool's own binary - snap, nix
+wrapper scripts, asdf shims - get no automatic detection: their file holds
+no protocol keyword, and running them blindly is what this rule avoids.
 
 A wrapper script around a tool gets the tool's completion with the
 `completion` field (see [Completion for Wrapper Commands](#completion-for-wrapper-commands)).
