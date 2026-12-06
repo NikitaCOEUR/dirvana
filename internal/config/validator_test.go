@@ -173,3 +173,21 @@ env:
 	// Should have at least 3 errors: name conflict, empty alias, empty shell command
 	assert.GreaterOrEqual(t, len(result.Errors), 3)
 }
+
+// An unquoted decimal has already lost its spelling (1.20 parses as 1.2),
+// so it cannot become the string the user meant.
+func TestValidate_DecimalEnvValue(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), ".dirvana.yml")
+	content := "env:\n  GO_VERSION: 1.20\n  OTHER:\n    value: 2.5\n  PORT: 8080\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+	result, err := Validate(configPath)
+	require.NoError(t, err)
+	assert.False(t, result.Valid)
+	require.Len(t, result.Errors, 2)
+	fields := []string{result.Errors[0].Field, result.Errors[1].Field}
+	assert.ElementsMatch(t, []string{"env/GO_VERSION", "env/OTHER"}, fields)
+	for _, e := range result.Errors {
+		assert.Contains(t, e.Message, "quote")
+	}
+}

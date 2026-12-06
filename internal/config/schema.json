@@ -98,8 +98,20 @@
           "description": "Shell command to execute (output becomes env var value)"
         },
         "value": {
-          "type": "string",
-          "description": "Alternative: static value (use string directly instead)"
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Alternative: static value (use the value directly instead)"
+            },
+            {
+              "type": "integer",
+              "description": "Alternative: static value (use the value directly instead)"
+            },
+            {
+              "type": "boolean",
+              "description": "Alternative: static value (use the value directly instead)"
+            }
+          ]
         }
       },
       "type": "object"
@@ -108,6 +120,14 @@
       "oneOf": [
         {
           "type": "string",
+          "description": "Static environment variable value"
+        },
+        {
+          "type": "integer",
+          "description": "Static environment variable value"
+        },
+        {
+          "type": "boolean",
           "description": "Static environment variable value"
         },
         {

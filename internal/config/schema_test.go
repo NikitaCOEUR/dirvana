@@ -196,3 +196,13 @@ func TestGetSchemaJSON(t *testing.T) {
 	assert.Contains(t, schema, "functions")
 	assert.Contains(t, schema, "env")
 }
+
+func TestValidateWithSchema_ScalarEnvValues(t *testing.T) {
+	result, err := ValidateWithSchema("test.yml", []byte("env:\n  PORT: 8080\n  DEBUG: true\n  N:\n    value: 3\n"))
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+
+	result, err = ValidateWithSchema("test.yml", []byte("env:\n  GO_VERSION: 1.20\n"))
+	require.NoError(t, err)
+	assert.False(t, result.Valid)
+}

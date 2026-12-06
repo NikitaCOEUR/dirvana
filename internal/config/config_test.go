@@ -1196,3 +1196,24 @@ func TestLoader_Hash_RefreshesStaleEntry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "bc", cfg.Aliases["a"])
 }
+
+// Unquoted numbers and booleans are ordinary env values; they used to be
+// dropped without a word.
+func TestConfig_Load_ScalarEnvValues(t *testing.T) {
+	for name, content := range map[string]string{
+		".dirvana.yml":  "env:\n  PORT: 8080\n  DEBUG: true\n  REPLICAS:\n    value: 3\n",
+		".dirvana.toml": "[env]\nPORT = 8080\nDEBUG = true\n[env.REPLICAS]\nvalue = 3\n",
+		".dirvana.json": `{"env": {"PORT": 8080, "DEBUG": true, "REPLICAS": {"value": 3}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			configPath := filepath.Join(t.TempDir(), name)
+			require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+
+			cfg, err := New().Load(configPath)
+			require.NoError(t, err)
+
+			static, _ := cfg.GetEnvVars()
+			assert.Equal(t, map[string]string{"PORT": "8080", "DEBUG": "true", "REPLICAS": "3"}, static)
+		})
+	}
+}

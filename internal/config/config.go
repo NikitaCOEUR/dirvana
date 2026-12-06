@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"text/template"
@@ -313,6 +315,43 @@ func parseWhen(m map[string]interface{}) *When {
 	return when
 }
 
+// envScalar renders an unquoted env value as the string the shell gets.
+// It refuses a decimal number: the parser already turned 1.20 into 1.2, so
+// the spelling the user meant is gone. JSON has one number type, so an
+// integral JSON number is an integer the user wrote, not a decimal.
+func envScalar(v interface{}, jsonNumbers bool) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case bool:
+		return strconv.FormatBool(x), true
+	case int, int64, uint64:
+		return fmt.Sprint(x), true
+	case float64:
+		if jsonNumbers && x == math.Trunc(x) && !math.IsInf(x, 0) {
+			return strconv.FormatFloat(x, 'f', -1, 64), true
+		}
+	}
+	return "", false
+}
+
+// normalizeEnvScalars turns unquoted numbers and booleans in env into the
+// strings GetEnvVars expects. Values envScalar refuses stay as parsed for
+// Validate to report.
+func (c *Config) normalizeEnvScalars(jsonNumbers bool) {
+	for key, value := range c.Env {
+		if m, ok := value.(map[string]interface{}); ok {
+			if s, ok := envScalar(m["value"], jsonNumbers); ok {
+				m["value"] = s
+			}
+			continue
+		}
+		if s, ok := envScalar(value, jsonNumbers); ok {
+			c.Env[key] = s
+		}
+	}
+}
+
 // GetEnvVars returns a map of environment variable names to their resolved values or shell commands
 func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 	staticVars := make(map[string]string)
@@ -422,7 +461,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// Create a new koanf instance for isolated loading
 	k := koanf.New(".")
 
-	parser, _, err := parserFor(path)
+	parser, format, err := parserFor(path)
 	if err != nil {
 		return nil, err
 	}
@@ -442,6 +481,8 @@ func (l *Loader) Load(path string) (*Config, error) {
 	if err := k.Unmarshal("", cfg); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
+
+	cfg.normalizeEnvScalars(format == "JSON")
 
 	// Store the config directory for template expansion
 	cfg.ConfigDir = filepath.Dir(path)
