@@ -130,21 +130,14 @@ func (s *ScriptCompleter) buildBashCompletionScript(scriptPath, tool string, arg
 	compWords := append([]string{tool}, args...)
 	compCword := len(compWords) - 1
 
-	// If the last argument is empty, we're completing a new word
-	if len(args) > 0 && args[len(args)-1] == "" {
-		compCword = len(compWords) - 1
-	}
-
-	// Escape COMP_LINE properly to prevent injection
-	// Use single quotes and escape any single quotes inside
-	escapedCompLine := "'" + strings.ReplaceAll(strings.Join(compWords, " "), "'", "'\\''") + "'"
-
 	// Create a bash script that:
 	// 1. Sources the completion script
 	// 2. Calls the completion function
 	// 3. Outputs COMPREPLY
+	// No set -e: completion functions are written for an interactive shell,
+	// where a failing test inside them is routine (bash-completion's own
+	// word splitting ends on one), and errexit would abort them midway.
 	return fmt.Sprintf(`
-set -e
 # Source bash_completion framework if available
 if [ -f /usr/share/bash-completion/bash_completion ]; then
     source /usr/share/bash-completion/bash_completion
@@ -153,12 +146,12 @@ elif [ -f /etc/bash_completion ]; then
 fi
 
 # Source the tool's completion script
-source %s 2>/dev/null || exit 1
+source %[1]s 2>/dev/null || exit 1
 
 # Set up completion variables
-COMP_WORDS=(%s)
-COMP_CWORD=%d
-COMP_LINE=%s
+COMP_WORDS=(%[2]s)
+COMP_CWORD=%[3]d
+COMP_LINE=%[4]s
 COMP_POINT=${#COMP_LINE}
 
 # Many completion scripts expect lowercase variables
@@ -167,38 +160,38 @@ cword=$COMP_CWORD
 cur="${COMP_WORDS[COMP_CWORD]}"
 prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-# Call the completion function
-# The function name is usually _<tool> (e.g., _git, _docker)
-# But can also be __<tool>_main or other variations
-if declare -F __%s_main >/dev/null 2>&1; then
-    __%s_main
-elif declare -F _%s >/dev/null 2>&1; then
-    _%s
-elif declare -F __%s >/dev/null 2>&1; then
-    __%s
+# The function the script registered for the tool is the one bash would
+# call; its name often has nothing to do with the tool's (git registers
+# __git_wrap__git_main). Scripts that only define a function fall back to
+# the conventional names.
+tool=%[5]s
+func=
+if [[ $(complete -p -- "$tool" 2>/dev/null) =~ -F\ ([^ ]+) ]]; then
+    func=${BASH_REMATCH[1]}
 else
-    # Try to find any function with the tool name
-    func=$(declare -F | grep -E "_(_%s|%s)" | head -1 | awk '{print $3}')
-    if [ -n "$func" ]; then
-        $func
-    else
-        exit 1
-    fi
+    for candidate in "__${tool}_main" "_${tool}" "__${tool}"; do
+        if declare -F "$candidate" >/dev/null; then
+            func=$candidate
+            break
+        fi
+    done
 fi
+[ -n "$func" ] || exit 1
+
+# Called the way bash calls a -F function: bash-completion's functions
+# (_make, _ssh...) read the command, current and previous words from $1-$3
+"$func" "${COMP_WORDS[0]}" "$cur" "$prev"
 
 # Output completions (one per line)
 for completion in "${COMPREPLY[@]}"; do
     echo "$completion"
 done
 `,
-		scriptPath,
+		shellQuote(scriptPath),
 		strings.Join(escapeShellWords(compWords), " "),
 		compCword,
-		escapedCompLine, // Now properly escaped
-		tool, tool,      // __%s_main
-		tool, tool, // _%s
-		tool, tool, // __%s
-		tool, tool, // grep pattern
+		shellQuote(strings.Join(compWords, " ")),
+		shellQuote(tool),
 	)
 }
 
@@ -215,12 +208,17 @@ func (s *ScriptCompleter) executeBashScript(ctx context.Context, bashScript, too
 	return output, nil
 }
 
+// shellQuote makes s a single bash word that is never expanded: everything
+// interpolated into the generated script goes through it
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
 // escapeShellWords escapes words for use in bash arrays
 func escapeShellWords(words []string) []string {
 	escaped := make([]string, len(words))
 	for i, word := range words {
-		// Escape single quotes and wrap in single quotes
-		escaped[i] = "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
+		escaped[i] = shellQuote(word)
 	}
 	return escaped
 }

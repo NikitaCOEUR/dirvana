@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestScriptCompleter_New(t *testing.T) {
@@ -432,4 +433,73 @@ exit 42
 			})
 		}
 	})
+}
+
+// installScript puts a bash completion script where the completer finds it
+// for tool, under a cache directory of its own
+func installScript(t *testing.T, cacheDir, tool, script string) {
+	t.Helper()
+	path := GetCompletionScriptPath(cacheDir, tool, "bash")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(script), 0o644))
+}
+
+func TestScriptCompleter_CallsRegisteredFunctionWithItsArguments(t *testing.T) {
+	// bash calls a -F function with the command, the word being completed
+	// and the word before it, and bash-completion's own functions (_make,
+	// _ssh...) read them from $1 $2 $3. The registered function's name has
+	// nothing to do with the tool's, so it cannot be guessed either.
+	cacheDir := filepath.Join(t.TempDir(), "with space")
+	installScript(t, cacheDir, "dirvana-fake-tool", `
+_unrelated_name() {
+  COMPREPLY=("cmd=$1" "cur=$2" "prev=$3")
+}
+complete -F _unrelated_name dirvana-fake-tool
+`)
+
+	s := NewScriptCompleter(cacheDir)
+	suggestions, err := s.Complete(t.Context(), "dirvana-fake-tool", []string{"build", "--ta"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []Suggestion{
+		{Value: "cmd=dirvana-fake-tool"},
+		{Value: "cur=--ta"},
+		{Value: "prev=build"},
+	}, suggestions)
+}
+
+func TestScriptCompleter_FallsBackToConventionalFunctionName(t *testing.T) {
+	// A script that defines _<tool> without registering it
+	cacheDir := t.TempDir()
+	installScript(t, cacheDir, "dirvanafake", `
+_dirvanafake() {
+  COMPREPLY=("cur=$2")
+}
+`)
+
+	s := NewScriptCompleter(cacheDir)
+	suggestions, err := s.Complete(t.Context(), "dirvanafake", []string{"x"})
+	require.NoError(t, err)
+
+	assert.Equal(t, []Suggestion{{Value: "cur=x"}}, suggestions)
+}
+
+func TestScriptCompleter_FunctionWithFailingTestStillCompletes(t *testing.T) {
+	// Completion functions run in interactive shells, where a failing test
+	// midway is routine: bash-completion's own word splitting ends on one,
+	// which aborted git's completion under errexit
+	cacheDir := t.TempDir()
+	installScript(t, cacheDir, "dirvana-fake-tool", `
+_fake() {
+  [[ 1 -eq 2 ]]
+  COMPREPLY=(reached)
+}
+complete -F _fake dirvana-fake-tool
+`)
+
+	s := NewScriptCompleter(cacheDir)
+	suggestions, err := s.Complete(t.Context(), "dirvana-fake-tool", []string{""})
+	require.NoError(t, err)
+
+	assert.Equal(t, []Suggestion{{Value: "reached"}}, suggestions)
 }
