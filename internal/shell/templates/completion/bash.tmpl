@@ -75,14 +75,14 @@ __dirvana_format_descriptions() {
       comp="${comp%%$tab*}"
 
       # Calculate max description length
-      maxdesclength=$((COLUMNS - longest - 4))
+      maxdesclength=$((${COLUMNS:-80} - longest - 4))
       if ((maxdesclength > 8)); then
         # Pad completion to align descriptions
         for ((i = ${#comp}; i < longest; i++)); do
           comp+=" "
         done
       else
-        maxdesclength=$((COLUMNS - ${#comp} - 4))
+        maxdesclength=$((${COLUMNS:-80} - ${#comp} - 4))
       fi
 
       # Truncate description if too long
@@ -107,5 +107,8 @@ __dirvana_register_completion() {
     # because completion functions run the command name in subshells where aliases
     # don't expand. Zsh uses compdef alias=cmd and fish uses complete -w which
     # handle this natively, but bash has no equivalent mechanism.
-    complete -o nosort -F __dirvana_complete "$alias_name" 2>/dev/null || true
+    # nosort keeps the tool's own order; bash before 4.4 (macOS ships 3.2)
+    # rejects the option and would register nothing at all
+    complete -o nosort -F __dirvana_complete "$alias_name" 2>/dev/null ||
+      complete -F __dirvana_complete "$alias_name" 2>/dev/null || true
 }

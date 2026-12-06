@@ -140,3 +140,22 @@ func TestZsh_RegisterWithoutCompinit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", string(out))
 }
+
+// COLUMNS only exists in a shell that tracks the window size: bash 3.2
+// (macOS) does not by default, and the description layout aborted the
+// whole completion under set -u
+func TestBash_CompletesWithoutColumns(t *testing.T) {
+	bash := requireShell(t, "bash")
+	script := `set -u
+unset COLUMNS
+source bash.tmpl
+dirvana() { printf 'get\tGet things\ndescribe\tDescribe things\n'; }
+COMP_WORDS=(k "")
+COMP_CWORD=1
+__dirvana_complete k "" k
+printf '%s\n' "${COMPREPLY[@]}"`
+	out, err := exec.CommandContext(t.Context(), bash, "--norc", "--noprofile", "-c", script).CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "get")
+	assert.Contains(t, string(out), "describe")
+}
