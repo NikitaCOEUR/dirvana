@@ -38,3 +38,23 @@ func TestGenerated_ZshCallsNoMissingCommand(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Equal(t, "dirvana exec k\n", stdout)
 }
+
+// Values reach the shell verbatim. Fish single quotes treat \\ and \' as
+// escapes, so a trailing backslash used to leave the quote open and fail the
+// whole file.
+func TestGenerated_StaticEnvVerbatim(t *testing.T) {
+	staticEnv := map[string]string{
+		"P1": `C:\`,
+		"P2": `a\\b`,
+		"P3": "it's",
+		"P4": "$HOME",
+	}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, staticEnv, nil, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, `printf '[%s]\n' "$P1" "$P2" "$P3" "$P4"`)
+			assert.Empty(t, stderr)
+			assert.Equal(t, "[C:\\]\n[a\\\\b]\n[it's]\n[$HOME]\n", stdout)
+		})
+	}
+}

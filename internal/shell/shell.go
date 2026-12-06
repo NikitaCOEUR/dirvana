@@ -36,9 +36,16 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	return g.generateWithWrappers(aliases, functions, staticEnv, shellEnv, completionMap)
 }
 
-// escapeValue escapes single quotes in values
-func escapeValue(s string) string {
-	return strings.ReplaceAll(s, "'", "'\\''")
+// quote makes s a single shell word that the given shell reads back
+// verbatim. Inside single quotes, bash and zsh treat every character
+// literally, so a quote has to be closed, escaped and reopened. Fish instead
+// gives \\ and \' their escape meaning there, and a lone trailing backslash
+// would leave the quote open.
+func quote(shell, s string) string {
+	if shell == Fish {
+		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // indent adds indentation to multiline strings
@@ -165,10 +172,10 @@ func (g *Generator) generateWithWrappers(aliases map[string]config.AliasConfig, 
 			value := staticEnv[key]
 			if g.Shell == Fish {
 				// Fish syntax: set -gx VAR value
-				parts = append(parts, fmt.Sprintf("set -gx %s '%s'", key, escapeValue(value)))
+				parts = append(parts, fmt.Sprintf("set -gx %s %s", key, quote(Fish, value)))
 			} else {
 				// Bash/Zsh syntax: export VAR=value
-				parts = append(parts, fmt.Sprintf("export %s='%s'", key, escapeValue(value)))
+				parts = append(parts, fmt.Sprintf("export %s=%s", key, quote(g.Shell, value)))
 			}
 		}
 	}
