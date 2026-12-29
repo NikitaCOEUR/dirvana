@@ -1,5 +1,7 @@
 package shell
 
+import "strings"
+
 // Executable returns the executable name for the given shell type.
 // The shell constants are the executable names, so this only has to
 // reject anything unknown.
@@ -46,6 +48,9 @@ func needsExtraShellArg(shellType string) bool {
 // kubectl get pods.
 func BuildArgs(shellExec, shellType, command string, args []string) []string {
 	if len(args) > 0 {
+		// A block scalar (command: |) ends with a newline, after which the
+		// arguments would be a command of their own
+		command = strings.TrimRight(command, "\r\n")
 		command += argSyntax(shellType)
 	}
 	return BuildScriptArgs(shellExec, shellType, command, args)
