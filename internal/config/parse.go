@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -63,12 +64,14 @@ func keepEnvLiterals(data []byte, raw map[string]any) {
 	if err != nil || len(file.Docs) == 0 {
 		return
 	}
-	for _, pair := range yamlMappingPairs(yamlMappingValue(file.Docs[0].Body, key)) {
-		name, node := pair.Key.GetToken().Value, pair.Value
-		if yamlMappingPairs(node) != nil {
-			node = yamlMappingValue(node, "value")
+	doc := yamlDoc{aliased: map[*ast.AliasNode]ast.Node{}, anchors: map[string]ast.Node{}}
+	ast.Walk(doc, file.Docs[0].Body)
+
+	for name, node := range doc.mapping(doc.mapping(file.Docs[0].Body)[key]) {
+		if nested := doc.mapping(node); nested != nil {
+			node = nested["value"]
 		}
-		literal, ok := yamlScalarLiteral(node)
+		literal, ok := yamlScalarLiteral(doc.resolve(node))
 		if !ok {
 			continue
 		}
@@ -96,26 +99,70 @@ func hasScalars(env map[string]any) bool {
 	return false
 }
 
-// yamlMappingPairs returns the key/value pairs of a mapping node, nil for
-// any other node. A mapping of one pair may come as the pair itself.
-func yamlMappingPairs(node ast.Node) []*ast.MappingValueNode {
-	switch n := node.(type) {
-	case *ast.MappingNode:
-		return n.Values
-	case *ast.MappingValueNode:
-		return []*ast.MappingValueNode{n}
-	}
-	return nil
+// yamlDoc follows the anchors of a YAML document
+type yamlDoc struct {
+	aliased map[*ast.AliasNode]ast.Node // what each alias stands for
+	anchors map[string]ast.Node         // the anchors met so far
 }
 
-// yamlMappingValue returns the value node of key in a mapping node
-func yamlMappingValue(node ast.Node, key string) ast.Node {
-	for _, pair := range yamlMappingPairs(node) {
-		if pair.Key.GetToken().Value == key {
-			return pair.Value
+// Visit notes the anchors and aliases, in the order of the file: an alias
+// stands for the last anchor of that name before it
+func (d yamlDoc) Visit(node ast.Node) ast.Visitor {
+	switch n := node.(type) {
+	case *ast.AnchorNode:
+		d.anchors[n.Name.GetToken().Value] = n.Value
+	case *ast.AliasNode:
+		d.aliased[n] = d.anchors[n.Value.GetToken().Value]
+	}
+	return d
+}
+
+// resolve returns the node that an anchor names or an alias stands for
+func (d yamlDoc) resolve(node ast.Node) ast.Node {
+	for {
+		switch n := node.(type) {
+		case *ast.AnchorNode:
+			node = n.Value
+		case *ast.AliasNode:
+			node = d.aliased[n]
+		default:
+			return node
 		}
 	}
-	return nil
+}
+
+// mapping returns the value of each key of a mapping node, those merged in
+// with << included, nil for any other node
+func (d yamlDoc) mapping(node ast.Node) map[string]ast.Node {
+	var pairs []*ast.MappingValueNode
+	switch n := d.resolve(node).(type) {
+	case *ast.MappingNode:
+		pairs = n.Values
+	case *ast.MappingValueNode: // a mapping of one pair may come as the pair itself
+		pairs = []*ast.MappingValueNode{n}
+	default:
+		return nil
+	}
+
+	values := make(map[string]ast.Node, len(pairs))
+	for _, pair := range pairs {
+		if _, merge := pair.Key.(*ast.MergeKeyNode); merge {
+			merged := []ast.Node{pair.Value}
+			if list, ok := d.resolve(pair.Value).(*ast.SequenceNode); ok {
+				merged = list.Values // the parser lets the last one win
+			}
+			for _, m := range merged {
+				maps.Copy(values, d.mapping(m))
+			}
+		}
+	}
+	// The mapping's own keys win over merged ones
+	for _, pair := range pairs {
+		if _, merge := pair.Key.(*ast.MergeKeyNode); !merge {
+			values[pair.Key.GetToken().Value] = pair.Value
+		}
+	}
+	return values
 }
 
 // yamlScalarLiteral returns the text of an unquoted number or boolean

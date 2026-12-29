@@ -55,3 +55,40 @@ func TestParse_SyntaxErrors(t *testing.T) {
 	_, _, err := parse("c.txt", nil)
 	assert.ErrorContains(t, err, "unsupported config format")
 }
+
+// Anchors, aliases and merges do not change what a variable holds: the
+// characters of the file
+func TestParse_EnvLiteralsThroughAnchors(t *testing.T) {
+	for name, tt := range map[string]struct {
+		content string
+		want    map[string]string
+	}{
+		"value":           {"env:\n  A: &p 0755\n  B: *p\n  C: {value: *p}\n", map[string]string{"A": "0755", "B": "0755", "C": "0755"}},
+		"defined outside": {"x: &p 1.20\nenv:\n  B: *p\n", map[string]string{"B": "1.20"}},
+		"anchored env":    {"env: &e\n  A: 0755\n", map[string]string{"A": "0755"}},
+		"aliased env":     {"x: &e {A: 0755, V: 1.20}\nenv: *e\n", map[string]string{"A": "0755", "V": "1.20"}},
+		"merged":          {"x: &e {A: 0755, V: 1.20}\nenv:\n  <<: *e\n  V: 1.10\n", map[string]string{"A": "0755", "V": "1.10"}},
+		"merged last":     {"x: &e {A: 0755, V: 1.20}\nenv:\n  V: 1.10\n  <<: *e\n", map[string]string{"A": "0755", "V": "1.10"}},
+		"merged list":     {"x: &a {A: 0755}\ny: &b {A: 0644, B: 0600}\nenv:\n  <<: [*a, *b]\n  C: 1.10\n", map[string]string{"A": "0644", "B": "0600", "C": "1.10"}},
+		"aliased mapping": {"x: &e {value: 0755}\nenv:\n  A: *e\n", map[string]string{"A": "0755"}},
+		"anchor reused":   {"env:\n  A: &p 0755\n  B: *p\n  C: &p 0644\n  D: *p\n", map[string]string{"A": "0755", "B": "0755", "C": "0644", "D": "0644"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, problems, err := parse("c.yml", []byte(tt.content))
+			require.NoError(t, err)
+			assert.Empty(t, problems)
+			got, _ := cfg.GetEnvVars()
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// Whatever the parser makes of an anchor holding itself, loading ends
+func TestParse_RecursiveAnchorEnds(_ *testing.T) {
+	for _, content := range []string{
+		"env: &e\n  A: 1\n  <<: *e\n", "env:\n  A: &a *a\n  B: 1\n", "env:\n  A: *none\n  B: 1\n",
+		"env: &e\n  A: *e\n  B: 1\n", "x: &e {<<: [*e]}\nenv:\n  <<: *e\n  B: 1\n",
+	} {
+		_, _, _ = parse("c.yml", []byte(content))
+	}
+}
