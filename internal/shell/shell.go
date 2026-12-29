@@ -17,6 +17,9 @@ type Generator struct {
 	// empty. Export sets it to itself: the binary the hook runs, which works
 	// off $PATH and reads the cache it writes.
 	Binary string
+	// SelfReferencing holds the variables defined from their own value; what
+	// they are given is recorded for the next export (see ResetSelfReferences)
+	SelfReferencing map[string]bool
 }
 
 // NewGenerator creates a new shell code generator
@@ -34,6 +37,24 @@ func (g *Generator) WithShell(shell string) *Generator {
 func (g *Generator) WithBinary(path string) *Generator {
 	g.Binary = path
 	return g
+}
+
+// WithSelfReferencing sets the variables defined from their own value
+func (g *Generator) WithSelfReferencing(names map[string]bool) *Generator {
+	g.SelfReferencing = names
+	return g
+}
+
+// recordGiven returns the line recording the value a self-referencing
+// variable was just given, none for the others
+func (g *Generator) recordGiven(name string) []string {
+	if !g.SelfReferencing[name] {
+		return nil
+	}
+	if g.Shell == Fish {
+		return []string{fmt.Sprintf("set -gx %s%s \"$%s\"", givenPrefix, name, name)}
+	}
+	return []string{fmt.Sprintf("export %s%s=\"$%s\"", givenPrefix, name, name)}
 }
 
 // binary returns the dirvana to call, as one command word of the target shell
@@ -211,6 +232,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 		parts = append(parts, "\n# Environment Variables")
 		for _, key := range sortedKeys(staticEnv) {
 			parts = append(parts, exportLine(g.Shell, key, staticEnv[key]))
+			parts = append(parts, g.recordGiven(key)...)
 		}
 	}
 
@@ -228,12 +250,14 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 				parts = append(parts, fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)", key, shellCmd))
 			} else {
 				// Bash/Zsh syntax: export VAR="$(command)". A trailing comment
-				// would swallow the closing parenthesis.
-				if strings.Contains(shellCmd, "#") {
+				// would swallow the closing parenthesis, and so would the
+				// last line of a here-document.
+				if strings.ContainsAny(shellCmd, "#\n") {
 					shellCmd += "\n"
 				}
 				parts = append(parts, fmt.Sprintf("export %s=\"$(%s)\"", key, shellCmd))
 			}
+			parts = append(parts, g.recordGiven(key)...)
 		}
 	}
 

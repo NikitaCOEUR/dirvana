@@ -1303,3 +1303,40 @@ func TestMerge_ChildReplacesAcrossKinds(t *testing.T) {
 	assert.Equal(t, child.Aliases, merged.Aliases)
 	assert.Equal(t, child.Functions, merged.Functions)
 }
+
+func TestLoad_UnreadableWhenKeyInvalidatesTheGuard(t *testing.T) {
+	for name, when := range map[string]string{
+		"misspelled key": "{file: a, comand: b}",
+		"wrong type":     "{file: a, var: 5}",
+		"nested":         "{file: a, all: b}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".dirvana.yml")
+			require.NoError(t, os.WriteFile(path, []byte("aliases:\n  x:\n    command: ls\n    when: "+when+"\n"), 0o600))
+			cfg, err := New().Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, &When{}, cfg.GetAliases()["x"].When)
+		})
+	}
+}
+
+func TestLoad_DropsNamesZshReadsAsGlobs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".dirvana.yml")
+	require.NoError(t, os.WriteFile(path, []byte("aliases: {'a^b': x, '~root': x, 'a~b': x, k.x: x}\n"), 0o600))
+	cfg, err := New().Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{"k.x": "x"}, cfg.Aliases)
+}
+
+func TestMerge_SelfReferencingEnvFollowsTheDefinition(t *testing.T) {
+	load := func(content string) *Config {
+		path := filepath.Join(t.TempDir(), ".dirvana.yml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		cfg, err := New().Load(path)
+		require.NoError(t, err)
+		return cfg
+	}
+	parent := load("env:\n  A: '{{ env \"A\" }}/x'\n  B: '{{ env \"B\" }}/x'\n  ADIR: '{{ .DIRVANA_DIR }}'\n")
+	child := load("env:\n  A: plain\n  C: {sh: 'echo $C'}\n  D: {sh: 'echo $DD'}\n")
+	assert.Equal(t, map[string]bool{"B": true, "C": true}, Merge(parent, child).SelfReferencingEnv())
+}

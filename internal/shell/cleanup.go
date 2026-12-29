@@ -17,6 +17,11 @@ import (
 // already installed.
 const StateVar = "DIRVANA_STATE"
 
+// givenPrefix starts the name of the variable recording the value dirvana
+// gave to one defined from its own value. Only the shell knows that value
+// when it comes from a command, hence a variable rather than the state.
+const givenPrefix = "DIRVANA_GIVEN_"
+
 // State is what dirvana defined in a shell session. Env maps each variable
 // to the value it had before dirvana first set it, nil when it had none.
 type State struct {
@@ -99,6 +104,49 @@ func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
 }
 
+// ResetSelfReferences puts the self-referencing variables of the session
+// back, in this process, to the value they had before dirvana, and returns
+// their names. PATH: {sh: echo "/x:$PATH"} is evaluated on every cd: applied
+// to its own result, it would grow each time. A variable changed since
+// dirvana set it (an activated virtualenv) is left alone, so as not to undo
+// the change.
+func (s State) ResetSelfReferences() []string {
+	var reset []string
+	for _, name := range sortedKeys(s.Env) {
+		given, ok := os.LookupEnv(givenPrefix + name)
+		if !ok || os.Getenv(name) != given {
+			continue
+		}
+		if origin := s.Env[name]; origin != nil {
+			_ = os.Setenv(name, *origin)
+		} else {
+			_ = os.Unsetenv(name)
+		}
+		reset = append(reset, name)
+	}
+	return reset
+}
+
+// GenerateSelfReferenceReset generates the code doing in the session what
+// ResetSelfReferences did here for reset, and dropping the recorded values.
+// It goes before the code defining the variables again.
+func GenerateSelfReferenceReset(prev State, reset []string, shell string) string {
+	var out strings.Builder
+	for _, name := range reset {
+		if origin := prev.Env[name]; origin != nil {
+			out.WriteString(exportLine(shell, name, *origin) + "\n")
+		} else {
+			out.WriteString(unsetLine(shell, name) + "\n")
+		}
+	}
+	for _, name := range sortedKeys(prev.Env) {
+		if _, ok := os.LookupEnv(givenPrefix + name); ok {
+			out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
+		}
+	}
+	return out.String()
+}
+
 // Value is the state as StateVar holds it: a single word of plain
 // characters, which ParseState reads back
 func (s State) Value() string {
@@ -120,8 +168,8 @@ func sortedNames(names []string) []string {
 // next: it removes what prev defined and next does not, gives the variables
 // leaving the session the value they had before dirvana, and records next as
 // the session state, even an empty one: a session without any is taken for
-// one dirvana never recorded. Returns "" when there is nothing to do. shell can be "bash", "zsh" or "fish"; anything else
-// gets bash syntax.
+// one dirvana never recorded. Returns "" when there is nothing to do. shell can
+// be "bash", "zsh" or "fish"; anything else gets bash syntax.
 func GenerateCleanupCode(prev, next State, shell string) string {
 	var lines []string
 	lines = append(lines, generateAliasCleanup(missing(prev.Aliases, next.Aliases), shell)...)

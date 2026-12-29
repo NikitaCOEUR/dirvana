@@ -91,6 +91,9 @@ type Config struct {
 	LocalOnly    bool                   `koanf:"local_only"`
 	IgnoreGlobal bool                   `koanf:"ignore_global"`
 	ConfigDir    string                 // Directory containing the config file (not persisted in YAML)
+	// selfTemplates holds the env variables whose template reads the
+	// variable itself (PATH: '/x:{{ env "PATH" }}'), which expanding it hides
+	selfTemplates map[string]bool
 }
 
 // sprigFuncMap is initialized once and reused across all template expansions.
@@ -188,16 +191,25 @@ func (c *Config) expandFunctionVars(vars map[string]string) {
 
 // expandEnvVars expands template variables in environment variables
 func (c *Config) expandEnvVars(vars map[string]string) {
+	expand := func(key, text string) string {
+		if strings.Contains(text, "{{") && mentions(text, key) {
+			if c.selfTemplates == nil {
+				c.selfTemplates = make(map[string]bool)
+			}
+			c.selfTemplates[key] = true
+		}
+		return expandTemplate(text, vars)
+	}
 	for key, value := range c.Env {
 		switch v := value.(type) {
 		case string:
-			c.Env[key] = expandTemplate(v, vars)
+			c.Env[key] = expand(key, v)
 		case map[string]interface{}:
 			if sh, ok := v["sh"].(string); ok {
-				v["sh"] = expandTemplate(sh, vars)
+				v["sh"] = expand(key, sh)
 			}
 			if val, ok := v["value"].(string); ok {
-				v["value"] = expandTemplate(val, vars)
+				v["value"] = expand(key, val)
 			}
 		}
 	}
@@ -287,6 +299,21 @@ func parseWhenValue(value interface{}) *When {
 func parseWhen(m map[string]interface{}) *When {
 	when := &When{}
 
+	// Dropping what cannot be read - a misspelled key, a value of another
+	// type - would leave a weaker guard than the one written
+	for key, value := range m {
+		var ok bool
+		switch key {
+		case "file", "var", "dir", "command":
+			_, ok = value.(string)
+		case "all", "any":
+			_, ok = value.([]interface{})
+		}
+		if !ok {
+			return &When{}
+		}
+	}
+
 	// Parse atomic conditions
 	if file, ok := m["file"].(string); ok {
 		when.File = file
@@ -359,8 +386,9 @@ var (
 	// envName is what every shell accepts as a variable name
 	envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	// unusableName matches alias and function names that are more than one
-	// literal shell word
-	unusableName = regexp.MustCompile("^-|^$|[\\s\\x00-\\x1f\\x7f\"'`$\\\\;&|<>(){}\\[\\]*?!#=/]")
+	// literal shell word. ~ and ^ are in there for zsh, where they are glob
+	// operators under extendedglob, and for a leading ~, a home directory.
+	unusableName = regexp.MustCompile("^-|^$|[\\s\\x00-\\x1f\\x7f\"'`$\\\\;&|<>(){}\\[\\]*?!#=/~^]")
 )
 
 // dropUnusableNames removes the definitions whose name no shell can hold.
@@ -395,6 +423,28 @@ func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 	}
 
 	return staticVars, shellVars
+}
+
+// SelfReferencingEnv returns the env variables defined from their own value,
+// such as a PATH that puts a directory in front of $PATH
+func (c *Config) SelfReferencingEnv() map[string]bool {
+	names := maps.Clone(c.selfTemplates)
+	if names == nil {
+		names = make(map[string]bool)
+	}
+	_, shellVars := c.GetEnvVars()
+	for name, command := range shellVars {
+		if mentions(command, name) {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+// mentions reports whether text holds name as a whole word
+func mentions(text, name string) bool {
+	return strings.Contains(text, name) &&
+		regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).MatchString(text)
 }
 
 // cachedConfig stores a parsed config with its modification time and hash
@@ -599,6 +649,8 @@ func Merge(parent, child *Config) *Config {
 		Env:          make(map[string]interface{}),
 		LocalOnly:    child.LocalOnly,
 		IgnoreGlobal: child.IgnoreGlobal,
+
+		selfTemplates: make(map[string]bool),
 	}
 
 	// Parent first, child overrides
@@ -614,6 +666,15 @@ func Merge(parent, child *Config) *Config {
 	maps.Copy(merged.Aliases, child.Aliases)
 	maps.Copy(merged.Functions, child.Functions)
 	maps.Copy(merged.Env, child.Env)
+	for name := range merged.Env {
+		definer := parent
+		if _, ok := child.Env[name]; ok {
+			definer = child
+		}
+		if definer.selfTemplates[name] {
+			merged.selfTemplates[name] = true
+		}
+	}
 
 	return merged
 }

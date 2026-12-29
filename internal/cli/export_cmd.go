@@ -118,6 +118,9 @@ func Export(params ExportParams) error {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
 
+	// Before any config is loaded: templates read the environment
+	selfReset := shell.GenerateSelfReferenceReset(prevState, prevState.ResetSelfReferences(), targetShell)
+
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")
 
@@ -138,7 +141,7 @@ func Export(params ExportParams) error {
 	}
 	if mergedConfig == nil {
 		// Nothing applies here: undo whatever the session still has
-		fmt.Print(shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		fmt.Print(selfReset + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
 		return nil
 	}
 	timer.Mark("load_configs")
@@ -185,12 +188,13 @@ func Export(params ExportParams) error {
 		comps.shell.WithShell(targetShell)
 	}
 	comps.shell.WithBinary(shell.BinaryPath())
+	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv())
 
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
 	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv))
-	shellCode := shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+	shellCode := selfReset + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
 	timer.Mark("generate_shell")
 
