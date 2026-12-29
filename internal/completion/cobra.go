@@ -166,7 +166,12 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	// candidates that extend the word
 	dir, prefix := "", ""
 	if len(args) > 0 {
-		dir, prefix = filepath.Split(args[len(args)-1])
+		word := args[len(args)-1]
+		if strings.HasPrefix(word, "-") {
+			// --filename=dir/f: only the value is a path
+			_, word, _ = strings.Cut(word, "=")
+		}
+		dir, prefix = filepath.Split(word)
 	}
 	searchDir := dir
 	if searchDir == "" {

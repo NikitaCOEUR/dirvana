@@ -159,3 +159,16 @@ printf '%s\n' "${COMPREPLY[@]}"`
 	assert.Contains(t, string(out), "get")
 	assert.Contains(t, string(out), "describe")
 }
+
+func TestBash_FlagValueIsNotInsertedTwice(t *testing.T) {
+	// readline splits at = too: only the value is replaced
+	assert.Equal(t, []string{"json"}, bashComplete(t, []string{"k", "--output", "=", "js"}, "--output=json"))
+	assert.Equal(t, []string{"json", "jsonpath"},
+		bashComplete(t, []string{"k", "--output", "=", "js"}, "--output=json", "--output=jsonpath"))
+	// Without suggestions, the value is completed as a file name
+	assert.Equal(t, []string{"zsh_function.tmpl"}, bashComplete(t, []string{"k", "--file", "=", "zsh_f"}))
+}
+
+func TestZsh_FlagValueIsCompletedInPlace(t *testing.T) {
+	assert.Equal(t, "--output=json", zshComplete(t, "k --output=js", "--output=json"))
+}

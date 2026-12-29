@@ -336,3 +336,24 @@ func TestEngine_HasCachedDetection(t *testing.T) {
 	// Now should have cached detection
 	assert.True(t, engine.HasCachedDetection("testTool"))
 }
+
+func TestEngine_Filter_FlagValue(t *testing.T) {
+	engine := NewEngine(t.TempDir())
+	values := []Suggestion{{Value: "json", Description: "JSON"}, {Value: "yaml"}, {Value: "--help"}}
+
+	assert.Equal(t, []Suggestion{{Value: "--output=json", Description: "JSON"}}, engine.Filter(values, "--output=js"))
+	assert.Equal(t, []Suggestion{{Value: "--output=json", Description: "JSON"}, {Value: "--output=yaml"}},
+		engine.Filter(values, "--output="))
+	// A tool answering with whole words is matched as is
+	whole := []Suggestion{{Value: "--output=json"}, {Value: "yaml"}}
+	assert.Equal(t, whole[:1], engine.Filter(whole, "--output="))
+	assert.Empty(t, engine.Filter(values, "name=js"))
+}
+
+func TestListPathCandidates_FlagValue(t *testing.T) {
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("app.yml", nil, 0o600))
+	keep := func(os.DirEntry) bool { return true }
+	assert.Equal(t, []Suggestion{{Value: "app.yml"}}, listPathCandidates([]string{"--file=ap"}, keep))
+	assert.Equal(t, []Suggestion{{Value: "./app.yml"}}, listPathCandidates([]string{"--file=./ap"}, keep))
+}
