@@ -103,7 +103,9 @@ func (s *ScriptCompleter) Complete(ctx context.Context, tool string, args []stri
 		return nil, err
 	}
 
-	return parseScriptOutput(output), nil
+	suggestions := parseScriptOutput(output)
+	sortSuggestions(suggestions)
+	return suggestions, nil
 }
 
 // ensureScriptAvailable finds or downloads the completion script for a tool

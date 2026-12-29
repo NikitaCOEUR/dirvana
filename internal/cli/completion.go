@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/completion"
@@ -185,17 +184,13 @@ func Completion(params CompletionParams) error {
 		Str("source", result.Source).
 		Msg("Got completions")
 
-	// Filter and sort suggestions
+	// Filter suggestions, keeping the order the completer gave them
 	filtered := engine.Filter(result.Suggestions, currentWord)
 
 	log.Debug().
 		Int("filtered_count", len(filtered)).
 		Str("prefix", currentWord).
 		Msg("Filtered completions")
-
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].Value < filtered[j].Value
-	})
 
 	// Output suggestions
 	for _, suggestion := range filtered {

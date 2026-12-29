@@ -33,8 +33,7 @@ func (e *EnvCompleter) Supports(ctx context.Context, tool string, _ []string) bo
 	}
 
 	// Check if output looks like suggestions (list of simple words).
-	// Deliberately stricter than validateSimpleOutput: tools that ignore
-	// COMP_LINE print their usage/help text, so a single help-like line
+	// Deliberately strict: tools that ignore COMP_LINE print their usage/help text, so a single help-like line
 	// must disqualify the tool entirely.
 	lines := strings.Split(string(output), "\n")
 	validLines := 0
@@ -86,5 +85,7 @@ func (e *EnvCompleter) Complete(ctx context.Context, tool string, args []string)
 	}
 
 	// One suggestion per line, no descriptions
-	return parseCompletionOutput(output, false), nil
+	suggestions := parseCompletionOutput(output, false)
+	sortSuggestions(suggestions)
+	return suggestions, nil
 }

@@ -113,30 +113,3 @@ func parseCompletionOutput(output []byte, parseDescriptions bool) []Suggestion {
 
 	return suggestions
 }
-
-// validateSimpleOutput checks if output looks like suggestions (not help text)
-// Returns true if the output appears to be a valid list of suggestions
-func validateSimpleOutput(output []byte, minLines int) bool {
-	if len(output) == 0 {
-		return false
-	}
-
-	lines := strings.Split(string(output), "\n")
-	validLines := 0
-
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		// Valid suggestion: single word without spaces or special chars
-		// (allow hyphens and underscores for command names)
-		words := strings.Fields(line)
-		if len(words) == 1 {
-			validLines++
-		}
-	}
-
-	return validLines >= minLines
-}

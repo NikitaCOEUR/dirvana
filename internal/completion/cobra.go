@@ -91,6 +91,9 @@ func (c *CobraCompleter) Complete(ctx context.Context, tool string, args []strin
 		return c.completeDirectories(args)
 	}
 
+	if directive&ShellCompDirectiveKeepOrder == 0 {
+		sortSuggestions(suggestions)
+	}
 	return suggestions, nil
 }
 
