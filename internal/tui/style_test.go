@@ -14,8 +14,8 @@ import (
 func withColor(t *testing.T, enabled bool) {
 	t.Helper()
 	previous := ColorEnabled()
-	SetColorEnabled(enabled)
-	t.Cleanup(func() { SetColorEnabled(previous) })
+	colorEnabled = enabled
+	t.Cleanup(func() { colorEnabled = previous })
 }
 
 func TestStyle_Render(t *testing.T) {

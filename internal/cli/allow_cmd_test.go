@@ -20,7 +20,7 @@ const testPathConst = "/test/path"
 func TestAllow(t *testing.T) {
 	env := newTestEnv(t)
 
-	require.NoError(t, Allow(env.AuthPath, testPathConst))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: testPathConst}))
 
 	authMgr, err := auth.New(env.AuthPath)
 	require.NoError(t, err)
@@ -33,7 +33,7 @@ func TestAllow_EmptyPath(t *testing.T) {
 	env := newTestEnv(t)
 
 	// The auth layer stores whatever it is given, empty path included
-	require.NoError(t, Allow(env.AuthPath, ""))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: ""}))
 }
 
 func TestAllow_InvalidAuthPath(t *testing.T) {
@@ -43,16 +43,16 @@ func TestAllow_InvalidAuthPath(t *testing.T) {
 	blocker := filepath.Join(env.Root, "not-a-dir")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
 
-	err := Allow(filepath.Join(blocker, "auth.json"), testPathConst)
+	err := Allow(AllowParams{AuthPath: filepath.Join(blocker, "auth.json"), PathToAllow: testPathConst})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to initialize auth")
 }
 
 func TestRevoke(t *testing.T) {
 	env := newTestEnv(t)
-	require.NoError(t, Allow(env.AuthPath, testPathConst))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: testPathConst}))
 
-	require.NoError(t, Revoke(env.AuthPath, testPathConst))
+	require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: testPathConst}))
 
 	authMgr, err := auth.New(env.AuthPath)
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestRevoke_NotAuthorized(t *testing.T) {
 	env := newTestEnv(t)
 
 	// Revoking what was never authorized is a no-op, not an error
-	require.NoError(t, Revoke(env.AuthPath, testPathConst))
+	require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: testPathConst}))
 }
 
 func TestRevoke_InvalidAuthPath(t *testing.T) {
@@ -74,15 +74,15 @@ func TestRevoke_InvalidAuthPath(t *testing.T) {
 	blocker := filepath.Join(env.Root, "not-a-dir")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
 
-	err := Revoke(filepath.Join(blocker, "auth.json"), testPathConst)
+	err := Revoke(RevokeParams{AuthPath: filepath.Join(blocker, "auth.json"), PathToRevoke: testPathConst})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to initialize auth")
 }
 
 func TestList_ShowsAuthorizedPaths(t *testing.T) {
 	env := newTestEnv(t)
-	require.NoError(t, Allow(env.AuthPath, "/test/path1"))
-	require.NoError(t, Allow(env.AuthPath, "/test/path2"))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: "/test/path1"}))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: "/test/path2"}))
 
 	out := captureStdout(t, func() {
 		require.NoError(t, List(env.AuthPath))
@@ -98,7 +98,7 @@ func TestAllowWithParams_AlreadyAuthorizedIsIdempotent(t *testing.T) {
 	env.allow(t)
 
 	out := captureStdout(t, func() {
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:    env.AuthPath,
 			PathToAllow: env.Dir,
 			LogLevel:    "error",
@@ -117,7 +117,7 @@ func TestAllowWithParams_AlreadyAuthorizedSettlesShellCommands(t *testing.T) {
 
 	// What the message after a declined prompt tells the user to run
 	out := captureStdout(t, func() {
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -146,7 +146,7 @@ func TestAllowWithParams_InvalidatesCache(t *testing.T) {
 	}))
 
 	out := captureStdout(t, func() {
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:    env.AuthPath,
 			PathToAllow: env.Dir,
 			CachePath:   env.CachePath,
@@ -167,7 +167,7 @@ func TestAllowWithParams_InvalidConfigFailsShellApproval(t *testing.T) {
 	env := newTestEnv(t)
 	env.writeConfig(t, "aliases:\n  ll: [unclosed\n")
 
-	err := AllowWithParams(AllowParams{
+	err := Allow(AllowParams{
 		AuthPath:    env.AuthPath,
 		PathToAllow: env.Dir,
 		LogLevel:    "error",
@@ -200,7 +200,7 @@ func TestAllowWithParams_ReadOnlyAuthDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(authDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(authDir, 0o755) })
 
-	err = AllowWithParams(AllowParams{
+	err = Allow(AllowParams{
 		AuthPath:    authPath,
 		PathToAllow: env.Dir,
 		LogLevel:    "error",
@@ -227,7 +227,7 @@ func TestRevokeWithParams_InvalidatesCacheOfSubdirectories(t *testing.T) {
 	}
 
 	out := captureStdout(t, func() {
-		require.NoError(t, RevokeWithParams(RevokeParams{
+		require.NoError(t, Revoke(RevokeParams{
 			AuthPath:     env.AuthPath,
 			PathToRevoke: env.Dir,
 			CachePath:    env.CachePath,
@@ -262,7 +262,7 @@ func TestRevokeWithParams_ReadOnlyAuthDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(authDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(authDir, 0o755) })
 
-	err = RevokeWithParams(RevokeParams{
+	err = Revoke(RevokeParams{
 		AuthPath:     authPath,
 		PathToRevoke: env.Dir,
 		LogLevel:     "error",

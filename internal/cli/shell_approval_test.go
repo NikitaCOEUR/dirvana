@@ -102,7 +102,7 @@ func TestAllowWithParams_AutoApproveShell_AllConfigFormats(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(env.Dir, filename), []byte(content), 0o644))
 
 			out := captureStdout(t, func() {
-				require.NoError(t, AllowWithParams(AllowParams{
+				require.NoError(t, Allow(AllowParams{
 					AuthPath:         env.AuthPath,
 					PathToAllow:      env.Dir,
 					AutoApproveShell: true,
@@ -124,7 +124,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, "env:\n  CURRENT_USER:\n    sh: whoami\n  CURRENT_DIR:\n    sh: pwd\n")
 
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -147,7 +147,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		env.writeConfig(t, "env:\n  STATIC_VAR: \"value\"\n")
 
 		out := captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath:         env.AuthPath,
 				PathToAllow:      env.Dir,
 				AutoApproveShell: true,
@@ -166,7 +166,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 	t.Run("nothing to approve without config", func(t *testing.T) {
 		env := newTestEnv(t)
 
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -186,7 +186,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		answerPrompt(t, "n")
 
 		out := captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath:    env.AuthPath,
 				PathToAllow: env.Dir,
 				LogLevel:    "error",
@@ -294,7 +294,7 @@ func TestHandleShellApproval(t *testing.T) {
 	t.Run("already approved asks nothing", func(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, "env:\n  CURRENT_USER:\n    sh: whoami\n")
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -365,7 +365,7 @@ func TestExport_ShellConsentFollowsTheConfigIntoSubdirectories(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, evil)
 		captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
 			}))
 		})
@@ -383,7 +383,7 @@ func TestExport_ShellConsentFollowsTheConfigIntoSubdirectories(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, evil)
 		captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
 			}))
 		})

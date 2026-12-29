@@ -88,29 +88,29 @@ func TestInstallHook_NewInstallation(t *testing.T) {
 	assert.Contains(t, content, hookPath)
 }
 
-func TestIsHookInstalled(t *testing.T) {
+func TestInspectHook_Installed(t *testing.T) {
 	tmpDir := t.TempDir()
 	rcFile := filepath.Join(tmpDir, ".bashrc")
 
 	t.Setenv("HOME", tmpDir)
 
 	// Test when file doesn't exist
-	installed, err := IsHookInstalled("bash")
+	state, err := InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 
 	// Test when file exists without hook
 	require.NoError(t, os.WriteFile(rcFile, []byte("# My bashrc\n"), 0o644))
-	installed, err = IsHookInstalled("bash")
+	state, err = InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 
 	// Test after a real installation
 	_, err = InstallHook("bash")
 	require.NoError(t, err)
-	installed, err = IsHookInstalled("bash")
+	state, err = InspectHook("bash")
 	require.NoError(t, err)
-	assert.True(t, installed)
+	assert.True(t, state.Installed)
 }
 
 func TestInstallHook_PreservesExistingContent(t *testing.T) {
@@ -154,9 +154,9 @@ func TestGetRCFilePath_UnsupportedShell(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported shell")
 }
 
-func TestIsHookInstalled_Errors(t *testing.T) {
+func TestInspectHook_Installed_Errors(t *testing.T) {
 	// Test with unsupported shell
-	_, err := IsHookInstalled("ksh")
+	_, err := InspectHook("ksh")
 	assert.Error(t, err)
 }
 
@@ -217,9 +217,9 @@ func TestUninstallHook(t *testing.T) {
 	assert.NotContains(t, string(data), "dirvana")
 	assert.Contains(t, string(data), "Some other content")
 
-	installed, err := IsHookInstalled("bash")
+	state, err := InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 }
 
 func TestUninstallHook_NotInstalled(t *testing.T) {

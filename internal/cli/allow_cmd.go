@@ -26,17 +26,8 @@ type AllowParams struct {
 	AutoApproveShell bool
 }
 
-// Allow authorizes a directory for Dirvana execution
-func Allow(authPath, pathToAllow string) error {
-	return AllowWithParams(AllowParams{
-		AuthPath:    authPath,
-		PathToAllow: pathToAllow,
-		LogLevel:    "warn",
-	})
-}
-
-// AllowWithParams authorizes a directory and optionally loads the environment
-func AllowWithParams(params AllowParams) error {
+// Allow authorizes a directory and optionally loads the environment
+func Allow(params AllowParams) error {
 	log := logger.New(params.LogLevel, os.Stderr)
 
 	authMgr, err := auth.New(params.AuthPath)
@@ -160,17 +151,8 @@ type RevokeParams struct {
 	LogLevel     string
 }
 
-// Revoke removes authorization for a directory
-func Revoke(authPath, pathToRevoke string) error {
-	return RevokeWithParams(RevokeParams{
-		AuthPath:     authPath,
-		PathToRevoke: pathToRevoke,
-		LogLevel:     "warn",
-	})
-}
-
-// RevokeWithParams removes authorization and optionally unloads the environment
-func RevokeWithParams(params RevokeParams) error {
+// Revoke removes authorization and optionally unloads the environment
+func Revoke(params RevokeParams) error {
 	currentDir, _ := os.Getwd()
 
 	authMgr, err := auth.New(params.AuthPath)

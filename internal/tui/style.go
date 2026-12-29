@@ -65,10 +65,6 @@ var colorEnabled = resolveColor()
 // ColorEnabled reports whether escape sequences should be emitted at all.
 func ColorEnabled() bool { return colorEnabled }
 
-// SetColorEnabled forces the answer, for tests and for callers that know
-// better than the environment.
-func SetColorEnabled(enabled bool) { colorEnabled = enabled }
-
 func resolveColor() bool { return ColorEnabledFor(os.Stdout) }
 
 // ColorEnabledFor follows the conventions every terminal program is expected

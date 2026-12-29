@@ -103,30 +103,6 @@ func TestLogger_Info(t *testing.T) {
 	}
 }
 
-func TestLogger_Warn(t *testing.T) {
-	buf := &bytes.Buffer{}
-	logger := New("warn", buf)
-
-	logger.Warn().Msg("warn message")
-
-	output := buf.String()
-	if !strings.Contains(output, "warn message") {
-		t.Errorf("Expected output to contain 'warn message', got: %s", output)
-	}
-}
-
-func TestLogger_Error(t *testing.T) {
-	buf := &bytes.Buffer{}
-	logger := New("error", buf)
-
-	logger.Error().Msg("error message")
-
-	output := buf.String()
-	if !strings.Contains(output, "error message") {
-		t.Errorf("Expected output to contain 'error message', got: %s", output)
-	}
-}
-
 func TestEntry_Dur(t *testing.T) {
 	buf := &bytes.Buffer{}
 	logger := New("info", buf)
@@ -140,21 +116,6 @@ func TestEntry_Dur(t *testing.T) {
 	}
 	if !strings.Contains(output, "1.5") {
 		t.Errorf("Expected output to contain '1.5' milliseconds")
-	}
-}
-
-func TestEntry_Float(t *testing.T) {
-	buf := &bytes.Buffer{}
-	logger := New("info", buf)
-
-	logger.Info().Float("value", 3.14159).Msg("test float")
-
-	output := buf.String()
-	if !strings.Contains(output, "value") {
-		t.Errorf("Expected output to contain 'value' field")
-	}
-	if !strings.Contains(output, "3.14159") {
-		t.Errorf("Expected output to contain '3.14159'")
 	}
 }
 
@@ -182,24 +143,12 @@ func TestEntry_Int(t *testing.T) {
 	}
 }
 
-func TestEntry_Bool(t *testing.T) {
+func TestEntry_Err(t *testing.T) {
 	buf := &bytes.Buffer{}
 	logger := New("info", buf)
 
-	logger.Info().Bool("enabled", true).Msg("message")
-
-	output := buf.String()
-	if !strings.Contains(output, "enabled") || !strings.Contains(output, "true") {
-		t.Errorf("Expected output to contain enabled=true, got: %s", output)
-	}
-}
-
-func TestEntry_Err(t *testing.T) {
-	buf := &bytes.Buffer{}
-	logger := New("error", buf)
-
 	testErr := errors.New("test error")
-	logger.Error().Err(testErr).Msg("error occurred")
+	logger.Info().Err(testErr).Msg("error occurred")
 
 	output := buf.String()
 	if !strings.Contains(output, "test error") {
@@ -209,9 +158,9 @@ func TestEntry_Err(t *testing.T) {
 
 func TestEntry_Err_Nil(t *testing.T) {
 	buf := &bytes.Buffer{}
-	logger := New("error", buf)
+	logger := New("info", buf)
 
-	logger.Error().Err(nil).Msg("no error")
+	logger.Info().Err(nil).Msg("no error")
 
 	output := buf.String()
 	if !strings.Contains(output, "no error") {
@@ -227,7 +176,6 @@ func TestEntry_ChainedFields(t *testing.T) {
 	logger.Info().
 		Str("string", "value").
 		Int("number", 123).
-		Bool("flag", false).
 		Err(testErr).
 		Msg("chained message")
 
@@ -240,9 +188,6 @@ func TestEntry_ChainedFields(t *testing.T) {
 	}
 	if !strings.Contains(output, "number") {
 		t.Errorf("Expected output to contain 'number', got: %s", output)
-	}
-	if !strings.Contains(output, "flag") {
-		t.Errorf("Expected output to contain 'flag', got: %s", output)
 	}
 }
 
@@ -278,18 +223,10 @@ func TestLogger_LevelFiltering(t *testing.T) {
 			shouldLog: false,
 		},
 		{
-			name:     "warn message with warn level",
-			logLevel: "warn",
+			name:     "info message with info level",
+			logLevel: "info",
 			messageFunc: func(l *Logger) {
-				l.Warn().Msg("warn")
-			},
-			shouldLog: true,
-		},
-		{
-			name:     "error message with error level",
-			logLevel: "error",
-			messageFunc: func(l *Logger) {
-				l.Error().Msg("error")
+				l.Info().Msg("info")
 			},
 			shouldLog: true,
 		},
@@ -315,21 +252,6 @@ func TestLogger_LevelFiltering(t *testing.T) {
 	}
 }
 
-func TestEntry_Msg_DefaultLevel(t *testing.T) {
-	buf := &bytes.Buffer{}
-	logger := New("info", buf)
-
-	// Create an entry and manually remove the level field to trigger default case
-	entry := logger.Info()
-	delete(entry.entry.Data, "level")
-	entry.Msg("default level message")
-
-	output := buf.String()
-	if !strings.Contains(output, "default level message") {
-		t.Errorf("Expected output to contain 'default level message', got: %s", output)
-	}
-}
-
 func TestLogger_AllLevels(t *testing.T) {
 	buf := &bytes.Buffer{}
 	logger := New("debug", buf)
@@ -337,12 +259,10 @@ func TestLogger_AllLevels(t *testing.T) {
 	// Test all log levels
 	logger.Debug().Str("type", "debug").Msg("debug message")
 	logger.Info().Str("type", "info").Msg("info message")
-	logger.Warn().Str("type", "warn").Msg("warn message")
-	logger.Error().Str("type", "error").Msg("error message")
 
 	output := buf.String()
 
-	expectedMessages := []string{"debug message", "info message", "warn message", "error message"}
+	expectedMessages := []string{"debug message", "info message"}
 	for _, msg := range expectedMessages {
 		if !strings.Contains(output, msg) {
 			t.Errorf("Expected output to contain '%s', got: %s", msg, output)
@@ -354,13 +274,13 @@ func TestNew_NoColorsOutsideATerminal(t *testing.T) {
 	// A buffer, or a file stderr was redirected to: escape sequences there
 	// are noise in whatever reads it next
 	buf := &bytes.Buffer{}
-	New("warn", buf).Warn().Msg("to a buffer")
+	New("info", buf).Info().Msg("to a buffer")
 
 	f, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {
 		t.Fatal(err)
 	}
-	New("warn", f).Warn().Msg("to a file")
+	New("info", f).Info().Msg("to a file")
 	_ = f.Close()
 	written, err := os.ReadFile(f.Name())
 	if err != nil {

@@ -23,7 +23,7 @@ func newAllowCmd(paths appPaths) *cli.Command {
 				return err
 			}
 
-			return dircli.AllowWithParams(dircli.AllowParams{
+			return dircli.Allow(dircli.AllowParams{
 				AuthPath:         paths.auth,
 				PathToAllow:      pathToAllow,
 				CachePath:        paths.cache,
@@ -44,7 +44,7 @@ func newRevokeCmd(paths appPaths) *cli.Command {
 				return err
 			}
 
-			return dircli.RevokeWithParams(dircli.RevokeParams{
+			return dircli.Revoke(dircli.RevokeParams{
 				AuthPath:     paths.auth,
 				PathToRevoke: pathToRevoke,
 				CachePath:    paths.cache,
