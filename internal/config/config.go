@@ -6,9 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -253,10 +256,8 @@ func (c *Config) GetAliases() map[string]AliasConfig {
 			}
 
 			// Parse 'when' conditions
-			if whenData, exists := v["when"]; exists {
-				if whenMap, ok := whenData.(map[string]interface{}); ok {
-					alias.When = parseWhen(whenMap)
-				}
+			if whenData := v["when"]; whenData != nil {
+				alias.When = parseWhenValue(whenData)
 			}
 
 			// Parse 'else' fallback command
@@ -269,6 +270,17 @@ func (c *Config) GetAliases() map[string]AliasConfig {
 	}
 
 	return result
+}
+
+// parseWhenValue parses a when condition of any shape. One that is not a map
+// gives an empty When, which condition.Parse refuses: a guard that cannot be
+// read must stop the command, not let it through unguarded.
+func parseWhenValue(value interface{}) *When {
+	m, ok := value.(map[string]interface{})
+	if !ok {
+		return &When{}
+	}
+	return parseWhen(m)
 }
 
 // parseWhen recursively parses a when condition map into a When struct
@@ -292,18 +304,14 @@ func parseWhen(m map[string]interface{}) *When {
 	// Parse composite conditions (all)
 	if allData, ok := m["all"].([]interface{}); ok {
 		for _, item := range allData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				when.All = append(when.All, *parseWhen(itemMap))
-			}
+			when.All = append(when.All, *parseWhenValue(item))
 		}
 	}
 
 	// Parse composite conditions (any)
 	if anyData, ok := m["any"].([]interface{}); ok {
 		for _, item := range anyData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				when.Any = append(when.Any, *parseWhen(itemMap))
-			}
+			when.Any = append(when.Any, *parseWhenValue(item))
 		}
 	}
 
@@ -347,6 +355,25 @@ func (c *Config) normalizeEnvScalars(jsonNumbers bool) {
 	}
 }
 
+var (
+	// envName is what every shell accepts as a variable name
+	envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// unusableName matches alias and function names that are more than one
+	// literal shell word
+	unusableName = regexp.MustCompile("^-|^$|[\\s\\x00-\\x1f\\x7f\"'`$\\\\;&|<>(){}\\[\\]*?!#=/]")
+)
+
+// dropUnusableNames removes the definitions whose name no shell can hold.
+// Names are written bare into the generated code, where such a one would be
+// read as code: at best a syntax error that loses every other definition, at
+// worst a command run on cd without the approval sh: values need. 'dirvana
+// validate' reports them through the schema.
+func (c *Config) dropUnusableNames() {
+	maps.DeleteFunc(c.Aliases, func(name string, _ interface{}) bool { return unusableName.MatchString(name) })
+	maps.DeleteFunc(c.Functions, func(name, _ string) bool { return unusableName.MatchString(name) })
+	maps.DeleteFunc(c.Env, func(name string, _ interface{}) bool { return !envName.MatchString(name) })
+}
+
 // GetEnvVars returns a map of environment variable names to their resolved values or shell commands
 func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
 	staticVars := make(map[string]string)
@@ -376,6 +403,17 @@ type cachedConfig struct {
 	modTime time.Time
 	size    int64
 	hash    string
+}
+
+// describes reports whether the entry was made from the file as info shows it
+func (c *cachedConfig) describes(info os.FileInfo) bool {
+	return info.ModTime().Equal(c.modTime) && info.Size() == c.size
+}
+
+// hashContent returns the hex SHA-256 of a config file's content
+func hashContent(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
 }
 
 // Loader handles loading and parsing configuration files
@@ -432,15 +470,11 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// cached.config may be nil when Hash() populated the entry before any
 	// Load() — a hash-only entry must not short-circuit parsing.
 	l.mu.RLock()
-	if cached, exists := l.parsedCache[path]; exists && cached.config != nil {
-		// Verify file hasn't been modified (check both modtime and size)
-		if !fileInfo.ModTime().After(cached.modTime) && fileInfo.Size() == cached.size {
-			// Cache is still valid
-			l.mu.RUnlock()
-			return cached.config, nil
-		}
-	}
+	cached := l.parsedCache[path]
 	l.mu.RUnlock()
+	if cached != nil && cached.config != nil && cached.describes(fileInfo) {
+		return cached.config, nil
+	}
 
 	// File was modified or not cached, need to load it
 	// Read file once for both parsing and hashing
@@ -448,10 +482,6 @@ func (l *Loader) Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
-
-	// Compute hash from already-read data
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
 
 	// Create a new koanf instance for isolated loading
 	k := koanf.New(".")
@@ -479,9 +509,10 @@ func (l *Loader) Load(path string) (*Config, error) {
 
 	if format == "YAML" {
 		cfg.keepYAMLEnvLiterals(data)
-	} else {
-		cfg.normalizeEnvScalars(format == "JSON")
 	}
+	// In YAML, what is left is a scalar behind an anchor or an alias
+	cfg.normalizeEnvScalars(format == "JSON")
+	cfg.dropUnusableNames()
 
 	// Store the config directory for template expansion
 	cfg.ConfigDir = filepath.Dir(path)
@@ -495,7 +526,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 		config:  cfg,
 		modTime: fileInfo.ModTime(),
 		size:    fileInfo.Size(),
-		hash:    hashStr,
+		hash:    hashContent(data),
 	}
 	l.mu.Unlock()
 
@@ -527,15 +558,11 @@ func (l *Loader) Hash(path string) (string, error) {
 
 	// Check cache with read lock
 	l.mu.RLock()
-	if cached, exists := l.parsedCache[path]; exists {
-		if !fileInfo.ModTime().After(cached.modTime) && fileInfo.Size() == cached.size && cached.hash != "" {
-			// Hash is cached and file hasn't changed
-			hashStr := cached.hash
-			l.mu.RUnlock()
-			return hashStr, nil
-		}
-	}
+	cached := l.parsedCache[path]
 	l.mu.RUnlock()
+	if cached != nil && cached.describes(fileInfo) {
+		return cached.hash, nil
+	}
 
 	// Compute hash
 	data, err := os.ReadFile(path)
@@ -543,8 +570,7 @@ func (l *Loader) Hash(path string) (string, error) {
 		return "", err
 	}
 
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
+	hashStr := hashContent(data)
 
 	// Any entry here is missing or describes an older file, so its config
 	// is stale too: replace it whole, and Load will reparse.
@@ -563,6 +589,9 @@ func (l *Loader) Hash(path string) (string, error) {
 // local_only is not applied here: it drops the parent directories' configs,
 // which LoadHierarchyWithAuth leaves out of the chain, while the global
 // config is governed by ignore_global alone.
+//
+// Aliases and functions share one namespace, the shell's: a child defining an
+// alias replaces the parent's function of that name, and the other way round.
 func Merge(parent, child *Config) *Config {
 	merged := &Config{
 		Aliases:      make(map[string]interface{}),
@@ -572,29 +601,19 @@ func Merge(parent, child *Config) *Config {
 		IgnoreGlobal: child.IgnoreGlobal,
 	}
 
-	// Merge aliases (parent first, child overrides)
-	for k, v := range parent.Aliases {
-		merged.Aliases[k] = v
+	// Parent first, child overrides
+	maps.Copy(merged.Aliases, parent.Aliases)
+	maps.Copy(merged.Functions, parent.Functions)
+	maps.Copy(merged.Env, parent.Env)
+	for name := range child.Aliases {
+		delete(merged.Functions, name)
 	}
-	for k, v := range child.Aliases {
-		merged.Aliases[k] = v
+	for name := range child.Functions {
+		delete(merged.Aliases, name)
 	}
-
-	// Merge functions
-	for k, v := range parent.Functions {
-		merged.Functions[k] = v
-	}
-	for k, v := range child.Functions {
-		merged.Functions[k] = v
-	}
-
-	// Merge env vars (interface{} type)
-	for k, v := range parent.Env {
-		merged.Env[k] = v
-	}
-	for k, v := range child.Env {
-		merged.Env[k] = v
-	}
+	maps.Copy(merged.Aliases, child.Aliases)
+	maps.Copy(merged.Functions, child.Functions)
+	maps.Copy(merged.Env, child.Env)
 
 	return merged
 }
@@ -655,9 +674,7 @@ func FindConfigFiles(startDir string) []string {
 	}
 
 	// Reverse to get root-to-leaf order
-	for i, j := 0, len(configs)-1; i < j; i, j = i+1, j-1 {
-		configs[i], configs[j] = configs[j], configs[i]
-	}
+	slices.Reverse(configs)
 
 	return configs
 }

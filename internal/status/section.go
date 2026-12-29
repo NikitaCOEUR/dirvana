@@ -10,6 +10,7 @@ import (
 
 	"github.com/NikitaCOEUR/dirvana/internal/setup"
 	shellpkg "github.com/NikitaCOEUR/dirvana/internal/shell"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // Tone qualifies a piece of text so every renderer colours it the same way.
@@ -76,7 +77,7 @@ type Section struct {
 func BuildHeader(data *Data) Header {
 	h := Header{
 		Version: data.Version,
-		Dir:     shorten(data.CurrentDir),
+		Dir:     tui.Escape(shorten(data.CurrentDir)),
 	}
 
 	switch {
@@ -124,9 +125,15 @@ func BuildSections(data *Data) []Section {
 
 	kept := make([]Section, 0, len(sections))
 	for _, s := range sections {
-		if len(s.Rows) > 0 {
-			kept = append(kept, s)
+		if len(s.Rows) == 0 {
+			continue
 		}
+		// A row is one line of plain text, whatever the config holds
+		for i := range s.Rows {
+			row := &s.Rows[i]
+			row.Key, row.Value, row.Note = tui.Escape(row.Key), tui.Escape(row.Value), tui.Escape(row.Note)
+		}
+		kept = append(kept, s)
 	}
 	return kept
 }
@@ -210,10 +217,8 @@ func installHookAction(shellName, label string) *Action {
 }
 
 func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
+	line, _, _ := strings.Cut(s, "\n")
+	return line
 }
 
 func configSection(data *Data) Section {
@@ -245,18 +250,13 @@ func configSection(data *Data) Section {
 		return s
 	}
 
+	s.Summary = countLabel(len(s.Rows), "file")
 	if data.HasAnyConfig && !data.Authorized {
 		s.Rows = append(s.Rows, Row{
 			Value:  fmt.Sprintf("run 'dirvana allow %s' to load them", shorten(data.CurrentDir)),
 			Tone:   ToneWarn,
 			Detail: true,
 		})
-	}
-
-	s.Summary = countLabel(len(s.Rows), "file")
-	if data.HasAnyConfig && !data.Authorized {
-		// The hint row is not a file
-		s.Summary = countLabel(len(s.Rows)-1, "file")
 	}
 	return s
 }

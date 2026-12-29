@@ -93,7 +93,7 @@ func TestClean_Hierarchy(t *testing.T) {
 
 func TestClean_InvalidCachePath(t *testing.T) {
 	params := CleanParams{
-		CachePath: "/invalid/path/that/does/not/exist/cache.json",
+		CachePath: filepath.Join(unusableDir(t), "cache.json"),
 		LogLevel:  "error",
 		All:       true,
 	}
@@ -122,4 +122,13 @@ func TestClean_AllWithUnreadableCache(t *testing.T) {
 	captureStdout(t, func() {
 		require.NoError(t, Clean(CleanParams{CachePath: env.CachePath, LogLevel: "error", All: true}))
 	})
+}
+
+// unusableDir returns a path no directory can be created at, root included:
+// it is below a regular file
+func unusableDir(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	return filepath.Join(file, "dir")
 }

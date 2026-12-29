@@ -48,10 +48,11 @@ func resolveCompletionCommand(aliasName, currentDir, cachePath, authPath string,
 		return "", "", fmt.Errorf("not a dirvana-managed alias")
 	}
 
-	// Check if there's a completion override
-	completionCmd = command
-	if override, ok := dctx.CompletionMap()[aliasName]; ok {
-		completionCmd = override
+	// The completion override, or the command itself when there is none.
+	// Functions are never in the map, nor are aliases with completion: false.
+	completionCmd, found = dctx.CompletionMap()[aliasName]
+	if !found && !strings.HasPrefix(command, core.FunctionPrefix) {
+		return "", "", fmt.Errorf("completion disabled")
 	}
 
 	log.Debug().

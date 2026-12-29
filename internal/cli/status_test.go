@@ -319,7 +319,7 @@ func TestStatus_WithAdvancedAliases(t *testing.T) {
 
 func TestStatus_InvalidCachePath(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := "/invalid/path/that/does/not/exist/cache.json"
+	cachePath := filepath.Join(unusableDir(t), "cache.json")
 	authPath := filepath.Join(tmpDir, "auth.json")
 
 	originalWd, err := os.Getwd()
@@ -342,7 +342,7 @@ func TestStatus_InvalidCachePath(t *testing.T) {
 func TestStatus_InvalidAuthPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	cachePath := filepath.Join(tmpDir, "cache.json")
-	authPath := "/invalid/path/that/does/not/exist/auth.json"
+	authPath := filepath.Join(unusableDir(t), "auth.json")
 
 	originalWd, err := os.Getwd()
 	require.NoError(t, err)

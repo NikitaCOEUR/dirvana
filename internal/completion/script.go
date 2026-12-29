@@ -27,6 +27,13 @@ func NewScriptCompleter(cacheDir string) *ScriptCompleter {
 
 // completionScriptPaths returns possible locations for bash completion scripts
 func (s *ScriptCompleter) completionScriptPaths(tool string) []string {
+	// Scripts are filed under a command name. Joined as is, a path such as
+	// ../../../../bin/deploy would leave these directories, and the file it
+	// reaches would be sourced.
+	if strings.ContainsRune(tool, filepath.Separator) {
+		return nil
+	}
+
 	paths := []string{
 		filepath.Join("/usr/share/bash-completion/completions", tool),
 		filepath.Join("/usr/local/share/bash-completion/completions", tool),

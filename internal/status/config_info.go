@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
@@ -47,56 +48,31 @@ func GetHierarchyInfo(currentDir string, authMgr *auth.Auth) (*HierarchyInfo, er
 		MergedConfig: merged,
 	}
 
-	// Find all config files in the hierarchy
-	allConfigFiles := config.FindConfigFiles(currentDir)
-
 	// Check global config
 	globalPath, err := config.GetGlobalConfigPath()
 	if err == nil {
 		if _, err := os.Stat(globalPath); err == nil {
-			globalLoaded := false
-			// Check if global was actually loaded
-			for _, loaded := range loadedConfigFiles {
-				if loaded == globalPath {
-					globalLoaded = true
-					break
-				}
-			}
-
 			info.GlobalConfig = &GlobalInfo{
 				Path:   globalPath,
 				Exists: true,
-				Loaded: globalLoaded,
+				Loaded: slices.Contains(loadedConfigFiles, globalPath),
 			}
 		}
 	}
 
 	// Process local config files
-	for _, path := range allConfigFiles {
+	for _, path := range config.FindConfigFiles(currentDir) {
 		configDir := filepath.Dir(path)
-
-		// Check if this config was actually loaded
-		loaded := false
-		for _, loadedPath := range loadedConfigFiles {
-			if loadedPath == path {
-				loaded = true
-				break
-			}
-		}
 
 		// Check if this directory is authorized
 		authorized, _ := authMgr.IsAllowed(configDir)
-
-		localOnly := false
-		if merged != nil && merged.LocalOnly && path == allConfigFiles[len(allConfigFiles)-1] {
-			localOnly = true
-		}
+		loaded := slices.Contains(loadedConfigFiles, path)
 
 		info.LocalConfigs = append(info.LocalConfigs, FileInfo{
 			Path:       path,
 			Loaded:     loaded,
 			Authorized: authorized,
-			LocalOnly:  localOnly,
+			LocalOnly:  loaded && loader.IsLocalOnly(configDir),
 		})
 	}
 

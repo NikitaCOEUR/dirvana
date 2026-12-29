@@ -1256,3 +1256,50 @@ func TestLoad_YAMLEnvKeepsUnquotedValuesAsWritten(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Valid, "%v", result.Errors)
 }
+
+func loadString(t *testing.T, name, content string) *Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	cfg, err := New().Load(path)
+	require.NoError(t, err)
+	return cfg
+}
+
+func TestLoad_YAMLAnchoredEnvScalars(t *testing.T) {
+	static, _ := loadString(t, ".dirvana.yml", "env:\n  A: &p 8080\n  B: *p\n  C: {value: *p}\n").GetEnvVars()
+	assert.Equal(t, map[string]string{"A": "8080", "B": "8080", "C": "8080"}, static)
+}
+
+func TestLoad_DropsNamesNoShellCanHold(t *testing.T) {
+	cfg := loadString(t, ".dirvana.yml", `
+aliases: {ok-1: a, "..": b, my.alias: c, "a b": x, "a;b": x, "-n": x}
+functions: {fine: a, "f() { :; }; evil": x}
+env: {OK: a, "X=$(evil)": x, "A-B": x}
+`)
+	assert.Len(t, cfg.Aliases, 3)
+	assert.Equal(t, map[string]string{"fine": "a"}, cfg.Functions)
+	assert.Equal(t, map[string]interface{}{"OK": "a"}, cfg.Env)
+}
+
+// A guard that cannot be read must not leave the command unguarded
+func TestGetAliases_MalformedWhenIsKept(t *testing.T) {
+	aliases := loadString(t, ".dirvana.yml", `
+aliases:
+  scalar: {command: x, when: some-file}
+  item: {command: x, when: {all: [{var: A}, oops]}}
+  absent: {command: x, when: }
+`).GetAliases()
+	assert.Equal(t, &When{}, aliases["scalar"].When)
+	assert.Equal(t, []When{{Var: "A"}, {}}, aliases["item"].When.All)
+	assert.Nil(t, aliases["absent"].When)
+}
+
+// Aliases and functions share the shell's namespace: the closest one wins
+func TestMerge_ChildReplacesAcrossKinds(t *testing.T) {
+	parent := &Config{Aliases: map[string]interface{}{"a": "p"}, Functions: map[string]string{"f": "p"}}
+	child := &Config{Aliases: map[string]interface{}{"f": "c"}, Functions: map[string]string{"a": "c"}}
+	merged := Merge(parent, child)
+	assert.Equal(t, child.Aliases, merged.Aliases)
+	assert.Equal(t, child.Functions, merged.Functions)
+}

@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -42,27 +44,26 @@ func Validate(path string) (*ValidationResult, error) {
 		return result, nil
 	}
 
+	fail := func(field, format string, args ...any) {
+		result.Valid = false
+		result.Errors = append(result.Errors, ValidationError{Field: field, Message: fmt.Sprintf(format, args...)})
+	}
+
+	// Names are visited in order, so the same file always gives the same report
+
 	// Check for name conflicts between aliases and functions
-	for aliasName := range cfg.Aliases {
-		if _, exists := cfg.Functions[aliasName]; exists {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "aliases/" + aliasName,
-				Message: fmt.Sprintf("Name conflict: '%s' is defined as both an alias and a function", aliasName),
-			})
+	for _, name := range slices.Sorted(maps.Keys(cfg.Aliases)) {
+		if _, exists := cfg.Functions[name]; exists {
+			fail("aliases/"+name, "Name conflict: '%s' is defined as both an alias and a function", name)
 		}
 	}
 
 	// Validate environment variables
-	for name, value := range cfg.Env {
-		switch v := value.(type) {
-		case string:
-			// Static value - nothing special to validate
-			continue
+	for _, name := range slices.Sorted(maps.Keys(cfg.Env)) {
+		switch v := cfg.Env[name].(type) {
 		case map[string]interface{}:
 			if val, ok := v["value"].(float64); ok {
-				result.Valid = false
-				result.Errors = append(result.Errors, unquotedEnvValueError(name, val))
+				fail("env/"+name, unquotedEnvValue, val)
 			}
 			// Shell-based env var
 			if sh, ok := v["sh"].(string); ok {
@@ -70,67 +71,43 @@ func Validate(path string) (*ValidationResult, error) {
 				// not part of the command
 				sh = strings.TrimSpace(sh)
 				if sh == "" {
-					result.Valid = false
-					result.Errors = append(result.Errors, ValidationError{
-						Field:   "env/" + name,
-						Message: "Shell command is empty",
-					})
+					fail("env/"+name, "Shell command is empty")
 				}
 				// Basic validation: check for obviously invalid commands
 				if strings.Contains(sh, "\n") {
-					result.Valid = false
-					result.Errors = append(result.Errors, ValidationError{
-						Field:   "env/" + name,
-						Message: "Shell command contains newlines (multiline commands not supported)",
-					})
+					fail("env/"+name, "Shell command contains newlines (multiline commands not supported)")
 				}
 			}
 		case float64:
 			// Load turns integers and booleans into strings, not decimals
-			result.Valid = false
-			result.Errors = append(result.Errors, unquotedEnvValueError(name, v))
+			fail("env/"+name, unquotedEnvValue, v)
 		}
 	}
 
 	// Validate aliases are not empty
-	for name, value := range cfg.Aliases {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Aliases)) {
 		var cmd string
-		switch v := value.(type) {
+		switch v := cfg.Aliases[name].(type) {
 		case string:
 			cmd = v
 		case map[string]interface{}:
-			if c, ok := v["command"].(string); ok {
-				cmd = c
-			}
+			cmd, _ = v["command"].(string)
 		}
 		if strings.TrimSpace(cmd) == "" {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "aliases/" + name,
-				Message: "Alias command is empty",
-			})
+			fail("aliases/"+name, "Alias command is empty")
 		}
 	}
 
 	// Validate functions are not empty
-	for name, body := range cfg.Functions {
-		if strings.TrimSpace(body) == "" {
-			result.Valid = false
-			result.Errors = append(result.Errors, ValidationError{
-				Field:   "functions/" + name,
-				Message: "Function body is empty",
-			})
+	for _, name := range slices.Sorted(maps.Keys(cfg.Functions)) {
+		if strings.TrimSpace(cfg.Functions[name]) == "" {
+			fail("functions/"+name, "Function body is empty")
 		}
 	}
 
 	return result, nil
 }
 
-// unquotedEnvValueError reports an env value Load could not turn into the
-// string the user meant (a decimal such as 1.20, which parses as 1.2)
-func unquotedEnvValueError(name string, value float64) ValidationError {
-	return ValidationError{
-		Field:   "env/" + name,
-		Message: fmt.Sprintf("Value %v must be quoted to keep it as written (an unquoted 1.20 reads as 1.2)", value),
-	}
-}
+// unquotedEnvValue reports an env value Load could not turn into the string
+// the user meant (a decimal such as 1.20, which parses as 1.2)
+const unquotedEnvValue = "Value %v must be quoted to keep it as written (an unquoted 1.20 reads as 1.2)"

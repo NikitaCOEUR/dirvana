@@ -278,3 +278,24 @@ func TestCobraCompleter_NavigatesSubdirectories(t *testing.T) {
 	// Should find file in subdirectory
 	assert.Contains(t, values, "subdir/nested.json")
 }
+
+func TestParseCobraOutput_DropsActiveHelp(t *testing.T) {
+	suggestions, _ := parseCobraOutput([]byte("_activeHelp_ This command takes no more arguments\nget\tDisplay\n:4\n"))
+	assert.Equal(t, []Suggestion{{Value: "get", Description: "Display"}}, suggestions)
+}
+
+// The shell only takes candidates that extend the word as it was typed
+func TestListPathCandidates_KeepsTypedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	require.NoError(t, os.Mkdir("sub", 0o755))
+	require.NoError(t, os.Symlink("sub", "sublink"))
+	require.NoError(t, os.WriteFile("subfile", nil, 0o600))
+
+	want := func(prefix string) []Suggestion {
+		return []Suggestion{{Value: prefix + "sub/"}, {Value: prefix + "sublink/"}}
+	}
+	assert.Equal(t, want(""), listPathCandidates([]string{"su"}, os.DirEntry.IsDir))
+	assert.Equal(t, want("./"), listPathCandidates([]string{"./su"}, os.DirEntry.IsDir))
+	assert.Equal(t, want(dir+"/"), listPathCandidates([]string{dir + "/"}, os.DirEntry.IsDir))
+}

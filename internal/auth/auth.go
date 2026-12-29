@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -75,13 +76,8 @@ func (a *Auth) ShellCommandsApproved(dir string, shellCmds map[string]string) bo
 
 // hashShellCommands computes a deterministic hash of shell commands
 func hashShellCommands(cmds map[string]string) string {
-	keys := make([]string, 0, len(cmds))
-	for k := range cmds {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 	h := sha256.New()
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(cmds)) {
 		// Write to hash (error can be safely ignored as hash.Hash.Write never fails)
 		_, _ = fmt.Fprintf(h, "%s=%s\n", k, cmds[k])
 	}
@@ -193,16 +189,12 @@ func (a *Auth) Revoke(path string) error {
 	return a.persist()
 }
 
-// List returns all authorized directories
+// List returns all authorized directories, sorted
 func (a *Auth) List() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	paths := make([]string, 0, len(a.authorized))
-	for path := range a.authorized {
-		paths = append(paths, path)
-	}
-	return paths
+	return slices.Sorted(maps.Keys(a.authorized))
 }
 
 // Clear removes all authorized directories

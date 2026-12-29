@@ -9,20 +9,34 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+func shellFlag() cli.Flag {
+	return &cli.StringFlag{
+		Name:    "shell",
+		Value:   "auto",
+		Usage:   "Shell type: bash, zsh, fish, or auto",
+		Sources: cli.EnvVars("DIRVANA_SHELL"),
+	}
+}
+
+// targetShell is the shell named as an argument, the way 'dirvana status'
+// suggests ("dirvana setup zsh"), or else by --shell
+func targetShell(cmd *cli.Command) string {
+	if name := cmd.Args().First(); name != "" {
+		return name
+	}
+	return shellpkg.Detect(cmd.String("shell"))
+}
+
 func newHookCmd() *cli.Command {
 	return &cli.Command{
-		Name:  "hook",
-		Usage: "Print shell hook code for manual installation",
+		Name:      "hook",
+		Usage:     "Print shell hook code for manual installation",
+		ArgsUsage: "[bash|zsh|fish]",
 		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    "shell",
-				Value:   "auto",
-				Usage:   "Shell type: bash, zsh, or auto",
-				Sources: cli.EnvVars("DIRVANA_SHELL"),
-			},
+			shellFlag(),
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			sh := shellpkg.Detect(cmd.String("shell"))
+			sh := targetShell(cmd)
 			hookCode, err := shellpkg.GenerateHookCode(sh, shellpkg.BinaryPath())
 			if err != nil {
 				return fmt.Errorf("failed to generate hook code: %w", err)
@@ -44,15 +58,11 @@ func newHookCmd() *cli.Command {
 
 func newSetupCmd() *cli.Command {
 	return &cli.Command{
-		Name:  "setup",
-		Usage: "Automatically install or uninstall shell hook",
+		Name:      "setup",
+		Usage:     "Automatically install or uninstall shell hook",
+		ArgsUsage: "[bash|zsh|fish]",
 		Flags: []cli.Flag{
-			&cli.StringFlag{
-				Name:    "shell",
-				Value:   "auto",
-				Usage:   "Shell type: bash, zsh, or auto",
-				Sources: cli.EnvVars("DIRVANA_SHELL"),
-			},
+			shellFlag(),
 			&cli.BoolFlag{
 				Name:    "uninstall",
 				Aliases: []string{"u"},
@@ -60,7 +70,7 @@ func newSetupCmd() *cli.Command {
 			},
 		},
 		Action: func(_ context.Context, cmd *cli.Command) error {
-			sh := shellpkg.Detect(cmd.String("shell"))
+			sh := targetShell(cmd)
 
 			var result *setup.Result
 			var err error

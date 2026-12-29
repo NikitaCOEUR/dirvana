@@ -110,3 +110,8 @@ func TestResolveColor(t *testing.T) {
 	t.Setenv("TERM", "dumb")
 	assert.False(t, resolveColor())
 }
+
+func TestEscape(t *testing.T) {
+	assert.Equal(t, "plain é 🔗 it's", Escape("plain é 🔗 it's"))
+	assert.Equal(t, `a\nb\x1b[2K\r\u202e`, Escape("a\nb\x1b[2K\r\u202e"))
+}

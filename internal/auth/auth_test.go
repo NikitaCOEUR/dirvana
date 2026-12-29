@@ -186,7 +186,7 @@ func TestAuth_NormalizesPaths(t *testing.T) {
 }
 
 func TestAuth_InvalidPath(t *testing.T) {
-	invalidPath := filepath.Join("/nonexistent", "path", "auth.json")
+	invalidPath := filepath.Join(unusableDir(t), "auth.json")
 	_, err := New(invalidPath)
 	assert.Error(t, err)
 }
@@ -546,4 +546,13 @@ func TestAuth_UnreadableFileIsNeverOverwritten(t *testing.T) {
 			assert.Equal(t, content, string(data))
 		})
 	}
+}
+
+// unusableDir returns a path no directory can be created at, root included:
+// it is below a regular file
+func unusableDir(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	return filepath.Join(file, "dir")
 }

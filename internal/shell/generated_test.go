@@ -137,3 +137,56 @@ func TestGenerated_CallsBackItsOwnBinary(t *testing.T) {
 		})
 	}
 }
+
+// A function body runs as written: indenting it hid the end of its
+// here-documents, a syntax error that lost the whole generated code.
+func TestGenerated_FunctionBodyVerbatim(t *testing.T) {
+	functions := map[string]string{"doc": "cat <<EOF\nline\nEOF\n"}
+	for _, sh := range []string{Bash, Zsh} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, functions, nil, nil, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, "doc")
+			assert.Empty(t, stderr)
+			assert.Equal(t, "line\n", stdout)
+		})
+	}
+	t.Run(Fish, func(t *testing.T) {
+		code := NewGenerator().WithShell(Fish).Generate(nil, map[string]string{"doc": "echo 'a\nb'"}, nil, nil, nil)
+		stdout, stderr := runGenerated(t, Fish, "", code, "doc")
+		assert.Empty(t, stderr)
+		assert.Equal(t, "a\nb\n", stdout)
+	})
+}
+
+// A comment ending a sh: command must not swallow the end of the substitution
+func TestGenerated_ShellEnvTrailingComment(t *testing.T) {
+	shellEnv := map[string]string{"C": "echo value # why"}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, nil, shellEnv, nil)
+			stdout, stderr := runGenerated(t, sh, "", code, `printf '[%s]\n' "$C"`)
+			assert.Empty(t, stderr)
+			assert.Equal(t, "[value]\n", stdout)
+		})
+	}
+}
+
+// Suggestions are not file patterns
+func TestGenerated_BashCompletionDoesNotGlob(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	code := NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	stdout, _ := runGenerated(t, Bash, "", code, `dirvana() { printf '%s\n' '*' 'a b'; }
+COMP_WORDS=(k "") COMP_CWORD=1
+__dirvana_complete
+printf '[%s]\n' "${COMPREPLY[@]}"`)
+	assert.Equal(t, "[*]\n[a b]\n", stdout)
+}
+
+// The hook runs first in PROMPT_COMMAND: what follows must still see the
+// status of the user's command.
+func TestHook_BashKeepsExitStatus(t *testing.T) {
+	code, err := GenerateHookCode(Bash, "dirvana")
+	require.NoError(t, err)
+	stdout, _ := runGenerated(t, Bash, "", code, "(exit 3)\n__dirvana_hook\necho $?")
+	assert.Equal(t, "3\n", stdout)
+}

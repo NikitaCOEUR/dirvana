@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // resolveSymlinks resolves symlinks to get the real path (needed for macOS where /tmp -> /private/tmp)
@@ -406,5 +409,18 @@ func TestAnyCondition(t *testing.T) {
 				t.Errorf("Expected ok=%v, got %v", tt.wantOk, ok)
 			}
 		})
+	}
+}
+
+// With a file where a directory is expected, what is below does not exist:
+// that is an unmet condition, not a failure to evaluate it
+func TestConditions_PathBelowAFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), nil, 0o600))
+	for _, cond := range []Condition{FileCondition{Path: "config/x"}, DirCondition{Path: "config/x"}} {
+		ok, msg, err := cond.Evaluate(Context{WorkingDir: dir})
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Contains(t, msg, "does not exist")
 	}
 }

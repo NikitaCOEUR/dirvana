@@ -20,6 +20,10 @@ const (
 	ShellCompDirectiveKeepOrder     = 32 // Keep completion order
 )
 
+// cobraActiveHelpMarker starts the lines holding a message for the user
+// rather than a candidate (cobra's activeHelpMarker)
+const cobraActiveHelpMarker = "_activeHelp_"
+
 // CobraCompleter handles completion for Cobra-based CLIs (kubectl, helm, etc.)
 type CobraCompleter struct{}
 
@@ -71,6 +75,11 @@ func (c *CobraCompleter) Complete(ctx context.Context, tool string, args []strin
 
 	suggestions, directive := parseCobraOutput(output)
 
+	// Cobra's own scripts drop everything that comes with an error
+	if directive&ShellCompDirectiveError != 0 {
+		return nil, nil
+	}
+
 	// Handle directives that require file/directory completion
 	if directive&ShellCompDirectiveFilterFileExt != 0 {
 		// Suggestions are file extensions, list files matching those extensions
@@ -110,7 +119,7 @@ func parseCobraOutput(output []byte) ([]Suggestion, int) {
 		}
 
 		// Skip help messages
-		if strings.Contains(line, "Completion ended") || strings.Contains(line, "ShellCompDirective") {
+		if strings.HasPrefix(line, cobraActiveHelpMarker) || strings.Contains(line, "Completion ended") || strings.Contains(line, "ShellCompDirective") {
 			continue
 		}
 
@@ -150,17 +159,15 @@ func (c *CobraCompleter) completeDirectories(args []string) ([]Suggestion, error
 // completed points into, keeping the visible ones that start with what was
 // typed of their name and that keep accepts. Directories end with a slash.
 func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion {
-	prefix := ""
-	searchDir := "."
+	// The directory part stays as typed ("./", "a//"): the shell only takes
+	// candidates that extend the word
+	dir, prefix := "", ""
 	if len(args) > 0 {
-		if lastArg := args[len(args)-1]; lastArg != "" {
-			if strings.HasSuffix(lastArg, "/") {
-				searchDir = lastArg
-			} else {
-				searchDir = filepath.Dir(lastArg)
-				prefix = filepath.Base(lastArg)
-			}
-		}
+		dir, prefix = filepath.Split(args[len(args)-1])
+	}
+	searchDir := dir
+	if searchDir == "" {
+		searchDir = "."
 	}
 
 	entries, err := os.ReadDir(searchDir)
@@ -171,14 +178,20 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	var suggestions []Suggestion
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasPrefix(name, prefix) || !keep(entry) {
+		if strings.HasPrefix(name, ".") || !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			// What a link leads to decides, not the link
+			if info, err := os.Stat(filepath.Join(searchDir, name)); err == nil {
+				entry = linkedEntry{DirEntry: entry, isDir: info.IsDir()}
+			}
+		}
+		if !keep(entry) {
 			continue
 		}
 
-		fullPath := name
-		if searchDir != "." {
-			fullPath = filepath.Join(searchDir, name)
-		}
+		fullPath := dir + name
 		if entry.IsDir() {
 			fullPath += "/"
 		}
@@ -187,3 +200,12 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 
 	return suggestions
 }
+
+// linkedEntry is a symlink that answers IsDir for its target
+type linkedEntry struct {
+	os.DirEntry
+	isDir bool
+}
+
+// IsDir reports whether the link leads to a directory
+func (e linkedEntry) IsDir() bool { return e.isDir }

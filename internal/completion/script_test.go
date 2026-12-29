@@ -503,3 +503,11 @@ complete -F _fake dirvana-fake-tool
 
 	assert.Equal(t, []Suggestion{{Value: "reached"}}, suggestions)
 }
+
+// A tool named by a path must not reach files outside the script directories
+func TestCompletionScriptPaths_RefusesPaths(t *testing.T) {
+	s := NewScriptCompleter(t.TempDir())
+	assert.NotEmpty(t, s.completionScriptPaths("git"))
+	assert.Empty(t, s.completionScriptPaths("../../../../bin/sh"))
+	assert.Empty(t, s.completionScriptPaths("./deploy.sh"))
+}

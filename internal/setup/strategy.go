@@ -53,10 +53,15 @@ func SelectInstallStrategy(shellName string) (InstallStrategy, error) {
 	return NewExternalHookStrategy(shellName)
 }
 
-// atomicWrite writes an RC or hook file atomically (0644: shell config
-// files are conventionally world-readable)
+// atomicWrite writes an RC or hook file atomically. A new file gets 0644
+// (shell config files are conventionally world-readable), an existing one
+// keeps its mode: an RC file made private may hold secrets.
 func atomicWrite(filename string, data []byte) error {
-	return fsutil.AtomicWrite(filename, data, 0o644)
+	perm := os.FileMode(0o644)
+	if info, err := os.Stat(filename); err == nil {
+		perm = info.Mode().Perm()
+	}
+	return fsutil.AtomicWrite(filename, data, perm)
 }
 
 // removeSourcedHook drops the comment and source line Install added for

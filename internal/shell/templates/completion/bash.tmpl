@@ -17,8 +17,14 @@ __dirvana_complete() {
 
   # Let dirvana handle ALL completion logic (fuzzy matching, filtering, etc.)
   local IFS=$'\n'
-  local suggestions
-  suggestions=($(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null))
+  local output line
+  local suggestions=()
+  output=$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null)
+  # Read line by line: an unquoted substitution would expand a suggestion
+  # holding a * or a [...] into file names
+  while IFS= read -r line; do
+    [ -n "$line" ] && suggestions+=("$line")
+  done <<<"$output"
 
   if [ ${#suggestions[@]} -gt 0 ]; then
     COMPREPLY=("${suggestions[@]}")

@@ -1,17 +1,17 @@
 __dirvana_hook() {
+  # Handed on to the rest of PROMPT_COMMAND: prompts like starship show it
+  local last_status=$?
   # Don't run if stdin is not a terminal (prevents TUI interference)
-  [[ ! -t 0 ]] && return 0
-
-  # Minimal hook: all logic is in 'dirvana export' for auto-updates
-  # Only run if directory changed (bash-specific optimization)
+  [[ ! -t 0 ]] && return "$last_status"
+  # Only run if directory changed; all logic is in 'dirvana export'
   if [[ "$PWD" != "${DIRVANA_PREV_DIR:-}" ]]; then
-    # Capture output and fail silently if dirvana doesn't work
     local shell_code
-    shell_code=$({{.BinaryPath}} export --prev "${DIRVANA_PREV_DIR:-}" 2>/dev/null) || return 0
+    shell_code=$({{.BinaryPath}} export --prev "${DIRVANA_PREV_DIR:-}" 2>/dev/null) || return "$last_status"
 
     [[ -n "$shell_code" ]] && eval "$shell_code"
     DIRVANA_PREV_DIR="$PWD"
   fi
+  return "$last_status"
 }
 
 # Export DIRVANA_SHELL for reliable shell detection

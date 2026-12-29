@@ -172,3 +172,17 @@ func TestEdit_Global_NoEditorAvailable(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "no editor found")
 }
+
+func TestEditorCommand(t *testing.T) {
+	dir := t.TempDir()
+	editor := filepath.Join(dir, "my editor")
+	require.NoError(t, os.WriteFile(editor, []byte("#!/bin/sh\nprintf '[%s]' \"$@\"\n"), 0o755))
+
+	out, err := editorCommand(editor, "a b").Output()
+	require.NoError(t, err)
+	require.Equal(t, "[a b]", string(out), "a path with a space is one program")
+
+	out, err = editorCommand("printf '[%s]' --wait", "a b").Output()
+	require.NoError(t, err)
+	require.Equal(t, "[--wait][a b]", string(out), "options are split off")
+}

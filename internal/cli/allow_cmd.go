@@ -4,8 +4,9 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
@@ -13,6 +14,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // AllowParams contains parameters for the Allow command
@@ -120,9 +122,7 @@ func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log 
 	}
 
 	// Interactive consent, right now
-	if err := displayShellCommandsForApproval(shellEnv); err != nil {
-		return err
-	}
+	displayShellCommandsForApproval(shellEnv)
 	approved, err := promptShellApproval()
 	if err != nil || !approved {
 		// Not fatal: aliases and functions are usable, and the export
@@ -207,24 +207,23 @@ func RevokeWithParams(params RevokeParams) error {
 
 // Display dynamic shell commands for approval. The message goes through
 // notifyUser so it reaches the terminal even inside $(dirvana export).
-func displayShellCommandsForApproval(shellEnv map[string]string) error {
+func displayShellCommandsForApproval(shellEnv map[string]string) {
 	if len(shellEnv) == 0 {
-		return nil
+		return
 	}
 
 	var b strings.Builder
 	b.WriteString("\n⚠️  This configuration contains dynamic shell commands:\n\n")
-	keys := make([]string, 0, len(shellEnv))
-	for k := range shellEnv {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		fmt.Fprintf(&b, "   • %s: %s\n", key, shellEnv[key])
+	for _, key := range slices.Sorted(maps.Keys(shellEnv)) {
+		// Escaped: what is approved must be what is seen
+		lines := strings.Split(strings.TrimRight(shellEnv[key], "\n"), "\n")
+		for i := range lines {
+			lines[i] = tui.Escape(lines[i])
+		}
+		fmt.Fprintf(&b, "   • %s: %s\n", tui.Escape(key), strings.Join(lines, "\n       "))
 	}
 	b.WriteString("\nThese commands will execute to set environment variables.\n")
 	notifyUser(b.String())
-	return nil
 }
 
 // promptShellApproval asks the user to approve the dynamic shell commands.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/clipperhouse/displaywidth"
 	"golang.org/x/term"
@@ -82,6 +83,29 @@ func ColorEnabledFor(f *os.File) bool {
 		return false
 	}
 	return term.IsTerminal(int(f.Fd()))
+}
+
+// Escape makes the control characters of s visible (\n, \x1b...). Text that
+// comes from a config file goes through it before reaching the terminal, where
+// an escape sequence could erase or rewrite what the user is being shown - the
+// command they are asked to approve, for one. Bidirectional controls, which
+// reorder what is displayed, are treated alike.
+func Escape(s string) string {
+	hidden := func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+	}
+	if !strings.ContainsFunc(s, hidden) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if hidden(r) {
+			b.WriteString(strings.Trim(strconv.QuoteRuneToASCII(r), "'"))
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Width returns how many terminal cells a string occupies, escape sequences

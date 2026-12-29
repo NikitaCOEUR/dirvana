@@ -2,10 +2,14 @@
 package condition
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 )
 
 // Condition represents a testable condition
@@ -44,6 +48,18 @@ func (ctx Context) resolveRelativePath(path string) string {
 	return filepath.Join(ctx.WorkingDir, path)
 }
 
+// stat looks up a condition's path: variables expanded, then relative to the
+// working directory
+func (ctx Context) stat(path string) (os.FileInfo, error) {
+	return os.Stat(ctx.resolveRelativePath(ctx.expandEnv(path)))
+}
+
+// isMissing reports whether a stat failed because nothing is there. That
+// includes ENOTDIR: with a file named config, config/dev.yml does not exist.
+func isMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
 // FileCondition tests if a file exists
 type FileCondition struct {
 	Path string // Path to file (supports env var expansion)
@@ -51,16 +67,9 @@ type FileCondition struct {
 
 // Evaluate implements Condition
 func (c FileCondition) Evaluate(ctx Context) (bool, string, error) {
-	// Expand environment variables
-	expandedPath := ctx.expandEnv(c.Path)
-
-	// Resolve relative paths
-	resolvedPath := ctx.resolveRelativePath(expandedPath)
-
-	// Check if file exists
-	info, err := os.Stat(resolvedPath)
+	info, err := ctx.stat(c.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isMissing(err) {
 			return false, fmt.Sprintf("file '%s' does not exist", c.Path), nil
 		}
 		return false, "", fmt.Errorf("failed to check file '%s': %w", c.Path, err)
@@ -101,16 +110,9 @@ type DirCondition struct {
 
 // Evaluate implements Condition
 func (c DirCondition) Evaluate(ctx Context) (bool, string, error) {
-	// Expand environment variables
-	expandedPath := ctx.expandEnv(c.Path)
-
-	// Resolve relative paths
-	resolvedPath := ctx.resolveRelativePath(expandedPath)
-
-	// Check if directory exists
-	info, err := os.Stat(resolvedPath)
+	info, err := ctx.stat(c.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if isMissing(err) {
 			return false, fmt.Sprintf("directory '%s' does not exist", c.Path), nil
 		}
 		return false, "", fmt.Errorf("failed to check directory '%s': %w", c.Path, err)
@@ -161,16 +163,7 @@ func (c AllCondition) Evaluate(ctx Context) (bool, string, error) {
 
 	if len(failedMessages) > 0 {
 		// Return all failed conditions
-		combinedMsg := ""
-		for i, msg := range failedMessages {
-			if i > 0 {
-				combinedMsg += "\n  - "
-			} else {
-				combinedMsg += "  - "
-			}
-			combinedMsg += msg
-		}
-		return false, combinedMsg, nil
+		return false, "  - " + strings.Join(failedMessages, "\n  - "), nil
 	}
 
 	return true, "", nil

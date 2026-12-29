@@ -61,7 +61,8 @@ func (s *ExternalHookStrategy) Install() error {
 	}
 
 	// Step 2: Add single source line to RC file (if not present)
-	sourceLine := fmt.Sprintf("[ -f %s ] && source %s", s.hookPath, s.hookPath)
+	hookWord := shell.CommandWord(s.shell, s.hookPath)
+	sourceLine := fmt.Sprintf("[ -f %s ] && source %s", hookWord, hookWord)
 
 	data, err := os.ReadFile(s.rcFile)
 	if err != nil && !os.IsNotExist(err) {

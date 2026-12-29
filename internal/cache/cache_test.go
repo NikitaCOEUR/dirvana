@@ -109,7 +109,7 @@ func TestCache_Persistence(t *testing.T) {
 }
 
 func TestCache_InvalidPath(t *testing.T) {
-	invalidPath := filepath.Join("/nonexistent", "path", "cache.json")
+	invalidPath := filepath.Join(unusableDir(t), "cache.json")
 	_, err := New(invalidPath)
 	assert.Error(t, err)
 }
@@ -193,7 +193,7 @@ func TestCache_ClearHierarchy_RootDir(t *testing.T) {
 	assert.True(t, found)
 }
 
-func TestIsParentOf(t *testing.T) {
+func TestIsWithin(t *testing.T) {
 	tests := []struct {
 		name     string
 		parent   string
@@ -222,7 +222,7 @@ func TestIsParentOf(t *testing.T) {
 			name:     "same path",
 			parent:   "/home/user",
 			child:    "/home/user",
-			expected: false,
+			expected: true,
 		},
 		{
 			name:     "child is parent",
@@ -262,7 +262,7 @@ func TestIsParentOf(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := isParentOf(tt.parent, tt.child)
+			result := isWithin(tt.parent, tt.child)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -461,4 +461,13 @@ func TestNew_LoadsEntriesWrittenByEarlierVersions(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, "hash", entry.HierarchyHash)
 	assert.Equal(t, "ls -la", entry.MergedAliases["ll"].Command)
+}
+
+// unusableDir returns a path no directory can be created at, root included:
+// it is below a regular file
+func unusableDir(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	return filepath.Join(file, "dir")
 }

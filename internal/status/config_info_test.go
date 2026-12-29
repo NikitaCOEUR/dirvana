@@ -649,3 +649,23 @@ func TestConvertAliasesWithInfo_EmptyMap(t *testing.T) {
 	assert.NotNil(t, result)
 	assert.Empty(t, result)
 }
+
+// local_only belongs to the config that sets it, not to the leaf
+func TestGetHierarchyInfo_LocalOnlyOnItsOwnConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	parent := t.TempDir()
+	child := filepath.Join(parent, "child")
+	require.NoError(t, os.Mkdir(child, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, ".dirvana.yml"), []byte("local_only: true\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(child, ".dirvana.yml"), []byte("env: {A: b}\n"), 0o600))
+	authMgr, err := auth.New(filepath.Join(t.TempDir(), "auth.json"))
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(parent))
+	require.NoError(t, authMgr.Allow(child))
+
+	info, err := GetHierarchyInfo(child, authMgr)
+	require.NoError(t, err)
+	require.Len(t, info.LocalConfigs, 2)
+	assert.True(t, info.LocalConfigs[0].LocalOnly)
+	assert.False(t, info.LocalConfigs[1].LocalOnly)
+}

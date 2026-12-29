@@ -12,12 +12,13 @@ also settable via `DIRVANA_LOG_LEVEL`). Print the version with `dirvana --versio
 
 ### `dirvana setup`
 
-Automatically installs the shell hook for the detected shell (or `--shell bash|zsh|fish`).
+Automatically installs the shell hook for the detected shell, or the one named: `dirvana setup zsh`
+(`--shell zsh` does the same).
 Use `--uninstall` / `-u` to remove it.
 
 ```bash
 dirvana setup
-dirvana setup --shell zsh
+dirvana setup zsh
 dirvana setup --uninstall
 ```
 

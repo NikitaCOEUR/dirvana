@@ -3,12 +3,14 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/timing"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // ExportParams contains parameters for the Export command
@@ -38,18 +40,9 @@ func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log
 		return
 	}
 
-	// Check if currentDir is in the active chain
-	isInActiveChain := false
-	for _, dir := range currentActiveChain {
-		if dir == currentDir {
-			isInActiveChain = true
-			break
-		}
-	}
-
-	if !isInActiveChain {
+	if !slices.Contains(currentActiveChain, currentDir) {
 		// Current directory has local config but is not authorized
-		notifyUser("dirvana: config found in " + currentDir + " but not authorized. Run: dirvana allow\n")
+		notifyUser("dirvana: config found in " + tui.Escape(currentDir) + " but not authorized. Run: dirvana allow\n")
 		log.Debug().
 			Str("dir", currentDir).
 			Msg("Local dirvana config found but directory not authorized")
@@ -170,9 +163,7 @@ func Export(params ExportParams) error {
 	approvalDir := core.ShellApprovalDir(activeChain)
 	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
 		// Show shell commands for approval
-		if err := displayShellCommandsForApproval(shellEnv); err != nil {
-			return err
-		}
+		displayShellCommandsForApproval(shellEnv)
 		approved, err := promptShellApproval()
 		if err != nil || !approved {
 			// Only the commands are withheld. Failing the export instead
