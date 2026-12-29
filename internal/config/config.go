@@ -2,24 +2,14 @@
 package config
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"slices"
 	"sync"
-	"text/template"
 	"time"
-
-	"github.com/Masterminds/sprig/v3"
-	"github.com/knadh/koanf/parsers/json"
-	"github.com/knadh/koanf/parsers/toml/v2"
-	"github.com/knadh/koanf/providers/rawbytes"
-	"github.com/knadh/koanf/v2"
 )
 
 // AuthChecker defines the interface for checking directory authorization
@@ -57,325 +47,23 @@ const (
 	GlobalConfigName = "global.yml"
 )
 
-// When represents conditions that must be met for an alias to execute.
-// parseWhen builds it from the raw alias map: aliases are not unmarshaled
-// into structs, so it carries no koanf tags.
-type When struct {
-	// Atomic conditions (syntactic sugar for single condition)
-	File    string // Path to file that must exist (supports env var expansion)
-	Var     string // Environment variable that must be set and non-empty
-	Dir     string // Path to directory that must exist (supports env var expansion)
-	Command string // Command that must exist in PATH
-
-	// Composite conditions
-	All []When // All conditions must be true (AND)
-	Any []When // At least one condition must be true (OR)
-}
-
-// AliasConfig represents an alias with optional completion override
-type AliasConfig struct {
-	Command    string      // The command to execute
-	Completion interface{} // Can be: string (inherit) or false (disable)
-	When       *When       // Conditions that must be met for the alias to execute
-	Else       string      // Fallback command if conditions are not met
-}
-
-// Config represents a dirvana configuration
-type Config struct {
-	Aliases      map[string]interface{} `koanf:"aliases"` // Can be string or AliasConfig struct
-	Functions    map[string]string      `koanf:"functions"`
-	Env          map[string]interface{} `koanf:"env"` // Can be string or a map with sh/value
-	LocalOnly    bool                   `koanf:"local_only"`
-	IgnoreGlobal bool                   `koanf:"ignore_global"`
-	ConfigDir    string                 // Directory containing the config file (not persisted in YAML)
-}
-
-// sprigFuncMap is initialized once and reused across all template expansions.
-// sprig.TxtFuncMap() allocates ~9.5KB per call; caching it avoids repeated work.
-var (
-	sprigOnce    sync.Once
-	sprigFuncMap template.FuncMap
-)
-
-func getSprigFuncMap() template.FuncMap {
-	sprigOnce.Do(func() {
-		sprigFuncMap = sprig.TxtFuncMap()
-	})
-	return sprigFuncMap
-}
-
-// templateVars returns the variables templates can use, aligned with
-// Taskfile conventions (TASKFILE_DIR, USER_WORKING_DIR):
-//   - {{.DIRVANA_DIR}} - Directory containing the .dirvana.yml file
-//   - {{.USER_WORKING_DIR}} - Directory where the command was invoked
-func (c *Config) templateVars() map[string]string {
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = ""
-	}
-	return map[string]string{
-		"DIRVANA_DIR":      c.ConfigDir,
-		"USER_WORKING_DIR": cwd,
-	}
-}
-
-// expandTemplate expands a template string using Sprig functions and vars.
-func expandTemplate(tmplStr string, vars map[string]string) string {
-	// Building a template costs ~40µs and ~44KB (Funcs reflects over every
-	// Sprig function), and export pays it for each string of each config on
-	// every cd, while most strings hold no template at all.
-	if !strings.Contains(tmplStr, "{{") {
-		return tmplStr
-	}
-
-	// missingkey=error: a key dirvana does not define belongs to another tool's
-	// template (docker --format "{{.Names}}", kubectl -o go-template=...), so
-	// the string must come back untouched instead of rendering "<no value>".
-	tmpl, err := template.New("dirvana").Funcs(getSprigFuncMap()).Option("missingkey=error").Parse(tmplStr)
-	if err != nil {
-		// If template parsing fails, return original string
-		// This allows non-template strings to pass through
-		return tmplStr
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, vars); err != nil {
-		return tmplStr
-	}
-
-	return buf.String()
-}
-
-// ExpandVars expands all Dirvana template variables in the config
-// This should be called after loading the config and before merging
-func (c *Config) ExpandVars() {
-	// One Getwd per config, not one per string
-	vars := c.templateVars()
-	c.expandAliasVars(vars)
-	c.expandFunctionVars(vars)
-	c.expandEnvVars(vars)
-}
-
-// expandAliasVars expands template variables in aliases
-func (c *Config) expandAliasVars(vars map[string]string) {
-	for name, value := range c.Aliases {
-		switch v := value.(type) {
-		case string:
-			c.Aliases[name] = expandTemplate(v, vars)
-		case map[string]interface{}:
-			if cmd, ok := v["command"].(string); ok {
-				v["command"] = expandTemplate(cmd, vars)
-			}
-			if elseCmd, ok := v["else"].(string); ok {
-				v["else"] = expandTemplate(elseCmd, vars)
-			}
-			if whenData, ok := v["when"].(map[string]interface{}); ok {
-				expandWhenVars(whenData, vars)
-			}
-		}
-	}
-}
-
-// expandFunctionVars expands template variables in functions
-func (c *Config) expandFunctionVars(vars map[string]string) {
-	for name, body := range c.Functions {
-		c.Functions[name] = expandTemplate(body, vars)
-	}
-}
-
-// expandEnvVars expands template variables in environment variables
-func (c *Config) expandEnvVars(vars map[string]string) {
-	for key, value := range c.Env {
-		switch v := value.(type) {
-		case string:
-			c.Env[key] = expandTemplate(v, vars)
-		case map[string]interface{}:
-			if sh, ok := v["sh"].(string); ok {
-				v["sh"] = expandTemplate(sh, vars)
-			}
-			if val, ok := v["value"].(string); ok {
-				v["value"] = expandTemplate(val, vars)
-			}
-		}
-	}
-}
-
-// expandWhenVars recursively expands Dirvana template variables in condition maps
-func expandWhenVars(when map[string]interface{}, vars map[string]string) {
-	if file, ok := when["file"].(string); ok {
-		when["file"] = expandTemplate(file, vars)
-	}
-	if dir, ok := when["dir"].(string); ok {
-		when["dir"] = expandTemplate(dir, vars)
-	}
-
-	for _, key := range []string{"all", "any"} {
-		items, _ := when[key].([]interface{})
-		for _, item := range items {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				expandWhenVars(itemMap, vars)
-			}
-		}
-	}
-}
-
-// GetAliases returns a normalized map of alias name to AliasConfig
-func (c *Config) GetAliases() map[string]AliasConfig {
-	result := make(map[string]AliasConfig)
-
-	for name, value := range c.Aliases {
-		switch v := value.(type) {
-		case string:
-			// Simple string format: "alias: command"
-			result[name] = AliasConfig{
-				Command:    v,
-				Completion: nil, // Auto-detect
-			}
-		case map[string]interface{}:
-			// Object format with command and optional completion
-			alias := AliasConfig{}
-
-			if cmd, ok := v["command"].(string); ok {
-				alias.Command = cmd
-			}
-
-			if comp, exists := v["completion"]; exists {
-				switch c := comp.(type) {
-				case string:
-					// Inherit from command: "completion: git"
-					alias.Completion = c
-				case bool:
-					// Disable: "completion: false"
-					if !c {
-						alias.Completion = false
-					}
-				}
-			}
-
-			// Parse 'when' conditions
-			if whenData, exists := v["when"]; exists {
-				if whenMap, ok := whenData.(map[string]interface{}); ok {
-					alias.When = parseWhen(whenMap)
-				}
-			}
-
-			// Parse 'else' fallback command
-			if elseCmd, ok := v["else"].(string); ok {
-				alias.Else = elseCmd
-			}
-
-			result[name] = alias
-		}
-	}
-
-	return result
-}
-
-// parseWhen recursively parses a when condition map into a When struct
-func parseWhen(m map[string]interface{}) *When {
-	when := &When{}
-
-	// Parse atomic conditions
-	if file, ok := m["file"].(string); ok {
-		when.File = file
-	}
-	if varName, ok := m["var"].(string); ok {
-		when.Var = varName
-	}
-	if dir, ok := m["dir"].(string); ok {
-		when.Dir = dir
-	}
-	if cmd, ok := m["command"].(string); ok {
-		when.Command = cmd
-	}
-
-	// Parse composite conditions (all)
-	if allData, ok := m["all"].([]interface{}); ok {
-		for _, item := range allData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				when.All = append(when.All, *parseWhen(itemMap))
-			}
-		}
-	}
-
-	// Parse composite conditions (any)
-	if anyData, ok := m["any"].([]interface{}); ok {
-		for _, item := range anyData {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				when.Any = append(when.Any, *parseWhen(itemMap))
-			}
-		}
-	}
-
-	return when
-}
-
-// envScalar renders an unquoted env value as the string the shell gets.
-// It refuses a decimal number: the parser already turned 1.20 into 1.2, so
-// the spelling the user meant is gone. JSON has one number type, so an
-// integral JSON number is an integer the user wrote, not a decimal.
-func envScalar(v interface{}, jsonNumbers bool) (string, bool) {
-	switch x := v.(type) {
-	case string:
-		return x, true
-	case bool:
-		return strconv.FormatBool(x), true
-	case int, int64, uint64:
-		return fmt.Sprint(x), true
-	case float64:
-		if jsonNumbers && x == math.Trunc(x) && !math.IsInf(x, 0) {
-			return strconv.FormatFloat(x, 'f', -1, 64), true
-		}
-	}
-	return "", false
-}
-
-// normalizeEnvScalars turns unquoted numbers and booleans in env into the
-// strings GetEnvVars expects. Values envScalar refuses stay as parsed for
-// Validate to report.
-func (c *Config) normalizeEnvScalars(jsonNumbers bool) {
-	for key, value := range c.Env {
-		if m, ok := value.(map[string]interface{}); ok {
-			if s, ok := envScalar(m["value"], jsonNumbers); ok {
-				m["value"] = s
-			}
-			continue
-		}
-		if s, ok := envScalar(value, jsonNumbers); ok {
-			c.Env[key] = s
-		}
-	}
-}
-
-// GetEnvVars returns a map of environment variable names to their resolved values or shell commands
-func (c *Config) GetEnvVars() (map[string]string, map[string]string) {
-	staticVars := make(map[string]string)
-	shellVars := make(map[string]string)
-
-	for key, value := range c.Env {
-		switch v := value.(type) {
-		case string:
-			// Simple string value
-			staticVars[key] = v
-		case map[string]interface{}:
-			// Map form: {sh: ...} or {value: ...}
-			if sh, ok := v["sh"].(string); ok && sh != "" {
-				shellVars[key] = sh
-			} else if val, ok := v["value"].(string); ok {
-				staticVars[key] = val
-			}
-		}
-	}
-
-	return staticVars, shellVars
-}
-
 // cachedConfig stores a parsed config with its modification time and hash
 type cachedConfig struct {
 	config  *Config
 	modTime time.Time
 	size    int64
 	hash    string
+}
+
+// describes reports whether the entry was made from the file as info shows it
+func (c *cachedConfig) describes(info os.FileInfo) bool {
+	return info.ModTime().Equal(c.modTime) && info.Size() == c.size
+}
+
+// hashContent returns the hex SHA-256 of a config file's content
+func hashContent(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
 }
 
 // Loader handles loading and parsing configuration files
@@ -432,15 +120,11 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// cached.config may be nil when Hash() populated the entry before any
 	// Load() — a hash-only entry must not short-circuit parsing.
 	l.mu.RLock()
-	if cached, exists := l.parsedCache[path]; exists && cached.config != nil {
-		// Verify file hasn't been modified (check both modtime and size)
-		if !fileInfo.ModTime().After(cached.modTime) && fileInfo.Size() == cached.size {
-			// Cache is still valid
-			l.mu.RUnlock()
-			return cached.config, nil
-		}
-	}
+	cached := l.parsedCache[path]
 	l.mu.RUnlock()
+	if cached != nil && cached.config != nil && cached.describes(fileInfo) {
+		return cached.config, nil
+	}
 
 	// File was modified or not cached, need to load it
 	// Read file once for both parsing and hashing
@@ -449,45 +133,10 @@ func (l *Loader) Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Compute hash from already-read data
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
-
-	// Create a new koanf instance for isolated loading
-	k := koanf.New(".")
-
-	parser, format, err := parserFor(path)
+	cfg, _, err := parse(path, data)
 	if err != nil {
-		return nil, err
-	}
-
-	// Load from already-read data instead of reading file again
-	if err := k.Load(rawbytes.Provider(data), parser); err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
-
-	// Unmarshal into Config struct
-	cfg := &Config{
-		Aliases:   make(map[string]interface{}),
-		Functions: make(map[string]string),
-		Env:       make(map[string]interface{}),
-	}
-
-	if err := k.Unmarshal("", cfg); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
-	}
-
-	if format == "YAML" {
-		cfg.keepYAMLEnvLiterals(data)
-	} else {
-		cfg.normalizeEnvScalars(format == "JSON")
-	}
-
-	// Store the config directory for template expansion
-	cfg.ConfigDir = filepath.Dir(path)
-
-	// Expand template variables ({{.DIRVANA_DIR}}, {{.USER_WORKING_DIR}}, etc.)
-	cfg.ExpandVars()
 
 	// Cache the parsed config with write lock
 	l.mu.Lock()
@@ -495,26 +144,11 @@ func (l *Loader) Load(path string) (*Config, error) {
 		config:  cfg,
 		modTime: fileInfo.ModTime(),
 		size:    fileInfo.Size(),
-		hash:    hashStr,
+		hash:    hashContent(data),
 	}
 	l.mu.Unlock()
 
 	return cfg, nil
-}
-
-// parserFor returns the parser for a config file, chosen by its extension,
-// and the format name syntax errors report
-func parserFor(path string) (koanf.Parser, string, error) {
-	switch ext := strings.ToLower(filepath.Ext(path)); ext {
-	case ".yml", ".yaml":
-		return yamlParser{}, "YAML", nil
-	case ".toml":
-		return toml.Parser(), "TOML", nil
-	case ".json":
-		return json.Parser(), "JSON", nil
-	default:
-		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
-	}
 }
 
 // Hash computes SHA-256 hash of a config file
@@ -527,15 +161,11 @@ func (l *Loader) Hash(path string) (string, error) {
 
 	// Check cache with read lock
 	l.mu.RLock()
-	if cached, exists := l.parsedCache[path]; exists {
-		if !fileInfo.ModTime().After(cached.modTime) && fileInfo.Size() == cached.size && cached.hash != "" {
-			// Hash is cached and file hasn't changed
-			hashStr := cached.hash
-			l.mu.RUnlock()
-			return hashStr, nil
-		}
-	}
+	cached := l.parsedCache[path]
 	l.mu.RUnlock()
+	if cached != nil && cached.describes(fileInfo) {
+		return cached.hash, nil
+	}
 
 	// Compute hash
 	data, err := os.ReadFile(path)
@@ -543,8 +173,7 @@ func (l *Loader) Hash(path string) (string, error) {
 		return "", err
 	}
 
-	hash := sha256.Sum256(data)
-	hashStr := hex.EncodeToString(hash[:])
+	hashStr := hashContent(data)
 
 	// Any entry here is missing or describes an older file, so its config
 	// is stale too: replace it whole, and Load will reparse.
@@ -557,46 +186,6 @@ func (l *Loader) Hash(path string) (string, error) {
 	l.mu.Unlock()
 
 	return hashStr, nil
-}
-
-// Merge merges parent and child configs, with child taking precedence.
-// local_only is not applied here: it drops the parent directories' configs,
-// which LoadHierarchyWithAuth leaves out of the chain, while the global
-// config is governed by ignore_global alone.
-func Merge(parent, child *Config) *Config {
-	merged := &Config{
-		Aliases:      make(map[string]interface{}),
-		Functions:    make(map[string]string),
-		Env:          make(map[string]interface{}),
-		LocalOnly:    child.LocalOnly,
-		IgnoreGlobal: child.IgnoreGlobal,
-	}
-
-	// Merge aliases (parent first, child overrides)
-	for k, v := range parent.Aliases {
-		merged.Aliases[k] = v
-	}
-	for k, v := range child.Aliases {
-		merged.Aliases[k] = v
-	}
-
-	// Merge functions
-	for k, v := range parent.Functions {
-		merged.Functions[k] = v
-	}
-	for k, v := range child.Functions {
-		merged.Functions[k] = v
-	}
-
-	// Merge env vars (interface{} type)
-	for k, v := range parent.Env {
-		merged.Env[k] = v
-	}
-	for k, v := range child.Env {
-		merged.Env[k] = v
-	}
-
-	return merged
 }
 
 // UserConfigHome returns the base directory of per-user configuration:
@@ -655,9 +244,7 @@ func FindConfigFiles(startDir string) []string {
 	}
 
 	// Reverse to get root-to-leaf order
-	for i, j := 0, len(configs)-1; i < j; i, j = i+1, j-1 {
-		configs[i], configs[j] = configs[j], configs[i]
-	}
+	slices.Reverse(configs)
 
 	return configs
 }
@@ -730,11 +317,7 @@ func (l *Loader) LoadHierarchyWithAuth(dir string, auth AuthChecker) (*Config, [
 
 	// If no local configs and no global config, return empty config
 	if len(chain) == 0 && merged == nil {
-		return &Config{
-			Aliases:   make(map[string]interface{}),
-			Functions: make(map[string]string),
-			Env:       make(map[string]interface{}),
-		}, nil, nil
+		return newConfig(), nil, nil
 	}
 
 	// Second pass: merge root → leaf on top of the global config

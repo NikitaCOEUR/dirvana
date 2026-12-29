@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/completion"
@@ -48,10 +47,11 @@ func resolveCompletionCommand(aliasName, currentDir, cachePath, authPath string,
 		return "", "", fmt.Errorf("not a dirvana-managed alias")
 	}
 
-	// Check if there's a completion override
-	completionCmd = command
-	if override, ok := dctx.CompletionMap()[aliasName]; ok {
-		completionCmd = override
+	// The completion override, or the command itself when there is none.
+	// Functions are never in the map, nor are aliases with completion: false.
+	completionCmd, found = dctx.CompletionMap()[aliasName]
+	if !found && !strings.HasPrefix(command, core.FunctionPrefix) {
+		return "", "", fmt.Errorf("completion disabled")
 	}
 
 	log.Debug().
@@ -184,17 +184,13 @@ func Completion(params CompletionParams) error {
 		Str("source", result.Source).
 		Msg("Got completions")
 
-	// Filter and sort suggestions
+	// Filter suggestions, keeping the order the completer gave them
 	filtered := engine.Filter(result.Suggestions, currentWord)
 
 	log.Debug().
 		Int("filtered_count", len(filtered)).
 		Str("prefix", currentWord).
 		Msg("Filtered completions")
-
-	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].Value < filtered[j].Value
-	})
 
 	// Output suggestions
 	for _, suggestion := range filtered {

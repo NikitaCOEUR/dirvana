@@ -45,27 +45,21 @@ func TestContext_CompletionMap(t *testing.T) {
 			Completion: "kubectl", // String completion
 		},
 		"gs": {
-			Command:    "git status",
-			Completion: nil, // Auto-detect -> uses command
+			Command: "git status",
 		},
 		"test": {
-			Command:    "echo test",
-			Completion: false, // Disabled -> no entry
-		},
-		"empty": {
-			Command:    "echo empty",
-			Completion: "", // Empty string -> uses command
+			Command:      "echo test",
+			NoCompletion: true, // Disabled -> no entry
 		},
 		"enabled": {
-			Command:    "echo enabled",
-			Completion: true, // Explicitly enabled -> uses command
+			Command: "echo enabled",
 		},
 	}
 
 	completionMap := NewContext(aliases, nil).CompletionMap()
 
 	// Should include all except "test" (completion: false)
-	assert.Len(t, completionMap, 4)
+	assert.Len(t, completionMap, 3)
 
 	// Explicitly enabled -> uses command
 	assert.Equal(t, "echo enabled", completionMap["enabled"])
@@ -75,9 +69,6 @@ func TestContext_CompletionMap(t *testing.T) {
 
 	// No completion -> uses command
 	assert.Equal(t, "git status", completionMap["gs"])
-
-	// Empty string -> uses command
-	assert.Equal(t, "echo empty", completionMap["empty"])
 
 	// Disabled -> no entry
 	assert.NotContains(t, completionMap, "test")
@@ -572,4 +563,38 @@ func TestEngine_Load_SeesGlobalConfigEditsAfterTTL(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "echo two", ctx2.Aliases["g"].Command,
 		"a global config edit must be seen once the TTL expired, not on the next cd")
+}
+
+// exec validates its cache entry on every call: that must not cost a parse
+// of the whole hierarchy, and must still notice local_only coming and going
+func TestEntryUpToDate_LocalOnlyHierarchy(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	require.NoError(t, os.MkdirAll(child, 0o755))
+	write := func(dir, content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana.yml"), []byte(content), 0o644))
+	}
+	write(root, "aliases:\n  root: echo root\n")
+	write(child, "local_only: true\naliases:\n  child: echo child\n")
+
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	authMgr, err := auth.New(authPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(root))
+	require.NoError(t, authMgr.Allow(child))
+
+	cachePath := filepath.Join(t.TempDir(), "cache.json")
+	engine := NewEngine(cachePath, authPath)
+	loaded, err := engine.Load(child)
+	require.NoError(t, err)
+	assert.NotContains(t, loaded.Aliases, "root")
+
+	store, err := cache.New(cachePath)
+	require.NoError(t, err)
+	entry, found := store.Get(child)
+	require.True(t, found)
+	assert.True(t, EntryUpToDate(entry, child, config.New(), authMgr))
+
+	write(child, "aliases:\n  child: echo child\n")
+	assert.False(t, EntryUpToDate(entry, child, config.New(), authMgr))
 }

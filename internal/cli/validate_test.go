@@ -82,3 +82,9 @@ func TestValidate_FileNotExist(t *testing.T) {
 	err := Validate("/nonexistent/path/.dirvana.yml")
 	require.Error(t, err)
 }
+
+func TestValidate_ReportsUnusableWhen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".dirvana.yml")
+	require.NoError(t, os.WriteFile(path, []byte("aliases:\n  a:\n    command: x\n    when: {file: f, all: [{var: V}]}\n"), 0o600))
+	require.Error(t, Validate(path))
+}

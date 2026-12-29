@@ -135,16 +135,6 @@ func uninstallAll(strategies []InstallStrategy) (string, error) {
 	return strings.Join(messages, "\n"), nil
 }
 
-// IsHookInstalled checks if the Dirvana hook is installed, whichever strategy
-// installed it
-func IsHookInstalled(shell string) (bool, error) {
-	state, err := InspectHook(shell)
-	if err != nil {
-		return false, err
-	}
-	return state.Installed, nil
-}
-
 // UninstallHook removes the Dirvana hook
 func UninstallHook(shell string) (*Result, error) {
 	rcFile, err := GetRCFilePath(shell)

@@ -83,3 +83,8 @@ func TestBuildArgs_UnknownShellDefaults(t *testing.T) {
 	assert.Equal(t, "sh", argv[3])
 	assert.Equal(t, "x", argv[4])
 }
+
+func TestBuildArgs_ArgumentsStayOnTheLastLine(t *testing.T) {
+	assert.Equal(t, []string{"bash", "--norc", "--noprofile", "-c", `echo hi "$@"`, "bash", "a"},
+		BuildArgs("bash", Bash, "echo hi\n", []string{"a"}))
+}

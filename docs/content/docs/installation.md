@@ -48,31 +48,13 @@ go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest
 
 ## Method 3: Download Binary
 
-### Linux
-
 ```bash
-curl -L https://github.com/NikitaCOEUR/dirvana/releases/latest/download/dirvana-linux-amd64 -o /usr/local/bin/dirvana
-chmod +x /usr/local/bin/dirvana
-```
-
-For ARM64:
-```bash
-curl -L https://github.com/NikitaCOEUR/dirvana/releases/latest/download/dirvana-linux-arm64 -o /usr/local/bin/dirvana
-chmod +x /usr/local/bin/dirvana
-```
-
-### macOS
-
-Intel:
-```bash
-curl -L https://github.com/NikitaCOEUR/dirvana/releases/latest/download/dirvana-darwin-amd64 -o /usr/local/bin/dirvana
-chmod +x /usr/local/bin/dirvana
-```
-
-Apple Silicon (M1/M2):
-```bash
-curl -L https://github.com/NikitaCOEUR/dirvana/releases/latest/download/dirvana-darwin-arm64 -o /usr/local/bin/dirvana
-chmod +x /usr/local/bin/dirvana
+# See https://github.com/NikitaCOEUR/dirvana/releases for the latest version
+VERSION=0.12.0
+# Linux or Darwin (macOS), x86_64 or arm64 (Apple Silicon)
+PLATFORM=Linux_x86_64
+curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
+  sudo tar -xz -C /usr/local/bin dirvana
 ```
 
 ---
@@ -92,7 +74,7 @@ This will:
 - Detect your shell (Bash, Zsh, or Fish)
 - Add a hook to your `~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`
 - Enable automatic configuration loading on directory changes
-- Install shell completion
+- Enable completion for the aliases dirvana defines
 
 **Reload your shell:**
 
@@ -120,34 +102,13 @@ You should see the version information.
 
 ## Shell Completion
 
-The `dirvana setup` command automatically installs shell completion. If you need to install it manually:
+`dirvana setup` sets up completion for the aliases dirvana defines. To complete
+the `dirvana` command itself, alias it like any other tool, for instance in the
+global config (`dirvana edit --global`):
 
-**Bash:**
-```bash
-# One-time use (current shell only)
-source <(dirvana completion bash)
-
-# Permanent
-dirvana completion bash > ~/.bash_completion.d/dirvana
-```
-
-**Zsh:**
-```bash
-# One-time use (current shell only)
-source <(dirvana completion zsh)
-
-# Permanent
-dirvana completion zsh > "${fpath[1]}/_dirvana"
-# Then reload: compinit
-```
-
-**Fish:**
-```bash
-# One-time use (current shell only)
-dirvana completion fish | source
-
-# Permanent
-dirvana completion fish > ~/.config/fish/completions/dirvana.fish
+```yaml
+aliases:
+  dirvana: dirvana
 ```
 
 ---

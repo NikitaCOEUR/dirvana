@@ -1155,3 +1155,26 @@ func TestRegistry_WorkingDirectoryNeverProvidesTheRegistry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "remote", config.Description)
 }
+
+// An answer that is not a registry must not replace one that is
+func TestLoadRegistry_UnparsableAnswerKeepsExpiredCache(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte("<html>sign in</html>"))
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	path := getRegistryPath(dir, DefaultRegistryVersion)
+	require.NoError(t, os.WriteFile(path, []byte("version: v1\ntools: {git: {}}\n"), 0o600))
+	old := time.Now().Add(-2 * RegistryTTL)
+	require.NoError(t, os.Chtimes(path, old, old))
+
+	for range 2 {
+		config, err := newTestRegistry(dir, server).Load()
+		require.NoError(t, err)
+		assert.Contains(t, config.Tools, "git")
+	}
+	assert.Equal(t, 1, requests, "the unusable answer is remembered")
+}

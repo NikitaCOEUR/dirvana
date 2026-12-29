@@ -74,20 +74,11 @@ func (c *Context) CompletionMap() map[string]string {
 	if c.completionMap == nil {
 		m := make(map[string]string, len(c.Aliases))
 		for name, aliasConf := range c.Aliases {
-			switch v := aliasConf.Completion.(type) {
-			case string:
-				if v != "" {
-					m[name] = v
-				} else {
-					m[name] = aliasConf.Command
-				}
-			case bool:
-				if v {
-					m[name] = aliasConf.Command
-				}
-				// completion: false -> no entry
+			switch {
+			case aliasConf.NoCompletion:
+			case aliasConf.Completion != "":
+				m[name] = aliasConf.Completion
 			default:
-				// No completion specified: complete with the command itself
 				m[name] = aliasConf.Command
 			}
 		}
@@ -171,7 +162,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 		return NewContext(nil, nil), nil
 	}
 
-	c := NewContext(merged.GetAliases(), merged.Functions)
+	c := NewContext(merged.Aliases, merged.Functions)
 
 	// Write the refreshed snapshot back so the next exec/completion hits
 	// the fast path
@@ -212,8 +203,7 @@ func StoreMerged(cacheStore *cache.Cache, dir, hierarchyHash string, c *Context,
 
 // writeBack refreshes the cached merged snapshot for dir
 func (e *Engine) writeBack(cacheStore *cache.Cache, loader *config.Loader, authMgr *auth.Auth, dir string, c *Context, localOnly bool) {
-	chain := ActiveConfigChain(dir, authMgr, loader)
-	hierarchyHash, err := HierarchyHash(chain, loader)
+	hierarchyHash, err := HierarchyHash(AuthorizedConfigDirs(dir, authMgr, loader), loader)
 	if err != nil {
 		return
 	}
@@ -239,8 +229,7 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 		return false
 	}
 
-	activeChain := ActiveConfigChain(dir, authMgr, loader)
-	currentHash, err := HierarchyHash(activeChain, loader)
+	currentHash, err := HierarchyHash(AuthorizedConfigDirs(dir, authMgr, loader), loader)
 	if err != nil {
 		return false
 	}
@@ -248,13 +237,14 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 	return currentHash == entry.HierarchyHash
 }
 
-// HierarchyHash computes a composite hash from the global config and all
-// configs in the chain: the colon-joined per-file hashes, sensitive to
-// changes in any file the merged context can come from.
+// HierarchyHash computes a composite hash from the global config and the
+// configs of the given directories: the colon-joined per-file hashes,
+// sensitive to changes in any file the merged context can come from.
 //
-// The global config is hashed whether or not the chain opts out of it with
-// ignore_global: telling would mean loading every config of the chain, and
-// an opted-out project only pays a needless rebuild when global changes.
+// It is given every authorized directory (AuthorizedConfigDirs) and takes the
+// global config along, whether or not local_only or ignore_global leaves some
+// of them out: telling would mean parsing them all, which every exec would
+// pay, and an opted-out project only pays a needless rebuild when one changes.
 func HierarchyHash(configDirs []string, loader *config.Loader) (string, error) {
 	configPaths := make([]string, 0, len(configDirs)+1)
 	if globalPath, err := config.GetGlobalConfigPath(); err == nil {

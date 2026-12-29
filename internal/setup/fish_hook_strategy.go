@@ -56,7 +56,8 @@ func (s *FishHookStrategy) Install() error {
 	}
 
 	// Step 2: Add source line to config.fish inside is-interactive block
-	sourceLine := fmt.Sprintf("    test -f %s; and source %s", s.hookPath, s.hookPath)
+	hookWord := shell.CommandWord(shell.Fish, s.hookPath)
+	sourceLine := fmt.Sprintf("    test -f %s; and source %s", hookWord, hookWord)
 
 	// Check if RC file exists
 	data, err := os.ReadFile(s.rcFile)
@@ -84,7 +85,7 @@ end
 	content := string(data)
 
 	// Check if already present - look for both the source line and the hook path reference
-	if strings.Contains(content, s.hookPath) {
+	if hasActiveLine(content, s.hookPath) {
 		s.message = fmt.Sprintf("✓ Hook file updated at %s\n✓ Config file already configured", s.hookPath)
 		return nil
 	}

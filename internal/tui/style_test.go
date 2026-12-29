@@ -14,8 +14,8 @@ import (
 func withColor(t *testing.T, enabled bool) {
 	t.Helper()
 	previous := ColorEnabled()
-	SetColorEnabled(enabled)
-	t.Cleanup(func() { SetColorEnabled(previous) })
+	colorEnabled = enabled
+	t.Cleanup(func() { colorEnabled = previous })
 }
 
 func TestStyle_Render(t *testing.T) {
@@ -109,4 +109,9 @@ func TestResolveColor(t *testing.T) {
 	require.NoError(t, os.Unsetenv("NO_COLOR"))
 	t.Setenv("TERM", "dumb")
 	assert.False(t, resolveColor())
+}
+
+func TestEscape(t *testing.T) {
+	assert.Equal(t, "plain é 🔗 it's", Escape("plain é 🔗 it's"))
+	assert.Equal(t, `a\nb\x1b[2K\r\u202e`, Escape("a\nb\x1b[2K\r\u202e"))
 }

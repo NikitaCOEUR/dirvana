@@ -210,80 +210,6 @@ func TestParseCompletionOutput(t *testing.T) {
 	})
 }
 
-// TestValidateSimpleOutput tests validation of completion output
-func TestValidateSimpleOutput(t *testing.T) {
-	t.Run("valid simple output", func(t *testing.T) {
-		output := []byte("cmd1\ncmd2\ncmd3")
-		assert.True(t, validateSimpleOutput(output, 1))
-		assert.True(t, validateSimpleOutput(output, 2))
-		assert.True(t, validateSimpleOutput(output, 3))
-	})
-
-	t.Run("not enough valid lines", func(t *testing.T) {
-		output := []byte("cmd1\ncmd2")
-		assert.False(t, validateSimpleOutput(output, 3))
-	})
-
-	t.Run("empty output is invalid", func(t *testing.T) {
-		output := []byte("")
-		assert.False(t, validateSimpleOutput(output, 1))
-	})
-
-	t.Run("help text is invalid", func(t *testing.T) {
-		output := []byte("Usage: tool [options]\nOptions:\n  --help  Show help")
-		// validateSimpleOutput only checks for single-word lines
-		// "Usage:" and "Options:" are single words, so they might pass
-		// This test validates that multi-word help lines don't all count as valid
-		isValid := validateSimpleOutput(output, 3)
-		// We expect this to be false because not all lines are single words
-		assert.False(t, isValid, "help text with multiple words per line should not be fully valid")
-	})
-
-	t.Run("single word per line is valid", func(t *testing.T) {
-		output := []byte("checkout\ncommit\npush\npull")
-		assert.True(t, validateSimpleOutput(output, 3))
-	})
-
-	t.Run("commands with hyphens are valid", func(t *testing.T) {
-		output := []byte("docker-compose\nkubectl-get\nhelm-install")
-		assert.True(t, validateSimpleOutput(output, 2))
-	})
-
-	t.Run("commands with underscores are valid", func(t *testing.T) {
-		output := []byte("my_command\nother_command\nthird_command")
-		assert.True(t, validateSimpleOutput(output, 2))
-	})
-
-	t.Run("multi-word lines are invalid", func(t *testing.T) {
-		output := []byte("cmd1 is a command\ncmd2 is another\ncmd3")
-		// Only cmd3 is valid (single word)
-		assert.False(t, validateSimpleOutput(output, 2))
-		assert.True(t, validateSimpleOutput(output, 1))
-	})
-
-	t.Run("empty lines don't count", func(t *testing.T) {
-		output := []byte("cmd1\n\n\ncmd2\n\n")
-		assert.True(t, validateSimpleOutput(output, 2))
-		assert.False(t, validateSimpleOutput(output, 3))
-	})
-
-	t.Run("minLines of 0 requires at least one valid line", func(t *testing.T) {
-		output := []byte("cmd1")
-		assert.True(t, validateSimpleOutput(output, 0))
-
-		output = []byte("")
-		assert.False(t, validateSimpleOutput(output, 0))
-	})
-
-	t.Run("paths with slashes count as single word", func(t *testing.T) {
-		// This is a known limitation - paths are treated as single words
-		// if they don't have spaces
-		output := []byte("/path/to/file\n/another/path")
-		// These will count as single "words" since strings.Fields splits on whitespace
-		assert.True(t, validateSimpleOutput(output, 2))
-	})
-}
-
 // TestParseCompletionOutput_EdgeCases tests edge cases
 func TestParseCompletionOutput_EdgeCases(t *testing.T) {
 	t.Run("unicode characters", func(t *testing.T) {
@@ -310,20 +236,5 @@ func TestParseCompletionOutput_EdgeCases(t *testing.T) {
 
 		assert.Len(t, suggestions, 1)
 		assert.Equal(t, longLine, suggestions[0].Value)
-	})
-}
-
-// TestValidateSimpleOutput_EdgeCases tests edge cases
-func TestValidateSimpleOutput_EdgeCases(t *testing.T) {
-	t.Run("only whitespace", func(t *testing.T) {
-		output := []byte("   \n\t\n  ")
-		assert.False(t, validateSimpleOutput(output, 1))
-	})
-
-	t.Run("mixed valid and invalid", func(t *testing.T) {
-		output := []byte("valid1\ninvalid line with spaces\nvalid2")
-		// Should have 2 valid lines
-		assert.True(t, validateSimpleOutput(output, 2))
-		assert.False(t, validateSimpleOutput(output, 3))
 	})
 }

@@ -4,6 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // resolveSymlinks resolves symlinks to get the real path (needed for macOS where /tmp -> /private/tmp)
@@ -407,4 +410,32 @@ func TestAnyCondition(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With a file where a directory is expected, what is below does not exist:
+// that is an unmet condition, not a failure to evaluate it
+func TestConditions_PathBelowAFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), nil, 0o600))
+	for _, cond := range []Condition{FileCondition{Path: "config/x"}, DirCondition{Path: "config/x"}} {
+		ok, msg, err := cond.Evaluate(Context{WorkingDir: dir})
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Contains(t, msg, "does not exist")
+	}
+}
+
+type failingCondition struct{}
+
+func (failingCondition) Evaluate(Context) (bool, string, error) { return false, "", os.ErrPermission }
+
+func TestAnyCondition_ErrorDoesNotHideOneThatHolds(t *testing.T) {
+	t.Setenv("HOLDS", "1")
+	ok, _, err := AnyCondition{Conditions: []Condition{failingCondition{}, VarCondition{Name: "HOLDS"}}}.Evaluate(Context{})
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	ok, _, err = AnyCondition{Conditions: []Condition{failingCondition{}, VarCondition{Name: "UNSET_FOR_TEST"}}}.Evaluate(Context{})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.False(t, ok)
 }

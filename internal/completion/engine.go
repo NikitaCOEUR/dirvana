@@ -205,7 +205,9 @@ func (e *Engine) HasCachedDetection(tool string) bool {
 	return e.detectionCache.Get(tool) != ""
 }
 
-// Filter applies prefix filtering to suggestions
+// Filter applies prefix filtering to suggestions. For a word such as
+// --output=js, tools suggest the bare values (json): those are matched
+// against what follows the = and returned with the flag, as whole words.
 func (e *Engine) Filter(suggestions []Suggestion, prefix string) []Suggestion {
 	if prefix == "" {
 		return suggestions
@@ -214,6 +216,18 @@ func (e *Engine) Filter(suggestions []Suggestion, prefix string) []Suggestion {
 	var filtered []Suggestion
 	for _, s := range suggestions {
 		if strings.HasPrefix(s.Value, prefix) {
+			filtered = append(filtered, s)
+		}
+	}
+
+	flag, value, hasValue := strings.Cut(prefix, "=")
+	if len(filtered) > 0 || !hasValue || !strings.HasPrefix(flag, "-") {
+		return filtered
+	}
+	for _, s := range suggestions {
+		// A tool that ignored the word answers with its flags
+		if strings.HasPrefix(s.Value, value) && !strings.HasPrefix(s.Value, "-") {
+			s.Value = flag + "=" + s.Value
 			filtered = append(filtered, s)
 		}
 	}

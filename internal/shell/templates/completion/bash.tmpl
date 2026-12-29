@@ -3,7 +3,7 @@
 
 __dirvana_complete() {
   local cur prev words cword
-  _get_comp_words_by_ref -n : cur prev words cword 2>/dev/null || {
+  _get_comp_words_by_ref -n =: cur prev words cword 2>/dev/null || {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
     words=("${COMP_WORDS[@]}")
@@ -17,8 +17,14 @@ __dirvana_complete() {
 
   # Let dirvana handle ALL completion logic (fuzzy matching, filtering, etc.)
   local IFS=$'\n'
-  local suggestions
-  suggestions=($(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null))
+  local output line
+  local suggestions=()
+  output=$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null)
+  # Read line by line: an unquoted substitution would expand a suggestion
+  # holding a * or a [...] into file names
+  while IFS= read -r line; do
+    [ -n "$line" ] && suggestions+=("$line")
+  done <<<"$output"
 
   if [ ${#suggestions[@]} -gt 0 ]; then
     COMPREPLY=("${suggestions[@]}")
@@ -33,12 +39,7 @@ __dirvana_complete() {
       COMPREPLY[0]="$result"
     fi
 
-    # cur was read with -n : so dirvana sees "foo:ba" whole, but readline
-    # split the word at the colon and replaces only "ba": strip the part it
-    # keeps, or "foo:ba" completes to "foo:foo:bar"
-    if declare -F __ltrim_colon_completions >/dev/null; then
-      __ltrim_colon_completions "$cur"
-    fi
+    __dirvana_strip_kept_part "$cur"
 
     # If any suggestion ends with /, disable space after completion
     # Check after formatting to handle both raw and formatted completions
@@ -49,8 +50,29 @@ __dirvana_complete() {
     # Fallback to file completion
     # Use -o filenames with compgen to add / to directories
     compopt -o filenames 2>/dev/null
-    COMPREPLY=($(compgen -f -- "$cur"))
+    # In --file=./x, only what follows the = is a path
+    local path="$cur"
+    [[ "$cur" == -*=* ]] && path="${cur#*=}"
+    COMPREPLY=($(compgen -f -- "$path"))
+    __dirvana_strip_kept_part "$path"
   fi
+}
+
+# cur was read with -n =: so dirvana sees "foo:ba" and "--out=js" whole, but
+# readline split the word there and replaces only "ba" or "js": strip the part
+# it keeps, or "foo:ba" completes to "foo:foo:bar"
+__dirvana_strip_kept_part() {
+  local word="$1" kept="" sep part i
+  for sep in : =; do
+    if [[ "$word" == *"$sep"* && "${COMP_WORDBREAKS:-}" == *"$sep"* ]]; then
+      part="${word%"$sep"*}$sep"
+      ((${#part} > ${#kept})) && kept="$part"
+    fi
+  done
+  [ -n "$kept" ] || return 0
+  for i in "${!COMPREPLY[@]}"; do
+    COMPREPLY[i]="${COMPREPLY[i]#"$kept"}"
+  done
 }
 
 # Format completion descriptions (value\tdesc -> value  (desc))

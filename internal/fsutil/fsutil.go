@@ -19,8 +19,13 @@ const (
 
 // AtomicWrite writes data to filename atomically: the content is written
 // to a temporary file in the same directory, then renamed over the
-// destination. A crash mid-write can never leave a truncated file.
+// destination. A crash mid-write can never leave a truncated file. A symlink
+// is written through: renaming over it would cut a .bashrc off the dotfiles
+// repository it points into.
 func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
+	if resolved, err := filepath.EvalSymlinks(filename); err == nil {
+		filename = resolved
+	}
 	dir := filepath.Dir(filename)
 	tmpFile, err := os.CreateTemp(dir, ".dirvana-tmp-*")
 	if err != nil {

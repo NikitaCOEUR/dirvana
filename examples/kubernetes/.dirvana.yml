@@ -1,11 +1,6 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/NikitaCOEUR/dirvana/main/schema/dirvana.schema.json
 # Kubernetes Development Environment
 # Example configuration for working with Kubernetes clusters
-#
-# IMPORTANT: For kubectl completion to work, you need to have kubectl completion enabled:
-#   Bash: source <(kubectl completion bash)
-#   Zsh:  source <(kubectl completion zsh)
-# Add this to your ~/.bashrc or ~/.zshrc BEFORE the Dirvana hook
 
 aliases:
   # Simple kubectl alias with auto-detected completion
@@ -21,12 +16,8 @@ aliases:
   # Helm alias
   h: helm
 
-  # Custom deploy script with completion
-  deploy:
-    command: ./scripts/deploy.sh
-    completion:
-      bash: "complete -W 'dev staging prod' deploy"
-      zsh: "compdef '_arguments \"1: :(dev staging prod)\"' deploy"
+  # Deploy script
+  deploy: ./scripts/deploy.sh
 
 functions:
   # Get logs from all pods matching a pattern
@@ -49,7 +40,8 @@ functions:
 
 env:
   # Kubernetes context
-  KUBECONFIG: ~/.kube/config
+  # (values are set as written: the shell would not expand ~ or $HOME)
+  KUBECONFIG: '{{ env "HOME" }}/.kube/config'
 
   # Current context (dynamic)
   K8S_CONTEXT:

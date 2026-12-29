@@ -92,7 +92,7 @@ RUN mkdir /tmp/unpackaged-tool && printf '%s\n' \
 # =====================
 # Installation of native completions
 # =====================
-# kubectl completion pour bash et zsh
+# kubectl completion for bash and zsh
 RUN kubectl completion bash > /etc/bash_completion.d/kubectl && \
     mkdir -p /usr/share/zsh/site-functions && \
     kubectl completion zsh > /usr/share/zsh/site-functions/_kubectl
@@ -100,25 +100,24 @@ RUN kubectl completion bash > /etc/bash_completion.d/kubectl && \
 # terraform completion
 RUN terraform -install-autocomplete || true
 
-# aqua completion pour bash et zsh
+# aqua completion for bash and zsh
 RUN aqua completion bash > /etc/bash_completion.d/aqua && \
     aqua completion zsh > /usr/share/zsh/site-functions/_aqua
 
-# Configuration des shells pour charger les completions
+# Have the shells load the completions
 RUN echo 'source /etc/bash_completion' >> /root/.bashrc && \
     echo 'fpath=(/usr/share/zsh/site-functions $fpath)' >> /root/.zshrc && \
     echo 'autoload -Uz compinit' >> /root/.zshrc && \
     echo 'compinit -i' >> /root/.zshrc
 
 # =====================
-# Configuration des tests
+# Test configuration
 # =====================
 ENV TEST_SHELL=bash
 ENV ZDOTDIR=/root
 WORKDIR /app
 
-# Le code et le binaire seront montés via volume
-# On crée un lien symbolique vers le binaire compilé
+# The code and the binary are mounted as a volume: link to the built binary
 RUN ln -s /app/bin/dirvana /usr/local/bin/dirvana
 
 CMD ["sh", "-c", "cd tests/completion && go test -v ./..."]

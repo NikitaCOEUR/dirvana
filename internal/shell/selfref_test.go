@@ -1,0 +1,56 @@
+package shell
+
+import (
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestResetSelfReferences(t *testing.T) {
+	origin := "/user"
+	state := State{Env: map[string]*string{"DV_PATH": &origin, "DV_NEW": nil, "DV_VENV": &origin, "DV_PLAIN": &origin}}
+	for name, value := range map[string]string{
+		"DV_PATH": "/proj:/user", givenPrefix + "DV_PATH": "/proj:/user",
+		"DV_NEW": "/proj:", givenPrefix + "DV_NEW": "/proj:",
+		// Changed by the user since dirvana set it
+		"DV_VENV": "/venv:/proj:/user", givenPrefix + "DV_VENV": "/proj:/user",
+		"DV_PLAIN": "value",
+	} {
+		t.Setenv(name, value)
+	}
+
+	reset := state.ResetSelfReferences()
+	assert.Equal(t, []string{"DV_NEW", "DV_PATH"}, reset)
+	assert.Equal(t, "/user", os.Getenv("DV_PATH"))
+	_, set := os.LookupEnv("DV_NEW")
+	assert.False(t, set)
+	assert.Equal(t, "/venv:/proj:/user", os.Getenv("DV_VENV"))
+	assert.Equal(t, "value", os.Getenv("DV_PLAIN"))
+
+	// The session gets the same, and forgets every recorded value
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			code := GenerateSelfReferenceReset(state, reset, sh)
+			assert.Contains(t, code, exportLine(sh, "DV_PATH", "/user")+"\n")
+			for _, name := range []string{"DV_NEW", givenPrefix + "DV_PATH", givenPrefix + "DV_NEW", givenPrefix + "DV_VENV"} {
+				assert.Contains(t, code, unsetLine(sh, name)+"\n")
+			}
+			assert.NotContains(t, code, "DV_PLAIN")
+			assert.NotContains(t, code, exportLine(sh, "DV_VENV", "/user"))
+		})
+	}
+}
+
+func TestGenerate_RecordsSelfReferencingValues(t *testing.T) {
+	for sh, want := range map[string]string{
+		Bash: `export DIRVANA_GIVEN_DV_PATH="$DV_PATH"`,
+		Fish: `set -gx DIRVANA_GIVEN_DV_PATH "$DV_PATH"`,
+	} {
+		g := &Generator{Shell: sh}
+		g.WithSelfReferencing(map[string]bool{"DV_PATH": true})
+		require.Equal(t, []string{want}, g.recordGiven("DV_PATH"))
+		assert.Empty(t, g.recordGiven("DV_OTHER"))
+	}
+}

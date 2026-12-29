@@ -69,3 +69,14 @@ func runGenerated(t *testing.T, sh, setup, code, check string) (stdout, stderr s
 	require.NoError(t, cmd.Run(), "stdout:\n%s\nstderr:\n%s", out.String(), errOut.String())
 	return out.String(), errOut.String()
 }
+
+func TestGenerate_HereDocumentInShellEnv(t *testing.T) {
+	for _, sh := range []string{Bash, Zsh} {
+		t.Run(sh, func(t *testing.T) {
+			code := NewGenerator().WithShell(sh).Generate(nil, nil, nil, map[string]string{"HD": "cat <<EOF\nhello\nEOF"}, nil)
+			out, errOut := runGenerated(t, sh, "", code, `echo "[$HD]"`)
+			require.Equal(t, "[hello]\n", out)
+			require.Empty(t, errOut)
+		})
+	}
+}

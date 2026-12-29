@@ -15,21 +15,11 @@ func Edit(global bool) error {
 
 	if global {
 		// Edit global config
-		globalPath, err := config.GetGlobalConfigPath()
+		globalPath, err := prepareGlobalConfigPath()
 		if err != nil {
-			return fmt.Errorf("failed to get global config path: %w", err)
+			return err
 		}
 		configPath = globalPath
-
-		// If global config doesn't exist, create it
-		if _, err := os.Stat(configPath); os.IsNotExist(err) {
-			// Create directory if it doesn't exist
-			configDir := filepath.Dir(configPath)
-			if err := os.MkdirAll(configDir, 0o755); err != nil {
-				return fmt.Errorf("failed to create config directory: %w", err)
-			}
-			// Note: Will be created with default content below
-		}
 	} else {
 		// Edit local config
 		currentDir, err := os.Getwd()
@@ -84,10 +74,21 @@ func Edit(global bool) error {
 	}
 
 	// Open editor
-	cmd := exec.Command(editor, configPath)
+	cmd := editorCommand(editor, configPath)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	return cmd.Run()
+}
+
+// editorCommand builds the command opening path in editor. $EDITOR commonly
+// carries options ("code --wait"), which a shell has to split off, as git and
+// others do; one naming a program as it stands is run directly, so that a path
+// holding spaces works too.
+func editorCommand(editor, path string) *exec.Cmd {
+	if _, err := exec.LookPath(editor); err == nil {
+		return exec.Command(editor, path)
+	}
+	return exec.Command("sh", "-c", editor+` "$@"`, editor, path)
 }

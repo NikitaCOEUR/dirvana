@@ -78,11 +78,7 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 	require.NoError(t, err)
 
 	cfg := &config.Config{
-		Env: map[string]interface{}{
-			"SHELL_VAR": map[string]interface{}{
-				"sh": "echo test",
-			},
-		},
+		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test"}},
 	}
 
 	details := GetConfigDetails(cfg, authMgr, tmpDir)
@@ -94,11 +90,7 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 // TestGetConfigDetails_WithNilAuthManager tests with nil auth manager
 func TestGetConfigDetails_WithNilAuthManager(t *testing.T) {
 	cfg := &config.Config{
-		Env: map[string]interface{}{
-			"SHELL_VAR": map[string]interface{}{
-				"sh": "echo test",
-			},
-		},
+		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test"}},
 	}
 
 	details := GetConfigDetails(cfg, nil, "/test/dir")
@@ -116,9 +108,7 @@ func TestGetCompletionOverrides_NilConfig(t *testing.T) {
 // TestGetCompletionOverrides_SimpleAliases tests with simple string aliases
 func TestGetCompletionOverrides_SimpleAliases(t *testing.T) {
 	cfg := &config.Config{
-		Aliases: map[string]interface{}{
-			"simple": "echo test",
-		},
+		Aliases: map[string]config.AliasConfig{"simple": {Command: "echo test"}},
 	}
 
 	result := GetCompletionOverrides(cfg)
@@ -128,12 +118,7 @@ func TestGetCompletionOverrides_SimpleAliases(t *testing.T) {
 // TestGetCompletionOverrides_WithCompletionDisabled tests alias with completion disabled
 func TestGetCompletionOverrides_WithCompletionDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Aliases: map[string]interface{}{
-			"nocomp": map[string]interface{}{
-				"command":    "echo test",
-				"completion": false,
-			},
-		},
+		Aliases: map[string]config.AliasConfig{"nocomp": {Command: "echo test", NoCompletion: true}},
 	}
 
 	result := GetCompletionOverrides(cfg)
@@ -648,4 +633,24 @@ func TestConvertAliasesWithInfo_EmptyMap(t *testing.T) {
 
 	assert.NotNil(t, result)
 	assert.Empty(t, result)
+}
+
+// local_only belongs to the config that sets it, not to the leaf
+func TestGetHierarchyInfo_LocalOnlyOnItsOwnConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	parent := t.TempDir()
+	child := filepath.Join(parent, "child")
+	require.NoError(t, os.Mkdir(child, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, ".dirvana.yml"), []byte("local_only: true\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(child, ".dirvana.yml"), []byte("env: {A: b}\n"), 0o600))
+	authMgr, err := auth.New(filepath.Join(t.TempDir(), "auth.json"))
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(parent))
+	require.NoError(t, authMgr.Allow(child))
+
+	info, err := GetHierarchyInfo(child, authMgr)
+	require.NoError(t, err)
+	require.Len(t, info.LocalConfigs, 2)
+	assert.True(t, info.LocalConfigs[0].LocalOnly)
+	assert.False(t, info.LocalConfigs[1].LocalOnly)
 }

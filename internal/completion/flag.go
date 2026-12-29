@@ -3,6 +3,7 @@ package completion
 import (
 	"context"
 	"slices"
+	"strings"
 )
 
 // FlagCompleter handles tools that use --generate-shell-completion flag
@@ -25,8 +26,25 @@ func (f *FlagCompleter) Supports(ctx context.Context, tool string, _ []string) b
 		return false
 	}
 
-	// Use common validator to check if output looks like suggestions
-	return validateSimpleOutput(output, 1)
+	// Every line must read as a suggestion: help text does not
+	suggestions := parseFlagOutput(output)
+	for _, suggestion := range suggestions {
+		if len(strings.Fields(suggestion.Value)) != 1 {
+			return false
+		}
+	}
+	return len(suggestions) > 0
+}
+
+// parseFlagOutput parses what urfave/cli prints: "name:description" lines, or
+// the name alone when there is no description
+func parseFlagOutput(output []byte) []Suggestion {
+	suggestions := parseCompletionOutput(output, false)
+	for i := range suggestions {
+		s := &suggestions[i]
+		s.Value, s.Description, _ = strings.Cut(s.Value, ":")
+	}
+	return suggestions
 }
 
 // probeMarker is the flag urfave/cli v3 answers. v2 programs answer
@@ -35,10 +53,13 @@ func (f *FlagCompleter) probeMarker() string { return "generate-shell-completion
 
 // Complete uses --generate-shell-completion to get suggestions
 func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
-	// Build command: tool [args...] --generate-shell-completion
-	// Note: we pass all args INCLUDING the current word being completed.
-	// The caller-owned slice is shared with other completers running
+	// Like urfave/cli's own scripts, the word being completed is only passed
+	// when it is a flag: any other would be taken for an argument already
+	// given. The caller-owned slice is shared with other completers running
 	// concurrently in the engine, so never append to it in place.
+	if n := len(args); n > 0 && !strings.HasPrefix(args[n-1], "-") {
+		args = args[:n-1]
+	}
 	cmdArgs := slices.Concat(args, []string{"--generate-shell-completion"})
 
 	output, err := execWithTimeout(ctx, tool, cmdArgs...)
@@ -46,6 +67,7 @@ func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string
 		return nil, err
 	}
 
-	// One suggestion per line, no descriptions
-	return parseCompletionOutput(output, false), nil
+	suggestions := parseFlagOutput(output)
+	sortSuggestions(suggestions)
+	return suggestions, nil
 }

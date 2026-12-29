@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExternalHookStrategy_Install(t *testing.T) {
@@ -459,5 +462,35 @@ func TestExternalHookStrategy_UninstallKeepsAForeignDirvanaComment(t *testing.T)
 	}
 	if string(after) != original {
 		t.Errorf("RC file = %q, want it untouched %q", after, original)
+	}
+}
+
+func TestInstallHook_CommentedOutLineIsNotInstalled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, sh := range []string{"bash", "fish"} {
+		_, err := InstallHook(sh)
+		require.NoError(t, err)
+		rc, err := GetRCFilePath(sh)
+		require.NoError(t, err)
+		data, err := os.ReadFile(rc)
+		require.NoError(t, err)
+		lines := strings.Split(string(data), "\n")
+		for i, line := range lines {
+			if strings.Contains(line, "source ") {
+				lines[i] = "# " + line
+			}
+		}
+		require.NoError(t, os.WriteFile(rc, []byte(strings.Join(lines, "\n")), 0o600))
+
+		state, err := InspectHook(sh)
+		require.NoError(t, err)
+		assert.False(t, state.Installed, sh)
+		_, err = InstallHook(sh)
+		require.NoError(t, err)
+		state, err = InspectHook(sh)
+		require.NoError(t, err)
+		assert.True(t, state.Installed, sh)
 	}
 }

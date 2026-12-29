@@ -3,12 +3,14 @@ package cli
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/timing"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // ExportParams contains parameters for the Export command
@@ -38,18 +40,9 @@ func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log
 		return
 	}
 
-	// Check if currentDir is in the active chain
-	isInActiveChain := false
-	for _, dir := range currentActiveChain {
-		if dir == currentDir {
-			isInActiveChain = true
-			break
-		}
-	}
-
-	if !isInActiveChain {
+	if !slices.Contains(currentActiveChain, currentDir) {
 		// Current directory has local config but is not authorized
-		notifyUser("dirvana: config found in " + currentDir + " but not authorized. Run: dirvana allow\n")
+		notifyUser("dirvana: config found in " + tui.Escape(currentDir) + " but not authorized. Run: dirvana allow\n")
 		log.Debug().
 			Str("dir", currentDir).
 			Msg("Local dirvana config found but directory not authorized")
@@ -71,7 +64,7 @@ func stateFromConfig(prevDir string, comps *components) shell.State {
 		return shell.State{}
 	}
 	staticEnv, shellEnv := cfg.GetEnvVars()
-	return shell.NextState(shell.State{}, mapKeys(cfg.GetAliases()), mapKeys(cfg.Functions), nil).
+	return shell.NextState(shell.State{}, mapKeys(cfg.Aliases), mapKeys(cfg.Functions), nil).
 		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
 }
 
@@ -125,6 +118,9 @@ func Export(params ExportParams) error {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
 
+	// Before any config is loaded: templates read the environment
+	selfReset := shell.GenerateSelfReferenceReset(prevState, prevState.ResetSelfReferences(), targetShell)
+
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")
 
@@ -145,16 +141,16 @@ func Export(params ExportParams) error {
 	}
 	if mergedConfig == nil {
 		// Nothing applies here: undo whatever the session still has
-		fmt.Print(shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		fmt.Print(selfReset + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
 		return nil
 	}
 	timer.Mark("load_configs")
 
 	// Cache the merged configuration for fast completion/exec access
-	dctx := core.NewContext(mergedConfig.GetAliases(), mergedConfig.Functions)
+	dctx := core.NewContext(mergedConfig.Aliases, mergedConfig.Functions)
 
-	// Compute hierarchy hash from all active config paths
-	hierarchyHash, err := core.HierarchyHash(activeChain, comps.config)
+	// Hashed over the same directories exec and completion check it against
+	hierarchyHash, err := core.HierarchyHash(core.AuthorizedConfigDirs(currentDir, comps.auth, comps.config), comps.config)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
 	}
@@ -170,9 +166,7 @@ func Export(params ExportParams) error {
 	approvalDir := core.ShellApprovalDir(activeChain)
 	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
 		// Show shell commands for approval
-		if err := displayShellCommandsForApproval(shellEnv); err != nil {
-			return err
-		}
+		displayShellCommandsForApproval(shellEnv)
 		approved, err := promptShellApproval()
 		if err != nil || !approved {
 			// Only the commands are withheld. Failing the export instead
@@ -194,12 +188,13 @@ func Export(params ExportParams) error {
 		comps.shell.WithShell(targetShell)
 	}
 	comps.shell.WithBinary(shell.BinaryPath())
+	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv())
 
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
 	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv))
-	shellCode := shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+	shellCode := selfReset + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
 	timer.Mark("generate_shell")
 

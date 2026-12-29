@@ -74,8 +74,8 @@ Each test:
 4. Validates all features work
 
 A separate expect-based completion suite (`task test-completion`) exercises
-interactive TAB completion in Docker; it runs weekly in CI (bash only —
-the zsh variant is currently disabled due to expect scripting issues).
+interactive TAB completion in Docker for bash, zsh and fish; it runs weekly
+in CI, and on demand from the Actions tab.
 
 ---
 
@@ -91,13 +91,19 @@ dirvana/
 │   ├── cli/              # CLI commands
 │   ├── completion/       # Auto-completion engines
 │   ├── config/           # Configuration loading
-│   ├── context/          # Directory context
+│   ├── condition/        # when: conditions of aliases
+│   ├── core/             # Active configs and merged context
+│   ├── fsutil/           # State files and paths
 │   ├── logger/           # Logging
-│   ├── shell/            # Shell code generation
-│   └── timing/           # Performance timing
+│   ├── setup/            # Shell hook installation
+│   ├── shell/            # Shell code generation and templates
+│   ├── status/           # Status report
+│   ├── timing/           # Performance timing
+│   ├── trace/            # Execution tracing (dev builds)
+│   └── tui/              # Terminal output
 ├── pkg/
 │   └── version/          # Version information
-├── hooks/                # Shell hook scripts
+├── registry/             # Completion scripts registry
 ├── schema/               # JSON Schema
 ├── examples/             # Example configurations
 ├── tests/                # Integration tests

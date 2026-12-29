@@ -219,3 +219,17 @@ func TestEnvVarSupport_Shell(t *testing.T) {
 	shell = shellpkg.Detect("bash")
 	assert.Equal(t, "bash", shell)
 }
+
+func TestCompletionWords(t *testing.T) {
+	tests := map[string]struct{ args, want []string }{
+		"separator dropped":          {[]string{"dirvana", "completion", "--", "k", "get", ""}, []string{"k", "get", ""}},
+		"later separator kept":       {[]string{"dirvana", "completion", "--", "k", "exec", "--", "l"}, []string{"k", "exec", "--", "l"}},
+		"later completion word kept": {[]string{"dirvana", "completion", "--", "k", "completion", "ba"}, []string{"k", "completion", "ba"}},
+		"no words":                   {[]string{"dirvana", "completion"}, []string{}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, completionWords(tt.args))
+		})
+	}
+}

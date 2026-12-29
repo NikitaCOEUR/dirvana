@@ -51,7 +51,7 @@ func TestDetectionCache_TTL(t *testing.T) {
 }
 
 func TestDetectionCache_InvalidPath(t *testing.T) {
-	cache := NewDetectionCache("/nonexistent/path/cache.json")
+	cache := NewDetectionCache(filepath.Join(unusableDir(t), "cache.json"))
 	// Should create cache even if file doesn't exist
 	assert.NotNil(t, cache)
 
@@ -163,4 +163,21 @@ func TestDetectionCache_SetRenewsOnlyPastHalfTTL(t *testing.T) {
 	cache.Set("kubectl", "Cobra")
 	assert.True(t, cache.modified)
 	assert.WithinDuration(t, time.Now(), cache.cache["kubectl"].Timestamp, time.Minute)
+}
+
+// unusableDir returns a path no directory can be created at, root included:
+// it is below a regular file
+func unusableDir(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	return filepath.Join(file, "dir")
+}
+
+func TestDetectionCache_NullFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cache.json")
+	require.NoError(t, os.WriteFile(path, []byte("null"), 0o600))
+	cache := NewDetectionCache(path)
+	cache.Set("kubectl", "Cobra")
+	require.Equal(t, "Cobra", cache.Get("kubectl"))
 }

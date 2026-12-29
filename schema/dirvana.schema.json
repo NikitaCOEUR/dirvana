@@ -57,18 +57,22 @@
       "properties": {
         "file": {
           "type": "string",
+          "minLength": 1,
           "description": "Path to file that must exist (supports env var expansion like $VAR)"
         },
         "var": {
           "type": "string",
+          "minLength": 1,
           "description": "Environment variable that must be set and non-empty"
         },
         "dir": {
           "type": "string",
+          "minLength": 1,
           "description": "Path to directory that must exist (supports env var expansion)"
         },
         "command": {
           "type": "string",
+          "minLength": 1,
           "description": "Command that must exist in PATH"
         },
         "all": {
@@ -88,6 +92,7 @@
           "description": "At least one condition must be true (OR logic)"
         }
       },
+      "additionalProperties": false,
       "type": "object"
     },
     "EnvConfig": {
@@ -139,7 +144,7 @@
       "properties": {
         "aliases": {
           "patternProperties": {
-            "^[a-zA-Z_][a-zA-Z0-9_-]*$": {
+            "^[^-\\s\\x00-\\x1f\\x7f\"'`$\\\\;\u0026|\u003c\u003e(){}\\[\\]*?!#=/~^][^\\s\\x00-\\x1f\\x7f\"'`$\\\\;\u0026|\u003c\u003e(){}\\[\\]*?!#=/~^]*$": {
               "$ref": "#/$defs/AliasValue"
             }
           },
@@ -149,7 +154,7 @@
         },
         "functions": {
           "patternProperties": {
-            "^[a-zA-Z_][a-zA-Z0-9_-]*$": {
+            "^[^-\\s\\x00-\\x1f\\x7f\"'`$\\\\;\u0026|\u003c\u003e(){}\\[\\]*?!#=/~^][^\\s\\x00-\\x1f\\x7f\"'`$\\\\;\u0026|\u003c\u003e(){}\\[\\]*?!#=/~^]*$": {
               "type": "string"
             }
           },
@@ -159,7 +164,7 @@
         },
         "env": {
           "patternProperties": {
-            "^[a-zA-Z_][a-zA-Z0-9_]*$": {
+            "^[A-Za-z_][A-Za-z0-9_]*$": {
               "$ref": "#/$defs/EnvValue"
             }
           },

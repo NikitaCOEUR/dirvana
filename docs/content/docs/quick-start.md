@@ -42,8 +42,7 @@ aliases:
   gs: git status
   build: go build -o bin/app ./cmd
 
-# Aliases with auto-completion
-aliases:
+  # Alias with auto-completion
   k:
     command: kubectl
     completion: kubectl  # Now 'k <TAB>' works!

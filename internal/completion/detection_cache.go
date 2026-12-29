@@ -2,6 +2,7 @@ package completion
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -127,5 +128,12 @@ func (c *DetectionCache) load() error {
 		return err
 	}
 
-	return json.Unmarshal(data, &c.cache)
+	if err := json.Unmarshal(data, &c.cache); err != nil {
+		return err
+	}
+	if c.cache == nil {
+		// "null" decodes to a nil map, which a later Set would panic on
+		return errors.New("no detections in cache file")
+	}
+	return nil
 }

@@ -1,12 +1,24 @@
 // Package completion provides a pluggable completion system with multiple strategies.
 package completion
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strings"
+)
 
 // Suggestion represents a single completion suggestion
 type Suggestion struct {
 	Value       string // The actual value to complete
 	Description string // Optional description/help text
+}
+
+// sortSuggestions orders suggestions by value, as a shell does with the
+// answers of a tool that does not ask for its own order to be kept
+func sortSuggestions(suggestions []Suggestion) {
+	slices.SortStableFunc(suggestions, func(a, b Suggestion) int {
+		return strings.Compare(a.Value, b.Value)
+	})
 }
 
 // Completer defines the interface for completion strategies.
@@ -20,7 +32,7 @@ type Completer interface {
 	Supports(ctx context.Context, tool string, args []string) bool
 
 	// Complete returns completion suggestions for the given tool and arguments
-	// Returns suggestions and nil if successful, or nil and error if failed
+	// Returns suggestions in the order to show them, or an error if failed
 	Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error)
 }
 

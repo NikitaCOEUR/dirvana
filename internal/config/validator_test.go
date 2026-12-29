@@ -119,20 +119,14 @@ func TestValidate_EmptyShellCommand(t *testing.T) {
 	assert.Contains(t, result.Errors[0].Message, "Shell command is empty")
 }
 
+// The export runs a command of several lines, so validate accepts it
 func TestValidate_MultilineShellCommand(t *testing.T) {
-	tmpDir := t.TempDir()
-	configPath := filepath.Join(tmpDir, ".dirvana.yml")
-	content := `env:
-  VAR:
-    sh: "line1\nline2"
-`
-	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
+	configPath := filepath.Join(t.TempDir(), ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("env:\n  VAR:\n    sh: |\n      line1\n      line2\n"), 0o644))
 
 	result, err := Validate(configPath)
 	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.Greater(t, len(result.Errors), 0)
-	assert.Contains(t, result.Errors[0].Message, "multiline")
+	assert.True(t, result.Valid, "%v", result.Errors)
 }
 
 // A folded block scalar (sh: >) ends with a newline; that is still a

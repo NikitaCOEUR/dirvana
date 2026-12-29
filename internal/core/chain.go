@@ -13,48 +13,41 @@ type ConfigProvider interface {
 	IsLocalOnly(dir string) bool
 }
 
-// ActiveConfigChain returns the list of directories whose configs should be
-// active for the given directory, respecting authorization and local_only
-// flags. Returns directories in order from root to leaf.
-func ActiveConfigChain(dir string, auth config.AuthChecker, configProvider ConfigProvider) []string {
+// AuthorizedConfigDirs returns the directories at or above dir that hold a
+// config the user authorized, from root to leaf. It reads no config file.
+func AuthorizedConfigDirs(dir string, auth config.AuthChecker, configProvider ConfigProvider) []string {
 	if dir == "" {
 		return []string{}
 	}
 
-	// Find all config files in the hierarchy
-	configDirs := configProvider.FindConfigs(dir)
-
-	if len(configDirs) == 0 {
-		return []string{}
-	}
-
-	var activeChain []string
-	localOnlyIndex := -1
-
-	// Process configs from root to leaf
-	for i, configDir := range configDirs {
-		// Check authorization if auth checker is provided
+	dirs := []string{}
+	for _, configDir := range configProvider.FindConfigs(dir) {
 		if auth != nil {
-			allowed, err := auth.IsAllowed(configDir)
-			if err != nil || !allowed {
-				continue // Skip unauthorized configs
+			if allowed, err := auth.IsAllowed(configDir); err != nil || !allowed {
+				continue
 			}
 		}
-
-		// Check for local_only flag
-		if configProvider.IsLocalOnly(configDir) {
-			// When we hit local_only, we need to discard previous configs
-			localOnlyIndex = i
-			activeChain = []string{configDir}
-		} else {
-			// Only add if we haven't hit a local_only yet, or we're after it
-			if localOnlyIndex == -1 || i > localOnlyIndex {
-				activeChain = append(activeChain, configDir)
-			}
-		}
+		dirs = append(dirs, configDir)
 	}
+	return dirs
+}
 
-	return activeChain
+// ActiveConfigChain returns the list of directories whose configs should be
+// active for the given directory, respecting authorization and local_only
+// flags. Returns directories in order from root to leaf.
+//
+// Telling local_only means parsing every config of the hierarchy: code that
+// only has to notice a change uses AuthorizedConfigDirs.
+func ActiveConfigChain(dir string, auth config.AuthChecker, configProvider ConfigProvider) []string {
+	chain := []string{}
+	for _, configDir := range AuthorizedConfigDirs(dir, auth, configProvider) {
+		if configProvider.IsLocalOnly(configDir) {
+			// Everything above a local_only config is discarded
+			chain = chain[:0]
+		}
+		chain = append(chain, configDir)
+	}
+	return chain
 }
 
 // ShellApprovalDir returns the directory on which the consent for the env sh:

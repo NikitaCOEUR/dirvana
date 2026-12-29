@@ -65,8 +65,9 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 	// Set local configs info
 	data.LocalConfigs = hierarchyInfo.LocalConfigs
 
-	// Check authorization only if there are configs
-	hasConfigs := len(data.LocalConfigs) > 0 || (data.GlobalConfig != nil && data.GlobalConfig.Exists)
+	// Only local configs are authorized. The global one comes along with them
+	// and does nothing alone, so there is nothing to allow where it is alone.
+	hasConfigs := len(data.LocalConfigs) > 0
 	data.HasAnyConfig = hasConfigs
 
 	loader := config.New()

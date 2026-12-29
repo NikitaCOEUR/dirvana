@@ -1,6 +1,7 @@
 package completion
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -252,4 +253,24 @@ echo ":0"
 		assert.Contains(t, values, "create")
 		assert.Contains(t, values, "delete")
 	})
+}
+
+func TestCobraCompleter_Order(t *testing.T) {
+	complete := func(directive int) []string {
+		tool := filepath.Join(t.TempDir(), "tool")
+		script := fmt.Sprintf("#!/bin/sh\nprintf 'small\\nlarge\\nmedium\\n:%d\\n'\n", directive)
+		require.NoError(t, os.WriteFile(tool, []byte(script), 0o755))
+
+		suggestions, err := NewCobraCompleter().Complete(t.Context(), tool, []string{""})
+		require.NoError(t, err)
+		var values []string
+		for _, s := range suggestions {
+			values = append(values, s.Value)
+		}
+		return values
+	}
+
+	// Sorted, as shells do, unless the tool asks for its own order
+	assert.Equal(t, []string{"large", "medium", "small"}, complete(ShellCompDirectiveNoFileComp))
+	assert.Equal(t, []string{"small", "large", "medium"}, complete(ShellCompDirectiveNoFileComp|ShellCompDirectiveKeepOrder))
 }

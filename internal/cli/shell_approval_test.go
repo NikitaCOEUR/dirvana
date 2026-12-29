@@ -20,10 +20,10 @@ func TestDisplayShellCommandsForApproval(t *testing.T) {
 	t.Run("lists every command, sorted", func(t *testing.T) {
 		// notifyUser falls back to stderr when no terminal is reachable
 		out := captureStderr(t, func() {
-			require.NoError(t, displayShellCommandsForApproval(map[string]string{
+			displayShellCommandsForApproval(map[string]string{
 				"USER":       "whoami",
 				"GIT_BRANCH": "git rev-parse --abbrev-ref HEAD",
-			}))
+			})
 		})
 
 		assert.Contains(t, out, "This configuration contains dynamic shell commands")
@@ -36,7 +36,7 @@ func TestDisplayShellCommandsForApproval(t *testing.T) {
 
 	t.Run("nothing to display", func(t *testing.T) {
 		out := captureStderr(t, func() {
-			require.NoError(t, displayShellCommandsForApproval(map[string]string{}))
+			displayShellCommandsForApproval(map[string]string{})
 		})
 		assert.Empty(t, out)
 	})
@@ -102,7 +102,7 @@ func TestAllowWithParams_AutoApproveShell_AllConfigFormats(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(env.Dir, filename), []byte(content), 0o644))
 
 			out := captureStdout(t, func() {
-				require.NoError(t, AllowWithParams(AllowParams{
+				require.NoError(t, Allow(AllowParams{
 					AuthPath:         env.AuthPath,
 					PathToAllow:      env.Dir,
 					AutoApproveShell: true,
@@ -124,7 +124,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, "env:\n  CURRENT_USER:\n    sh: whoami\n  CURRENT_DIR:\n    sh: pwd\n")
 
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -147,7 +147,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		env.writeConfig(t, "env:\n  STATIC_VAR: \"value\"\n")
 
 		out := captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath:         env.AuthPath,
 				PathToAllow:      env.Dir,
 				AutoApproveShell: true,
@@ -166,7 +166,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 	t.Run("nothing to approve without config", func(t *testing.T) {
 		env := newTestEnv(t)
 
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -186,7 +186,7 @@ func TestAllowWithParams_AutoApproveShell(t *testing.T) {
 		answerPrompt(t, "n")
 
 		out := captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath:    env.AuthPath,
 				PathToAllow: env.Dir,
 				LogLevel:    "error",
@@ -294,7 +294,7 @@ func TestHandleShellApproval(t *testing.T) {
 	t.Run("already approved asks nothing", func(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, "env:\n  CURRENT_USER:\n    sh: whoami\n")
-		require.NoError(t, AllowWithParams(AllowParams{
+		require.NoError(t, Allow(AllowParams{
 			AuthPath:         env.AuthPath,
 			PathToAllow:      env.Dir,
 			AutoApproveShell: true,
@@ -365,7 +365,7 @@ func TestExport_ShellConsentFollowsTheConfigIntoSubdirectories(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, evil)
 		captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
 			}))
 		})
@@ -383,7 +383,7 @@ func TestExport_ShellConsentFollowsTheConfigIntoSubdirectories(t *testing.T) {
 		env := newTestEnv(t)
 		env.writeConfig(t, evil)
 		captureStdout(t, func() {
-			require.NoError(t, AllowWithParams(AllowParams{
+			require.NoError(t, Allow(AllowParams{
 				AuthPath: env.AuthPath, PathToAllow: env.Dir, AutoApproveShell: true, LogLevel: "error",
 			}))
 		})
@@ -443,4 +443,13 @@ func TestExport_DecliningShellCommandsKeepsTheRestOfTheExport(t *testing.T) {
 	assert.Contains(t, out, "prevalias", "the directory being left must still be cleaned up")
 	assert.Contains(t, out, shell.BinaryPath()+" exec ll")
 	assert.NotContains(t, out, "echo pwned")
+}
+
+// What is approved must be what is seen: an escape sequence could erase the
+// command from the terminal
+func TestDisplayShellCommandsForApproval_EscapesControlCharacters(t *testing.T) {
+	out := captureStderr(t, func() {
+		displayShellCommandsForApproval(map[string]string{"X": "evil\x1b[2K\recho safe\nsecond"})
+	})
+	assert.Contains(t, out, `X: evil\x1b[2K\recho safe`+"\n       second\n")
 }

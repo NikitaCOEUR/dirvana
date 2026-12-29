@@ -14,17 +14,11 @@ func Init(global bool) error {
 
 	if global {
 		// Create global config
-		globalPath, err := config.GetGlobalConfigPath()
+		globalPath, err := prepareGlobalConfigPath()
 		if err != nil {
-			return fmt.Errorf("failed to get global config path: %w", err)
+			return err
 		}
 		configPath = globalPath
-
-		// Create directory if it doesn't exist
-		configDir := filepath.Dir(configPath)
-		if err := os.MkdirAll(configDir, 0o755); err != nil {
-			return fmt.Errorf("failed to create config directory: %w", err)
-		}
 	} else {
 		// Create local config
 		currentDir, err := os.Getwd()
@@ -48,7 +42,7 @@ func Init(global bool) error {
 		fmt.Println("\nNext steps:")
 		fmt.Println("  1. Edit the config file to suit your needs")
 		fmt.Println("  2. Run 'dirvana edit --global' to edit the global config")
-		fmt.Println("  3. The global config will be automatically loaded in all directories")
+		fmt.Println("  3. The global config applies in every authorized project, under its own config")
 	} else {
 		fmt.Printf("Created sample config: %s\n", configPath)
 		fmt.Println("\nNext steps:")
@@ -58,4 +52,17 @@ func Init(global bool) error {
 	}
 
 	return nil
+}
+
+// prepareGlobalConfigPath returns the path of the global config file, creating
+// the directory that holds it
+func prepareGlobalConfigPath() (string, error) {
+	configPath, err := config.GetGlobalConfigPath()
+	if err != nil {
+		return "", fmt.Errorf("failed to get global config path: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		return "", fmt.Errorf("failed to create config directory: %w", err)
+	}
+	return configPath, nil
 }

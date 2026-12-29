@@ -32,7 +32,7 @@ type Data struct {
 
 	// Authorization
 	Authorized   bool
-	HasAnyConfig bool // Whether there's any config (local or global) to authorize
+	HasAnyConfig bool // Whether there's any local config to authorize
 
 	// Configuration
 	GlobalConfig *GlobalInfo

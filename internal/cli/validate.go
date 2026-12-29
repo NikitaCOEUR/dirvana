@@ -26,29 +26,9 @@ func Validate(configPath string) error {
 
 	fmt.Printf("Validating: %s\n\n", configPath)
 
-	// Read file content for schema validation
-	content, err := os.ReadFile(configPath)
-	if err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	// First validate with JSON Schema
-	result, err := config.ValidateWithSchema(configPath, content)
+	result, err := config.Validate(configPath)
 	if err != nil {
 		return err
-	}
-
-	// If schema validation passes, run additional custom validations
-	if result.Valid {
-		customResult, err := config.Validate(configPath)
-		if err != nil {
-			return err
-		}
-		// Merge results
-		if !customResult.Valid {
-			result.Valid = false
-			result.Errors = append(result.Errors, customResult.Errors...)
-		}
 	}
 
 	if result.Valid {

@@ -276,11 +276,16 @@ func getRegistryPath(cacheDir, version string) string {
 	return filepath.Join(cacheDir, fmt.Sprintf("completion-registry-%s.yml", version))
 }
 
+// registryURL is where the registry of the given format version is published
+func (r *Registry) registryURL(version string) string {
+	return fmt.Sprintf("%s/%s/completion-scripts.yml", r.baseURL, version)
+}
+
 // downloadRegistry downloads the registry from GitHub
 //
 //nolint:unparam // version parameter is kept for future registry format versioning
 func (r *Registry) downloadRegistry(version string) ([]byte, error) {
-	downloadURL := fmt.Sprintf("%s/%s/completion-scripts.yml", r.baseURL, version)
+	downloadURL := r.registryURL(version)
 
 	// Validate URL
 	if err := validateURL(downloadURL); err != nil {
@@ -345,7 +350,7 @@ func (r *Registry) Load() (*RegistryConfig, error) {
 	}
 
 	// Download fresh registry
-	data, err := r.downloadRegistry(version)
+	config, err := r.fetchRegistry(version)
 	if err != nil {
 		// An expired registry still beats none
 		if cacheErr == nil {
@@ -355,10 +360,20 @@ func (r *Registry) Load() (*RegistryConfig, error) {
 		return nil, err
 	}
 
-	// Save to cache and parse
+	r.updateMemoryCache(config)
+	return config, nil
+}
+
+// fetchRegistry downloads the registry and caches it
+func (r *Registry) fetchRegistry(version string) (*RegistryConfig, error) {
+	data, err := r.downloadRegistry(version)
+	if err != nil {
+		return nil, err
+	}
 	config, err := saveCachedRegistry(r.cacheDir, version, data)
-	if err == nil {
-		r.updateMemoryCache(config)
+	if err != nil {
+		// Asking again on the next keypress would get the same answer
+		touchMarker(r.answerFailurePath(r.registryURL(version)))
 	}
 	return config, err
 }
@@ -415,8 +430,14 @@ func readRegistryFile(path string) (*RegistryConfig, time.Time, error) {
 	return &config, info.ModTime(), nil
 }
 
-// saveCachedRegistry saves registry data to cache and parses it
+// saveCachedRegistry parses registry data and saves it to cache. Data that
+// does not parse is not saved: it would replace a registry that does.
 func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig, error) {
+	var config RegistryConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse registry: %w", err)
+	}
+
 	registryPath := getRegistryPath(cacheDir, version)
 
 	// Create cache dir if needed
@@ -427,12 +448,6 @@ func saveCachedRegistry(cacheDir, version string, data []byte) (*RegistryConfig,
 	// Save registry to cache
 	if err := fsutil.AtomicWrite(registryPath, data, fsutil.StateFilePerm); err != nil {
 		return nil, fmt.Errorf("failed to cache registry: %w", err)
-	}
-
-	// Parse registry
-	var config RegistryConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse registry: %w", err)
 	}
 
 	return &config, nil

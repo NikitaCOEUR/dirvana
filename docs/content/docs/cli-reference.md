@@ -12,12 +12,13 @@ also settable via `DIRVANA_LOG_LEVEL`). Print the version with `dirvana --versio
 
 ### `dirvana setup`
 
-Automatically installs the shell hook for the detected shell (or `--shell bash|zsh|fish`).
+Automatically installs the shell hook for the detected shell, or the one named: `dirvana setup zsh`
+(`--shell zsh` does the same).
 Use `--uninstall` / `-u` to remove it.
 
 ```bash
 dirvana setup
-dirvana setup --shell zsh
+dirvana setup zsh
 dirvana setup --uninstall
 ```
 
@@ -38,7 +39,8 @@ Authorizes a directory (default: current directory) so its config loads automati
 If the effective configuration (inherited configs included) contains
 `env: {sh: ...}` commands — which run automatically on every `cd` — they are
 shown and consented to in the same interaction. You will only be prompted
-again when those commands change. `--auto-approve-shell` skips the prompt
+again when those commands change, or after an update that changes how
+approvals are recorded. `--auto-approve-shell` skips the prompt
 (useful for CI).
 
 An authorization applies to the directory itself, not to the path used to
@@ -68,11 +70,11 @@ Opens the local (or `--global`) config in `$VISUAL`/`$EDITOR`, creating it if ne
 
 ### `dirvana validate [config-file]`
 
-Validates a configuration file against the JSON Schema plus dirvana-specific rules.
+Reports everything Dirvana would ignore or refuse in a configuration file. It applies the rules used to load it, so a file it accepts works as written.
 
 ### `dirvana schema [output-file]`
 
-Prints (or writes with `--output`) the JSON Schema used for validation and editor integration.
+Prints (or writes with `--output`) the JSON Schema for editor integration.
 
 ## Environment
 

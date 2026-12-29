@@ -88,29 +88,29 @@ func TestInstallHook_NewInstallation(t *testing.T) {
 	assert.Contains(t, content, hookPath)
 }
 
-func TestIsHookInstalled(t *testing.T) {
+func TestInspectHook_Installed(t *testing.T) {
 	tmpDir := t.TempDir()
 	rcFile := filepath.Join(tmpDir, ".bashrc")
 
 	t.Setenv("HOME", tmpDir)
 
 	// Test when file doesn't exist
-	installed, err := IsHookInstalled("bash")
+	state, err := InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 
 	// Test when file exists without hook
 	require.NoError(t, os.WriteFile(rcFile, []byte("# My bashrc\n"), 0o644))
-	installed, err = IsHookInstalled("bash")
+	state, err = InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 
 	// Test after a real installation
 	_, err = InstallHook("bash")
 	require.NoError(t, err)
-	installed, err = IsHookInstalled("bash")
+	state, err = InspectHook("bash")
 	require.NoError(t, err)
-	assert.True(t, installed)
+	assert.True(t, state.Installed)
 }
 
 func TestInstallHook_PreservesExistingContent(t *testing.T) {
@@ -154,9 +154,9 @@ func TestGetRCFilePath_UnsupportedShell(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported shell")
 }
 
-func TestIsHookInstalled_Errors(t *testing.T) {
+func TestInspectHook_Installed_Errors(t *testing.T) {
 	// Test with unsupported shell
-	_, err := IsHookInstalled("ksh")
+	_, err := InspectHook("ksh")
 	assert.Error(t, err)
 }
 
@@ -217,9 +217,9 @@ func TestUninstallHook(t *testing.T) {
 	assert.NotContains(t, string(data), "dirvana")
 	assert.Contains(t, string(data), "Some other content")
 
-	installed, err := IsHookInstalled("bash")
+	state, err := InspectHook("bash")
 	require.NoError(t, err)
-	assert.False(t, installed)
+	assert.False(t, state.Installed)
 }
 
 func TestUninstallHook_NotInstalled(t *testing.T) {
@@ -491,4 +491,36 @@ func TestInstallHook_UpToDateNoUpdate(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, result.Updated, "Should not update when already up to date")
 	assert.Contains(t, result.Message, "up to date")
+}
+
+// Dotfiles are often links into a repository, and may be private: the RC file
+// is written through its link and keeps its mode
+func TestInstallHook_KeepsRCSymlinkAndMode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "my config"))
+	target := filepath.Join(home, "dotfiles-bashrc")
+	link := filepath.Join(home, ".bashrc")
+	require.NoError(t, os.WriteFile(target, []byte("export TOKEN=x\n"), 0o600))
+	require.NoError(t, os.Symlink(target, link))
+
+	_, err := InstallHook("bash")
+	require.NoError(t, err)
+
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.NotZero(t, info.Mode()&os.ModeSymlink, "still a link")
+	info, err = os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	data, err := os.ReadFile(target)
+	require.NoError(t, err)
+	hook := filepath.Join(home, "my config", "dirvana", "hook-bash.sh")
+	assert.Contains(t, string(data), "source '"+hook+"'", "a path with a space is one word")
+
+	_, err = UninstallHook("bash")
+	require.NoError(t, err)
+	data, err = os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "export TOKEN=x\n", string(data))
 }

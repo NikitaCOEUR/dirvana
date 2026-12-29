@@ -53,10 +53,15 @@ func SelectInstallStrategy(shellName string) (InstallStrategy, error) {
 	return NewExternalHookStrategy(shellName)
 }
 
-// atomicWrite writes an RC or hook file atomically (0644: shell config
-// files are conventionally world-readable)
+// atomicWrite writes an RC or hook file atomically. A new file gets 0644
+// (shell config files are conventionally world-readable), an existing one
+// keeps its mode: an RC file made private may hold secrets.
 func atomicWrite(filename string, data []byte) error {
-	return fsutil.AtomicWrite(filename, data, 0o644)
+	perm := os.FileMode(0o644)
+	if info, err := os.Stat(filename); err == nil {
+		perm = info.Mode().Perm()
+	}
+	return fsutil.AtomicWrite(filename, data, perm)
 }
 
 // removeSourcedHook drops the comment and source line Install added for
@@ -117,7 +122,18 @@ func sourcedHookInstalled(hookPath, rcFile string) bool {
 		return false
 	}
 
-	return strings.Contains(string(data), hookPath)
+	return hasActiveLine(string(data), hookPath)
+}
+
+// hasActiveLine reports whether a line of an RC file holds text, those the
+// user commented out aside: a hook sourced from one never runs
+func hasActiveLine(content, text string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.Contains(line, text) && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			return true
+		}
+	}
+	return false
 }
 
 // uninstallSourcedHook removes the hook file and the lines sourcing it from

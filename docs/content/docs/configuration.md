@@ -141,6 +141,14 @@ env:
     sh: git remote get-url origin | sed 's/.*github.com:\(.*\)\.git/\1/'
 ```
 
+A variable can extend its own value. It always starts from the value it had before Dirvana, so it does not grow as you move around the project:
+
+```yaml
+env:
+  PATH:
+    sh: echo "{{.DIRVANA_DIR}}/bin:$PATH"
+```
+
 > [!WARNING]
 > **Security Note:** Dynamic environment variables require explicit user authorization to prevent execution of untrusted code.
 

@@ -100,7 +100,7 @@ env:
 	require.NoError(t, err)
 
 	// Authorize the directory
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	params := StatusParams{
@@ -135,7 +135,7 @@ func TestStatus_WithCache(t *testing.T) {
 	require.NoError(t, err)
 
 	// Authorize the directory
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	// First export to populate cache
@@ -179,8 +179,8 @@ func TestStatus_WithHierarchy(t *testing.T) {
 	require.NoError(t, os.WriteFile(childConfig, []byte(childAliasConfig), 0o644))
 
 	// Authorize both directories
-	require.NoError(t, Allow(authPath, parentDir))
-	require.NoError(t, Allow(authPath, childDir))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: parentDir}))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: childDir}))
 
 	// Change to child dir
 	originalWd, err := os.Getwd()
@@ -224,7 +224,7 @@ ignore_global: true
 	require.NoError(t, err)
 
 	// Authorize the directory
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	params := StatusParams{
@@ -258,7 +258,7 @@ func TestStatus_WithLongAlias(t *testing.T) {
 	require.NoError(t, err)
 
 	// Authorize the directory
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	params := StatusParams{
@@ -304,7 +304,7 @@ func TestStatus_WithAdvancedAliases(t *testing.T) {
 	require.NoError(t, err)
 
 	// Authorize the directory
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	params := StatusParams{
@@ -319,7 +319,7 @@ func TestStatus_WithAdvancedAliases(t *testing.T) {
 
 func TestStatus_InvalidCachePath(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := "/invalid/path/that/does/not/exist/cache.json"
+	cachePath := filepath.Join(unusableDir(t), "cache.json")
 	authPath := filepath.Join(tmpDir, "auth.json")
 
 	originalWd, err := os.Getwd()
@@ -331,7 +331,7 @@ func TestStatus_InvalidCachePath(t *testing.T) {
 	configPath := filepath.Join(tmpDir, ".dirvana.yml")
 	err = os.WriteFile(configPath, []byte("aliases:\n  test: echo test\n"), 0o644)
 	require.NoError(t, err)
-	err = Allow(authPath, tmpDir)
+	err = Allow(AllowParams{AuthPath: authPath, PathToAllow: tmpDir})
 	require.NoError(t, err)
 
 	params := StatusParams{CachePath: cachePath, AuthPath: authPath}
@@ -342,7 +342,7 @@ func TestStatus_InvalidCachePath(t *testing.T) {
 func TestStatus_InvalidAuthPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	cachePath := filepath.Join(tmpDir, "cache.json")
-	authPath := "/invalid/path/that/does/not/exist/auth.json"
+	authPath := filepath.Join(unusableDir(t), "auth.json")
 
 	originalWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -377,8 +377,8 @@ func TestStatus_WithMixedAuthorizations(t *testing.T) {
 	require.NoError(t, os.WriteFile(configC, []byte("aliases:\n  c: echo c\n"), 0o644))
 
 	// Authorize only A and C, not B
-	require.NoError(t, Allow(authPath, dirA))
-	require.NoError(t, Allow(authPath, dirC))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: dirA}))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: dirC}))
 
 	// Change to dirC
 	originalWd, err := os.Getwd()
@@ -415,8 +415,8 @@ func TestStatus_WithLocalOnly(t *testing.T) {
 	require.NoError(t, os.WriteFile(configChild, []byte("local_only: true\naliases:\n  child: echo child\n"), 0o644))
 
 	// Authorize both directories
-	require.NoError(t, Allow(authPath, dirParent))
-	require.NoError(t, Allow(authPath, dirChild))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: dirParent}))
+	require.NoError(t, Allow(AllowParams{AuthPath: authPath, PathToAllow: dirChild}))
 
 	// Change to dirChild
 	originalWd, err := os.Getwd()

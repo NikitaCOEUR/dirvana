@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 
 	dircli "github.com/NikitaCOEUR/dirvana/internal/cli"
 	"github.com/urfave/cli/v3"
@@ -74,23 +75,16 @@ func newCompletionCmd(paths appPaths) *cli.Command {
 // treats "--" as a special separator and filters it out, but we need it
 // for kubectl-style completion.
 func completionWords(rawArgs []string) []string {
-	var words []string
-	foundCompletion := false
-	skipFirstDoubleDash := true
-	for _, arg := range rawArgs {
-		if arg == "completion" {
-			foundCompletion = true
-			continue
-		}
-		if foundCompletion {
-			// Skip the first "--" which is just bash's separator
-			// but keep subsequent "--" as they might be meaningful (e.g., kubectl -- ...)
-			if arg == "--" && skipFirstDoubleDash {
-				skipFirstDoubleDash = false
-				continue
-			}
-			words = append(words, arg)
-		}
+	i := slices.Index(rawArgs, "completion")
+	if i < 0 {
+		return nil
+	}
+	// Only the first "completion" is the command and only a "--" right after
+	// it is the separator: "k completion ba" and "k exec pod -- l" hold both
+	// as words of their own
+	words := rawArgs[i+1:]
+	if len(words) > 0 && words[0] == "--" {
+		words = words[1:]
 	}
 	return words
 }

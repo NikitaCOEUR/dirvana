@@ -4,6 +4,7 @@ package cache
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,23 +144,9 @@ func (c *Cache) ClearHierarchy(dir string) error {
 	defer c.mu.Unlock()
 
 	dir = cacheKey(dir)
-
-	// Track which entries to delete
-	toDelete := []string{}
-
-	for path := range c.entries {
-		// Delete if path is the directory or is within its hierarchy
-		cleanPath := fsutil.NormalizePath(path)
-		if cleanPath == dir || isParentOf(dir, cleanPath) || isParentOf(cleanPath, dir) {
-			toDelete = append(toDelete, path)
-		}
-	}
-
-	// Delete the entries
-	for _, path := range toDelete {
-		delete(c.entries, path)
-	}
-
+	maps.DeleteFunc(c.entries, func(path string, _ *Entry) bool {
+		return isWithin(dir, path) || isWithin(path, dir)
+	})
 	return c.persist()
 }
 
@@ -171,37 +158,22 @@ func (c *Cache) DeleteWithSubdirs(dir string) error {
 	defer c.mu.Unlock()
 
 	dir = cacheKey(dir)
-
-	// Track which entries to delete
-	toDelete := []string{}
-
-	for path := range c.entries {
-		// Delete if path is the directory or is a subdirectory
-		cleanPath := fsutil.NormalizePath(path)
-		if cleanPath == dir || isParentOf(dir, cleanPath) {
-			toDelete = append(toDelete, path)
-		}
-	}
-
-	// Delete the entries
-	for _, path := range toDelete {
-		delete(c.entries, path)
-	}
-
+	maps.DeleteFunc(c.entries, func(path string, _ *Entry) bool {
+		return isWithin(dir, path)
+	})
 	return c.persist()
 }
 
-// isParentOf checks if parent is a parent directory of child
-func isParentOf(parent, child string) bool {
+// isWithin checks if child is parent itself or somewhere below it
+func isWithin(parent, child string) bool {
 	rel, err := filepath.Rel(parent, child)
 	if err != nil {
 		return false
 	}
-	// Child is strictly under parent when the relative path is neither
-	// "." (same directory) nor escapes upward with "..". Only a whole ".."
-	// element escapes: "..data" (as Kubernetes mounts ConfigMaps) is an
+	// Child is outside when the relative path escapes upward. Only a whole
+	// ".." element does: "..data" (as Kubernetes mounts ConfigMaps) is an
 	// ordinary subdirectory.
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // load reads cache from disk
