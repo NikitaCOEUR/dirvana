@@ -72,7 +72,7 @@ func (s *ExternalHookStrategy) Install() error {
 	content := string(data)
 
 	// Check if already present by looking for the source line
-	if strings.Contains(content, sourceLine) {
+	if hasActiveLine(content, sourceLine) {
 		s.message = fmt.Sprintf("✓ Hook file updated at %s\n✓ RC file already configured", s.hookPath)
 		return nil
 	}

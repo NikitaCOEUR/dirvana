@@ -85,7 +85,7 @@ end
 	content := string(data)
 
 	// Check if already present - look for both the source line and the hook path reference
-	if strings.Contains(content, s.hookPath) {
+	if hasActiveLine(content, s.hookPath) {
 		s.message = fmt.Sprintf("✓ Hook file updated at %s\n✓ Config file already configured", s.hookPath)
 		return nil
 	}

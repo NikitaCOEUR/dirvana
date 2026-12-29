@@ -122,7 +122,18 @@ func sourcedHookInstalled(hookPath, rcFile string) bool {
 		return false
 	}
 
-	return strings.Contains(string(data), hookPath)
+	return hasActiveLine(string(data), hookPath)
+}
+
+// hasActiveLine reports whether a line of an RC file holds text, those the
+// user commented out aside: a hook sourced from one never runs
+func hasActiveLine(content, text string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		if strings.Contains(line, text) && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			return true
+		}
+	}
+	return false
 }
 
 // uninstallSourcedHook removes the hook file and the lines sourcing it from
