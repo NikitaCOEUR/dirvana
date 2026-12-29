@@ -74,27 +74,29 @@ func (a *Auth) ShellCommandsApproved(dir string, shellCmds map[string]string) bo
 	return auth != nil && auth.ShellCommandsHash == hashShellCommands(shellCmds)
 }
 
-// hashShellCommands computes a deterministic hash of shell commands
+// hashShellCommands computes a deterministic hash of shell commands. Names and
+// commands are quoted: written bare, a command holding a newline hashed like
+// two separate ones, and approving either approved both.
 func hashShellCommands(cmds map[string]string) string {
 	h := sha256.New()
 	for _, k := range slices.Sorted(maps.Keys(cmds)) {
 		// Write to hash (error can be safely ignored as hash.Hash.Write never fails)
-		_, _ = fmt.Fprintf(h, "%s=%s\n", k, cmds[k])
+		_, _ = fmt.Fprintf(h, "%q=%q\n", k, cmds[k])
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ApproveShellCommands saves shell command approval for a directory
 func (a *Auth) ApproveShellCommands(dir string, shellCmds map[string]string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	auth, _ := a.lookup(dir)
-	if auth == nil {
-		return fmt.Errorf("directory not authorized")
-	}
-	auth.ShellCommandsHash = hashShellCommands(shellCmds)
-	auth.ShellApprovedAt = time.Now()
-	return a.persist()
+	return a.update(func() (bool, error) {
+		auth, _ := a.lookup(dir)
+		if auth == nil {
+			return false, fmt.Errorf("directory not authorized")
+		}
+		auth.ShellCommandsHash = hashShellCommands(shellCmds)
+		auth.ShellApprovedAt = time.Now()
+		return true, nil
+	})
 }
 
 // DirAuth stores the authorization state of a directory, including dynamic shell command approval
@@ -134,38 +136,58 @@ func New(path string) (*Auth, error) {
 		return nil, err
 	}
 
-	if err := a.load(); err != nil && !os.IsNotExist(err) {
-		// Fail closed for reads: nothing is authorized
-		a.authorized = make(map[string]*DirAuth)
-		a.loadErr = err
-	}
+	a.reload()
 
 	return a, nil
 }
 
-// Allow adds a directory to the authorized list
-func (a *Auth) Allow(path string) error {
+// reload replaces the state with what the file holds now
+func (a *Auth) reload() {
+	// Fail closed for reads: nothing is authorized unless the file says so
+	a.authorized = make(map[string]*DirAuth)
+	a.loadErr = nil
+	if err := a.load(); err != nil && !os.IsNotExist(err) {
+		a.loadErr = err
+	}
+}
+
+// update applies change to the file's current content and writes it back when
+// change reports there is something to write. Every shell runs its own dirvana
+// and each write replaces the whole file, so without the lock and the reload
+// two of them at once would drop each other's authorizations - or bring back
+// one that was just revoked.
+func (a *Auth) update(change func() (bool, error)) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	existing, key := a.lookup(path)
-
-	// Check if already allowed - idempotent operation
-	if existing != nil && existing.Allowed {
-		return nil
+	unlock, err := fsutil.Lock(a.path)
+	if err != nil {
+		return err
 	}
+	defer unlock()
 
-	now := time.Now()
-	if existing == nil {
-		a.authorized[key] = &DirAuth{
-			Allowed:   true,
-			AllowedAt: now,
-		}
-	} else {
-		existing.Allowed = true
-		existing.AllowedAt = now
+	a.reload()
+	changed, err := change()
+	if err != nil || !changed {
+		return err
 	}
 	return a.persist()
+}
+
+// Allow adds a directory to the authorized list
+func (a *Auth) Allow(path string) error {
+	return a.update(func() (bool, error) {
+		entry, key := a.lookup(path)
+		if entry == nil {
+			entry = &DirAuth{}
+			a.authorized[key] = entry
+		} else if entry.Allowed {
+			return false, nil
+		}
+		entry.Allowed = true
+		entry.AllowedAt = time.Now()
+		return true, nil
+	})
 }
 
 // IsAllowed checks if a directory is authorized
@@ -179,14 +201,13 @@ func (a *Auth) IsAllowed(path string) (bool, error) {
 
 // Revoke removes a directory from the authorized list
 func (a *Auth) Revoke(path string) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	// Both spellings go: an entry left under the other one would keep the
-	// directory authorized after the user asked for that to stop
-	delete(a.authorized, fsutil.NormalizePath(path))
-	delete(a.authorized, fsutil.ResolvePath(path))
-	return a.persist()
+	return a.update(func() (bool, error) {
+		// Both spellings go: an entry left under the other one would keep the
+		// directory authorized after the user asked for that to stop
+		delete(a.authorized, fsutil.NormalizePath(path))
+		delete(a.authorized, fsutil.ResolvePath(path))
+		return true, nil
+	})
 }
 
 // List returns all authorized directories, sorted
@@ -199,11 +220,10 @@ func (a *Auth) List() []string {
 
 // Clear removes all authorized directories
 func (a *Auth) Clear() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	a.authorized = make(map[string]*DirAuth)
-	return a.persist()
+	return a.update(func() (bool, error) {
+		clear(a.authorized)
+		return true, nil
+	})
 }
 
 // load reads authorized directories from disk
@@ -222,7 +242,6 @@ func (a *Auth) load() error {
 		return fmt.Errorf("unsupported auth file version: %d", authFile.Version)
 	}
 
-	a.authorized = make(map[string]*DirAuth)
 	for path, auth := range authFile.Directories {
 		if auth != nil {
 			a.authorized[fsutil.NormalizePath(path)] = auth

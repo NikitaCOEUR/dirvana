@@ -263,7 +263,7 @@ func TestAuth_AllowIdempotent(t *testing.T) {
 	// Timestamp should be preserved
 	auth = a.GetAuth(testPath)
 	require.NotNil(t, auth)
-	assert.Equal(t, originalTimestamp, auth.AllowedAt, "AllowedAt should be preserved on idempotent call")
+	assert.True(t, originalTimestamp.Equal(auth.AllowedAt), "AllowedAt should be preserved on idempotent call")
 
 	// File should not have been modified
 	stat2, err := os.Stat(authPath)
