@@ -177,17 +177,26 @@ type AnyCondition struct {
 // Evaluate implements Condition
 func (c AnyCondition) Evaluate(ctx Context) (bool, string, error) {
 	var allMessages []string
+	var firstErr error
 
 	for _, cond := range c.Conditions {
 		ok, msg, err := cond.Evaluate(ctx)
 		if err != nil {
-			return false, "", err
+			// Another condition may still hold, which is all it takes
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if ok {
 			// At least one condition passed
 			return true, "", nil
 		}
 		allMessages = append(allMessages, msg)
+	}
+
+	if firstErr != nil {
+		return false, "", firstErr
 	}
 
 	// All conditions failed

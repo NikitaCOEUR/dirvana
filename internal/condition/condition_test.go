@@ -424,3 +424,18 @@ func TestConditions_PathBelowAFile(t *testing.T) {
 		assert.Contains(t, msg, "does not exist")
 	}
 }
+
+type failingCondition struct{}
+
+func (failingCondition) Evaluate(Context) (bool, string, error) { return false, "", os.ErrPermission }
+
+func TestAnyCondition_ErrorDoesNotHideOneThatHolds(t *testing.T) {
+	t.Setenv("HOLDS", "1")
+	ok, _, err := AnyCondition{Conditions: []Condition{failingCondition{}, VarCondition{Name: "HOLDS"}}}.Evaluate(Context{})
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	ok, _, err = AnyCondition{Conditions: []Condition{failingCondition{}, VarCondition{Name: "UNSET_FOR_TEST"}}}.Evaluate(Context{})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.False(t, ok)
+}

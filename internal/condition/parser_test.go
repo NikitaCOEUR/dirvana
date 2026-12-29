@@ -19,7 +19,7 @@ func TestParse_EmptyWhen(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for empty When, got nil")
 	}
-	if err.Error() != "when block must specify at least one condition" {
+	if err.Error() != "when block must specify at least one condition, and only file, var, dir, command, all or any" {
 		t.Errorf("Unexpected error message: %v", err)
 	}
 }

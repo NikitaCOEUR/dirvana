@@ -38,7 +38,7 @@ func validateConditions(atomicCount int, when *config.When) error {
 
 	// Must have at least one condition
 	if atomicCount == 0 && !hasAll && !hasAny {
-		return fmt.Errorf("when block must specify at least one condition")
+		return fmt.Errorf("when block must specify at least one condition, and only file, var, dir, command, all or any")
 	}
 
 	// Cannot mix atomic and composite conditions at the same level
