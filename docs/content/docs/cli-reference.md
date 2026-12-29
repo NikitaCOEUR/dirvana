@@ -70,11 +70,11 @@ Opens the local (or `--global`) config in `$VISUAL`/`$EDITOR`, creating it if ne
 
 ### `dirvana validate [config-file]`
 
-Validates a configuration file against the JSON Schema plus dirvana-specific rules.
+Reports everything Dirvana would ignore or refuse in a configuration file. It applies the rules used to load it, so a file it accepts works as written.
 
 ### `dirvana schema [output-file]`
 
-Prints (or writes with `--output`) the JSON Schema used for validation and editor integration.
+Prints (or writes with `--output`) the JSON Schema for editor integration.
 
 ## Environment
 

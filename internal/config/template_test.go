@@ -10,40 +10,32 @@ import (
 )
 
 func TestExpandTemplate_DirvanaDir(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
-	result := expandTemplate("{{.DIRVANA_DIR}}", cfg.templateVars())
+	result := expandTemplate("{{.DIRVANA_DIR}}", vars)
 	assert.Equal(t, "/tmp/test/project", result)
 }
 
 func TestExpandTemplate_UserWorkingDir(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 
-	result := expandTemplate("{{.USER_WORKING_DIR}}", cfg.templateVars())
+	result := expandTemplate("{{.USER_WORKING_DIR}}", vars)
 	assert.Equal(t, cwd, result)
 }
 
 func TestExpandTemplate_CombinedVariables(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
-	result := expandTemplate("Project: {{.DIRVANA_DIR}}, CWD: {{.USER_WORKING_DIR}}", cfg.templateVars())
+	result := expandTemplate("Project: {{.DIRVANA_DIR}}, CWD: {{.USER_WORKING_DIR}}", vars)
 	assert.Contains(t, result, "Project: /tmp/test/project")
 	assert.Contains(t, result, "CWD: ")
 }
 
 func TestExpandTemplate_WithSprigFunctions(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	tests := []struct {
 		name     string
@@ -74,7 +66,7 @@ func TestExpandTemplate_WithSprigFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, cfg.templateVars())
+			result := expandTemplate(tt.template, vars)
 			if tt.expected != "" {
 				assert.Equal(t, tt.expected, result)
 			} else {
@@ -86,255 +78,59 @@ func TestExpandTemplate_WithSprigFunctions(t *testing.T) {
 }
 
 func TestExpandTemplate_InvalidTemplate(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	// Invalid template syntax should return original string
-	result := expandTemplate("{{.INVALID", cfg.templateVars())
+	result := expandTemplate("{{.INVALID", vars)
 	assert.Equal(t, "{{.INVALID", result)
 }
 
 func TestExpandTemplate_NoTemplate(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	// Plain text should pass through unchanged
-	result := expandTemplate("plain text without templates", cfg.templateVars())
+	result := expandTemplate("plain text without templates", vars)
 	assert.Equal(t, "plain text without templates", result)
 }
 
-func TestExpandAliasVars_SimpleString(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases: map[string]interface{}{
+func TestDecode_ExpandsTemplates(t *testing.T) {
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
 			"build": "cd {{.DIRVANA_DIR}} && make",
-		},
-	}
-
-	cfg.expandAliasVars(cfg.templateVars())
-
-	assert.Equal(t, "cd /tmp/test/project && make", cfg.Aliases["build"])
-}
-
-func TestExpandAliasVars_WithCommand(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases: map[string]interface{}{
-			"deploy": map[string]interface{}{
-				"command": "cd {{.DIRVANA_DIR}} && ./deploy.sh",
+			"deploy": map[string]any{
+				"command": "{{.DIRVANA_DIR}}/deploy.sh",
+				"else":    "echo 'not in {{.DIRVANA_DIR}}'",
+				"when": map[string]any{"all": []any{
+					map[string]any{"file": "{{.DIRVANA_DIR}}/config.yml"},
+					map[string]any{"any": []any{map[string]any{"dir": "{{.DIRVANA_DIR}}/build"}}},
+				}},
 			},
 		},
-	}
-
-	cfg.expandAliasVars(cfg.templateVars())
-
-	aliasMap := cfg.Aliases["deploy"].(map[string]interface{})
-	assert.Equal(t, "cd /tmp/test/project && ./deploy.sh", aliasMap["command"])
-}
-
-func TestExpandAliasVars_WithElse(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases: map[string]interface{}{
-			"kubectl": map[string]interface{}{
-				"command": "kubectl",
-				"else":    "echo 'Config not found at {{.DIRVANA_DIR}}'",
-			},
+		"functions": map[string]any{"goto": "cd {{.DIRVANA_DIR}}"},
+		"env": map[string]any{
+			"ROOT":   "{{.DIRVANA_DIR}}",
+			"NESTED": map[string]any{"value": "{{.DIRVANA_DIR}}/config.yml"},
+			"BRANCH": map[string]any{"sh": "cd {{.DIRVANA_DIR}} && git branch"},
 		},
-	}
+	})
 
-	cfg.expandAliasVars(cfg.templateVars())
-
-	aliasMap := cfg.Aliases["kubectl"].(map[string]interface{})
-	assert.Equal(t, "echo 'Config not found at /tmp/test/project'", aliasMap["else"])
-}
-
-func TestExpandAliasVars_WithWhenConditions(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases: map[string]interface{}{
-			"test": map[string]interface{}{
-				"command": "echo test",
-				"when": map[string]interface{}{
-					"file": "{{.DIRVANA_DIR}}/config.yml",
-					"dir":  "{{.DIRVANA_DIR}}/build",
-				},
-			},
+	assert.Equal(t, map[string]AliasConfig{
+		"build": {Command: "cd /tmp/test/project && make"},
+		"deploy": {
+			Command: "/tmp/test/project/deploy.sh",
+			Else:    "echo 'not in /tmp/test/project'",
+			When: &When{All: []When{
+				{File: "/tmp/test/project/config.yml"},
+				{Any: []When{{Dir: "/tmp/test/project/build"}}},
+			}},
 		},
-	}
-
-	cfg.expandAliasVars(cfg.templateVars())
-
-	aliasMap := cfg.Aliases["test"].(map[string]interface{})
-	whenMap := aliasMap["when"].(map[string]interface{})
-	assert.Equal(t, "/tmp/test/project/config.yml", whenMap["file"])
-	assert.Equal(t, "/tmp/test/project/build", whenMap["dir"])
-}
-
-func TestExpandFunctionVars(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Functions: map[string]string{
-			"goto":  "cd {{.DIRVANA_DIR}}",
-			"build": "cd {{.DIRVANA_DIR}} && make build",
-		},
-	}
-
-	cfg.expandFunctionVars(cfg.templateVars())
-
-	assert.Equal(t, "cd /tmp/test/project", cfg.Functions["goto"])
-	assert.Equal(t, "cd /tmp/test/project && make build", cfg.Functions["build"])
-}
-
-func TestExpandEnvVars_SimpleString(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Env: map[string]interface{}{
-			"PROJECT_ROOT": "{{.DIRVANA_DIR}}",
-			"BUILD_DIR":    "{{.DIRVANA_DIR}}/build",
-		},
-	}
-
-	cfg.expandEnvVars(cfg.templateVars())
-
-	assert.Equal(t, "/tmp/test/project", cfg.Env["PROJECT_ROOT"])
-	assert.Equal(t, "/tmp/test/project/build", cfg.Env["BUILD_DIR"])
-}
-
-func TestExpandEnvVars_WithShellCommand(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Env: map[string]interface{}{
-			"GIT_BRANCH": map[string]interface{}{
-				"sh": "cd {{.DIRVANA_DIR}} && git branch --show-current",
-			},
-		},
-	}
-
-	cfg.expandEnvVars(cfg.templateVars())
-
-	envMap := cfg.Env["GIT_BRANCH"].(map[string]interface{})
-	assert.Equal(t, "cd /tmp/test/project && git branch --show-current", envMap["sh"])
-}
-
-func TestExpandEnvVars_WithValue(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Env: map[string]interface{}{
-			"CONFIG_PATH": map[string]interface{}{
-				"value": "{{.DIRVANA_DIR}}/config.yml",
-			},
-		},
-	}
-
-	cfg.expandEnvVars(cfg.templateVars())
-
-	envMap := cfg.Env["CONFIG_PATH"].(map[string]interface{})
-	assert.Equal(t, "/tmp/test/project/config.yml", envMap["value"])
-}
-
-func TestExpandWhenVars_FileCondition(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
-
-	when := map[string]interface{}{
-		"file": "{{.DIRVANA_DIR}}/config.yml",
-	}
-
-	expandWhenVars(when, cfg.templateVars())
-
-	assert.Equal(t, "/tmp/test/project/config.yml", when["file"])
-}
-
-func TestExpandWhenVars_DirCondition(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
-
-	when := map[string]interface{}{
-		"dir": "{{.DIRVANA_DIR}}/build",
-	}
-
-	expandWhenVars(when, cfg.templateVars())
-
-	assert.Equal(t, "/tmp/test/project/build", when["dir"])
-}
-
-func TestExpandWhenVars_AllCondition(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
-
-	when := map[string]interface{}{
-		"all": []interface{}{
-			map[string]interface{}{
-				"file": "{{.DIRVANA_DIR}}/file1.txt",
-			},
-			map[string]interface{}{
-				"dir": "{{.DIRVANA_DIR}}/dir1",
-			},
-		},
-	}
-
-	expandWhenVars(when, cfg.templateVars())
-
-	allConds := when["all"].([]interface{})
-	fileCond := allConds[0].(map[string]interface{})
-	dirCond := allConds[1].(map[string]interface{})
-
-	assert.Equal(t, "/tmp/test/project/file1.txt", fileCond["file"])
-	assert.Equal(t, "/tmp/test/project/dir1", dirCond["dir"])
-}
-
-func TestExpandWhenVars_AnyCondition(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
-
-	when := map[string]interface{}{
-		"any": []interface{}{
-			map[string]interface{}{
-				"file": "{{.DIRVANA_DIR}}/file1.txt",
-			},
-			map[string]interface{}{
-				"file": "{{.DIRVANA_DIR}}/file2.txt",
-			},
-		},
-	}
-
-	expandWhenVars(when, cfg.templateVars())
-
-	anyConds := when["any"].([]interface{})
-	cond1 := anyConds[0].(map[string]interface{})
-	cond2 := anyConds[1].(map[string]interface{})
-
-	assert.Equal(t, "/tmp/test/project/file1.txt", cond1["file"])
-	assert.Equal(t, "/tmp/test/project/file2.txt", cond2["file"])
-}
-
-func TestExpandVars_Integration(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases: map[string]interface{}{
-			"build": "cd {{.DIRVANA_DIR}} && make",
-		},
-		Functions: map[string]string{
-			"goto": "cd {{.DIRVANA_DIR}}",
-		},
-		Env: map[string]interface{}{
-			"PROJECT_ROOT": "{{.DIRVANA_DIR}}",
-		},
-	}
-
-	cfg.ExpandVars()
-
-	// Check all expansions happened
-	assert.Equal(t, "cd /tmp/test/project && make", cfg.Aliases["build"])
-	assert.Equal(t, "cd /tmp/test/project", cfg.Functions["goto"])
-	assert.Equal(t, "/tmp/test/project", cfg.Env["PROJECT_ROOT"])
+	}, cfg.Aliases)
+	assert.Equal(t, map[string]string{"goto": "cd /tmp/test/project"}, cfg.Functions)
+	assert.Equal(t, map[string]EnvVar{
+		"ROOT":   {Value: "/tmp/test/project"},
+		"NESTED": {Value: "/tmp/test/project/config.yml"},
+		"BRANCH": {Sh: "cd /tmp/test/project && git branch"},
+	}, cfg.Env)
 }
 
 func TestLoad_WithTemplateExpansion(t *testing.T) {
@@ -362,20 +158,15 @@ functions:
 	cfg, err := loader.Load(configPath)
 	require.NoError(t, err)
 
-	// Verify ConfigDir was set
-	assert.Equal(t, tmpDir, cfg.ConfigDir)
-
 	// Verify templates were expanded
-	assert.Equal(t, tmpDir, cfg.Env["PROJECT_ROOT"])
-	assert.Equal(t, filepath.Base(tmpDir), cfg.Env["PROJECT_NAME"])
-	assert.Equal(t, "cd "+tmpDir+" && make", cfg.Aliases["build"])
+	assert.Equal(t, tmpDir, cfg.Env["PROJECT_ROOT"].Value)
+	assert.Equal(t, filepath.Base(tmpDir), cfg.Env["PROJECT_NAME"].Value)
+	assert.Equal(t, "cd "+tmpDir+" && make", cfg.Aliases["build"].Command)
 	assert.Equal(t, "cd "+tmpDir, cfg.Functions["goto"])
 }
 
 func TestExpandTemplate_WithPathFunctions(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project/subfolder",
-	}
+	vars := templateVars("/tmp/test/project/subfolder")
 
 	tests := []struct {
 		name     string
@@ -407,76 +198,30 @@ func TestExpandTemplate_WithPathFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, cfg.templateVars())
+			result := expandTemplate(tt.template, vars)
 			tt.check(t, result)
 		})
 	}
 }
 
 func TestExpandTemplate_MultipleNesting(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/home/user/projects/myapp",
-	}
+	vars := templateVars("/home/user/projects/myapp")
 
 	// Test nested directory structure
-	result := expandTemplate("{{.DIRVANA_DIR | dir | dir | base}}", cfg.templateVars())
+	result := expandTemplate("{{.DIRVANA_DIR | dir | dir | base}}", vars)
 	assert.Equal(t, "user", result)
 }
 
 func TestExpandTemplate_ConditionalLogic(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	// Test with Sprig's conditional functions
-	result := expandTemplate(`{{if .DIRVANA_DIR}}has dir{{else}}no dir{{end}}`, cfg.templateVars())
+	result := expandTemplate(`{{if .DIRVANA_DIR}}has dir{{else}}no dir{{end}}`, vars)
 	assert.Equal(t, "has dir", result)
 }
 
-func TestExpandEnvVars_EmptyMaps(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Env:       map[string]interface{}{},
-	}
-
-	cfg.expandEnvVars(cfg.templateVars())
-	assert.Empty(t, cfg.Env)
-}
-
-func TestExpandAliasVars_EmptyMaps(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Aliases:   map[string]interface{}{},
-	}
-
-	cfg.expandAliasVars(cfg.templateVars())
-	assert.Empty(t, cfg.Aliases)
-}
-
-func TestExpandFunctionVars_EmptyMaps(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-		Functions: map[string]string{},
-	}
-
-	cfg.expandFunctionVars(cfg.templateVars())
-	assert.Empty(t, cfg.Functions)
-}
-
-func TestExpandWhenVars_EmptyMap(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
-
-	when := map[string]interface{}{}
-	expandWhenVars(when, cfg.templateVars())
-	assert.Empty(t, when)
-}
-
 func TestExpandTemplate_WithStringFunctions(t *testing.T) {
-	cfg := &Config{
-		ConfigDir: "/tmp/test/project",
-	}
+	vars := templateVars("/tmp/test/project")
 
 	tests := []struct {
 		name     string
@@ -497,7 +242,7 @@ func TestExpandTemplate_WithStringFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, cfg.templateVars())
+			result := expandTemplate(tt.template, vars)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -507,15 +252,15 @@ func TestExpandTemplate_WithStringFunctions(t *testing.T) {
 // a key dirvana does not define must leave the string to that tool, not
 // render it as "<no value>" or empty.
 func TestExpandTemplate_ForeignTemplatesPassThrough(t *testing.T) {
-	cfg := &Config{ConfigDir: "/tmp/test/project"}
+	vars := templateVars("/tmp/test/project")
 
 	for _, s := range []string{
 		`docker ps --format "{{.Names}}"`,
 		`kubectl get pods -o go-template="{{range .items}}{{.metadata.name}}{{end}}"`,
 		`echo {{if .MISSING}}yes{{end}}`,
 	} {
-		assert.Equal(t, s, expandTemplate(s, cfg.templateVars()))
+		assert.Equal(t, s, expandTemplate(s, vars))
 	}
 
-	assert.Equal(t, "cd /tmp/test/project", expandTemplate("cd {{.DIRVANA_DIR}}", cfg.templateVars()))
+	assert.Equal(t, "cd /tmp/test/project", expandTemplate("cd {{.DIRVANA_DIR}}", vars))
 }

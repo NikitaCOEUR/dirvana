@@ -4,35 +4,20 @@ import (
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/stretchr/testify/assert"
 )
 
-// testCompletionMap mirrors buildCompletionMap from cli/helpers.go for test use.
-// This is intentionally a test-only helper to avoid importing the cli package.
 func testCompletionMap(aliases map[string]config.AliasConfig) map[string]string {
-	m := make(map[string]string)
-	for name, aliasConf := range aliases {
-		if aliasConf.Completion != nil {
-			if cmd, ok := aliasConf.Completion.(string); ok && cmd != "" {
-				m[name] = cmd
-			} else if b, ok := aliasConf.Completion.(bool); ok && !b {
-				continue
-			} else {
-				m[name] = aliasConf.Command
-			}
-		} else {
-			m[name] = aliasConf.Command
-		}
-	}
-	return m
+	return core.NewContext(aliases, nil).CompletionMap()
 }
 
 func TestGenerator_Generate(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"ll": {Command: "ls -la", Completion: nil},
-		"gs": {Command: "git status", Completion: nil},
+		"ll": {Command: "ls -la"},
+		"gs": {Command: "git status"},
 	}
 
 	functions := map[string]string{
@@ -72,7 +57,7 @@ func TestGenerator_WithShell(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"test": {Command: "echo test", Completion: nil},
+		"test": {Command: "echo test"},
 	}
 	cm := testCompletionMap(aliases)
 
@@ -109,7 +94,7 @@ func TestGenerator_GenerateAliasesOnly(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"ll": {Command: "ls -la", Completion: nil},
+		"ll": {Command: "ls -la"},
 	}
 
 	code := g.Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
@@ -159,7 +144,7 @@ func TestGenerator_EscapeQuotes(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"test": {Command: "echo 'it\\'s working'", Completion: nil},
+		"test": {Command: "echo 'it\\'s working'"},
 	}
 
 	staticEnv := map[string]string{
@@ -190,9 +175,9 @@ func TestGenerator_SortedOutput(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"zz": {Command: "zzz", Completion: nil},
-		"aa": {Command: "aaa", Completion: nil},
-		"mm": {Command: "mmm", Completion: nil},
+		"zz": {Command: "zzz"},
+		"aa": {Command: "aaa"},
+		"mm": {Command: "mmm"},
 	}
 
 	code := g.Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
@@ -210,7 +195,7 @@ func TestGenerator_EmptyValues(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"empty": {Command: "", Completion: nil},
+		"empty": {Command: ""},
 	}
 
 	staticEnv := map[string]string{
@@ -241,7 +226,7 @@ func TestGenerator_CompletionDisabled(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"noop": {Command: "echo nothing", Completion: false},
+		"noop": {Command: "echo nothing", NoCompletion: true},
 	}
 
 	code := g.Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
@@ -284,7 +269,7 @@ func TestGenerator_CompletionDisabled_NoCompletionRegistered(t *testing.T) {
 	g := NewGenerator().WithShell("fish")
 
 	aliases := map[string]config.AliasConfig{
-		"noop": {Command: "echo nothing", Completion: false},
+		"noop": {Command: "echo nothing", NoCompletion: true},
 	}
 
 	code := g.Generate(aliases, nil, nil, nil, testCompletionMap(aliases))

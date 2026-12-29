@@ -78,11 +78,7 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 	require.NoError(t, err)
 
 	cfg := &config.Config{
-		Env: map[string]interface{}{
-			"SHELL_VAR": map[string]interface{}{
-				"sh": "echo test",
-			},
-		},
+		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test"}},
 	}
 
 	details := GetConfigDetails(cfg, authMgr, tmpDir)
@@ -94,11 +90,7 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 // TestGetConfigDetails_WithNilAuthManager tests with nil auth manager
 func TestGetConfigDetails_WithNilAuthManager(t *testing.T) {
 	cfg := &config.Config{
-		Env: map[string]interface{}{
-			"SHELL_VAR": map[string]interface{}{
-				"sh": "echo test",
-			},
-		},
+		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test"}},
 	}
 
 	details := GetConfigDetails(cfg, nil, "/test/dir")
@@ -116,9 +108,7 @@ func TestGetCompletionOverrides_NilConfig(t *testing.T) {
 // TestGetCompletionOverrides_SimpleAliases tests with simple string aliases
 func TestGetCompletionOverrides_SimpleAliases(t *testing.T) {
 	cfg := &config.Config{
-		Aliases: map[string]interface{}{
-			"simple": "echo test",
-		},
+		Aliases: map[string]config.AliasConfig{"simple": {Command: "echo test"}},
 	}
 
 	result := GetCompletionOverrides(cfg)
@@ -128,12 +118,7 @@ func TestGetCompletionOverrides_SimpleAliases(t *testing.T) {
 // TestGetCompletionOverrides_WithCompletionDisabled tests alias with completion disabled
 func TestGetCompletionOverrides_WithCompletionDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Aliases: map[string]interface{}{
-			"nocomp": map[string]interface{}{
-				"command":    "echo test",
-				"completion": false,
-			},
-		},
+		Aliases: map[string]config.AliasConfig{"nocomp": {Command: "echo test", NoCompletion: true}},
 	}
 
 	result := GetCompletionOverrides(cfg)

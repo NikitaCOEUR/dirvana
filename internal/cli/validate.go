@@ -2,11 +2,8 @@ package cli
 
 import (
 	"fmt"
-	"maps"
 	"os"
-	"slices"
 
-	"github.com/NikitaCOEUR/dirvana/internal/condition"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 )
 
@@ -29,33 +26,9 @@ func Validate(configPath string) error {
 
 	fmt.Printf("Validating: %s\n\n", configPath)
 
-	// Read file content for schema validation
-	content, err := os.ReadFile(configPath)
-	if err != nil {
-		return fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	// First validate with JSON Schema
-	result, err := config.ValidateWithSchema(configPath, content)
+	result, err := config.Validate(configPath)
 	if err != nil {
 		return err
-	}
-
-	// If schema validation passes, run additional custom validations
-	if result.Valid {
-		customResult, err := config.Validate(configPath)
-		if err != nil {
-			return err
-		}
-		result.Errors = append(result.Errors, customResult.Errors...)
-		if customResult.Valid {
-			whenErrors, err := validateConditions(configPath)
-			if err != nil {
-				return err
-			}
-			result.Errors = append(result.Errors, whenErrors...)
-		}
-		result.Valid = len(result.Errors) == 0
 	}
 
 	if result.Valid {
@@ -73,25 +46,4 @@ func Validate(configPath string) error {
 
 	// Return non-zero exit code
 	return fmt.Errorf("validation failed")
-}
-
-// validateConditions reports the when: blocks exec would refuse, such as one
-// mixing file: with all:, which the schema lets through
-func validateConditions(configPath string) ([]config.ValidationError, error) {
-	cfg, err := config.New().Load(configPath)
-	if err != nil {
-		return nil, err
-	}
-
-	var errs []config.ValidationError
-	aliases := cfg.GetAliases()
-	for _, name := range slices.Sorted(maps.Keys(aliases)) {
-		if aliases[name].When == nil {
-			continue
-		}
-		if _, err := condition.Parse(aliases[name].When); err != nil {
-			errs = append(errs, config.ValidationError{Field: "aliases/" + name + "/when", Message: err.Error()})
-		}
-	}
-	return errs, nil
 }

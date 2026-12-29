@@ -64,7 +64,7 @@ func stateFromConfig(prevDir string, comps *components) shell.State {
 		return shell.State{}
 	}
 	staticEnv, shellEnv := cfg.GetEnvVars()
-	return shell.NextState(shell.State{}, mapKeys(cfg.GetAliases()), mapKeys(cfg.Functions), nil).
+	return shell.NextState(shell.State{}, mapKeys(cfg.Aliases), mapKeys(cfg.Functions), nil).
 		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
 }
 
@@ -147,7 +147,7 @@ func Export(params ExportParams) error {
 	timer.Mark("load_configs")
 
 	// Cache the merged configuration for fast completion/exec access
-	dctx := core.NewContext(mergedConfig.GetAliases(), mergedConfig.Functions)
+	dctx := core.NewContext(mergedConfig.Aliases, mergedConfig.Functions)
 
 	// Hashed over the same directories exec and completion check it against
 	hierarchyHash, err := core.HierarchyHash(core.AuthorizedConfigDirs(currentDir, comps.auth, comps.config), comps.config)

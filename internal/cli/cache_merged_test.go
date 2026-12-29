@@ -28,7 +28,7 @@ functions:
 
 	cfg, err := comps.config.Load(filepath.Join(env.Dir, ".dirvana.yml"))
 	require.NoError(t, err)
-	dctx := core.NewContext(cfg.GetAliases(), cfg.Functions)
+	dctx := core.NewContext(cfg.Aliases, cfg.Functions)
 
 	cacheMergedConfig(env.Dir, "test_hash", cfg, dctx, comps, testLogger())
 
@@ -50,7 +50,7 @@ func TestCacheMergedConfig_EmptyHash(t *testing.T) {
 
 	// Without a hierarchy hash there is nothing to invalidate against, so
 	// nothing may be cached
-	cacheMergedConfig(env.Dir, "", cfg, core.NewContext(cfg.GetAliases(), cfg.Functions), comps, testLogger())
+	cacheMergedConfig(env.Dir, "", cfg, core.NewContext(cfg.Aliases, cfg.Functions), comps, testLogger())
 
 	_, found := comps.cache.Get(env.Dir)
 	assert.False(t, found)

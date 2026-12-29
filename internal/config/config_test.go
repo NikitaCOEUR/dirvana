@@ -10,6 +10,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// decodeRaw decodes what a parser returned, as if the file were in
+// /tmp/test/project
+func decodeRaw(t *testing.T, raw map[string]any) *Config {
+	t.Helper()
+	d := &decoder{vars: templateVars("/tmp/test/project")}
+	cfg, err := d.decode(raw)
+	require.NoError(t, err)
+	return cfg
+}
+
 func TestNew(t *testing.T) {
 	c := New()
 	assert.NotNil(t, c)
@@ -37,11 +47,11 @@ local_only: false
 	cfg, err := c.Load(configPath)
 	require.NoError(t, err)
 
-	assert.Equal(t, "ls -la", cfg.Aliases["ll"])
-	assert.Equal(t, "git status", cfg.Aliases["gs"])
+	assert.Equal(t, "ls -la", cfg.Aliases["ll"].Command)
+	assert.Equal(t, "git status", cfg.Aliases["gs"].Command)
 	assert.Contains(t, cfg.Functions["greet"], "Hello")
-	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"])
-	assert.Equal(t, "debug", cfg.Env["LOG_LEVEL"])
+	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"].Value)
+	assert.Equal(t, "debug", cfg.Env["LOG_LEVEL"].Value)
 	assert.False(t, cfg.LocalOnly)
 }
 
@@ -69,10 +79,10 @@ DEBUG = "true"
 	cfg, err := c.Load(configPath)
 	require.NoError(t, err)
 
-	assert.Equal(t, "ls -la", cfg.Aliases["ll"])
-	assert.Equal(t, "git status", cfg.Aliases["gs"])
+	assert.Equal(t, "ls -la", cfg.Aliases["ll"].Command)
+	assert.Equal(t, "git status", cfg.Aliases["gs"].Command)
 	assert.Equal(t, "echo 'Hello, $1!'", cfg.Functions["greet"])
-	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"])
+	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"].Value)
 	assert.True(t, cfg.LocalOnly)
 }
 
@@ -100,9 +110,9 @@ func TestConfig_LoadJSON(t *testing.T) {
 	cfg, err := c.Load(configPath)
 	require.NoError(t, err)
 
-	assert.Equal(t, "ls -la", cfg.Aliases["ll"])
-	assert.Equal(t, "git status", cfg.Aliases["gs"])
-	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"])
+	assert.Equal(t, "ls -la", cfg.Aliases["ll"].Command)
+	assert.Equal(t, "git status", cfg.Aliases["gs"].Command)
+	assert.Equal(t, "myproject", cfg.Env["PROJECT_NAME"].Value)
 	assert.False(t, cfg.LocalOnly)
 }
 
@@ -145,34 +155,34 @@ aliases:
 
 func TestConfig_Merge(t *testing.T) {
 	parent := &Config{
-		Aliases:   map[string]interface{}{"ll": "ls -la", "gs": "git status"},
+		Aliases:   map[string]AliasConfig{"ll": {Command: "ls -la"}, "gs": {Command: "git status"}},
 		Functions: map[string]string{"greet": "echo 'Hi'"},
-		Env:       map[string]interface{}{"PARENT": "true", "SHARED": "parent"},
+		Env:       map[string]EnvVar{"PARENT": {Value: "true"}, "SHARED": {Value: "parent"}},
 		LocalOnly: false,
 	}
 
 	child := &Config{
-		Aliases:   map[string]interface{}{"gs": "git status --short", "gd": "git diff"},
+		Aliases:   map[string]AliasConfig{"gs": {Command: "git status --short"}, "gd": {Command: "git diff"}},
 		Functions: map[string]string{"bye": "echo 'Goodbye'"},
-		Env:       map[string]interface{}{"CHILD": "true", "SHARED": "child"},
+		Env:       map[string]EnvVar{"CHILD": {Value: "true"}, "SHARED": {Value: "child"}},
 		LocalOnly: false,
 	}
 
 	merged := Merge(parent, child)
 
 	// Child should override parent
-	assert.Equal(t, "git status --short", merged.Aliases["gs"])
-	assert.Equal(t, "git diff", merged.Aliases["gd"])
-	assert.Equal(t, "ls -la", merged.Aliases["ll"])
+	assert.Equal(t, "git status --short", merged.Aliases["gs"].Command)
+	assert.Equal(t, "git diff", merged.Aliases["gd"].Command)
+	assert.Equal(t, "ls -la", merged.Aliases["ll"].Command)
 
 	// Functions should be merged
 	assert.Equal(t, "echo 'Hi'", merged.Functions["greet"])
 	assert.Equal(t, "echo 'Goodbye'", merged.Functions["bye"])
 
 	// Env should be merged with child overriding
-	assert.Equal(t, "true", merged.Env["PARENT"])
-	assert.Equal(t, "true", merged.Env["CHILD"])
-	assert.Equal(t, "child", merged.Env["SHARED"])
+	assert.Equal(t, "true", merged.Env["PARENT"].Value)
+	assert.Equal(t, "true", merged.Env["CHILD"].Value)
+	assert.Equal(t, "child", merged.Env["SHARED"].Value)
 }
 
 // local_only drops the parent directories' configs, not the global one:
@@ -227,12 +237,12 @@ func TestFindConfigFiles_NoConfigs(t *testing.T) {
 }
 
 func TestConfig_GetEnvVars_StaticOnly(t *testing.T) {
-	cfg := &Config{
-		Env: map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"env": map[string]any{
 			"VAR1": "value1",
 			"VAR2": "value2",
 		},
-	}
+	})
 
 	staticVars, shellVars := cfg.GetEnvVars()
 	assert.Len(t, staticVars, 2)
@@ -242,16 +252,16 @@ func TestConfig_GetEnvVars_StaticOnly(t *testing.T) {
 }
 
 func TestConfig_GetEnvVars_ShellOnly(t *testing.T) {
-	cfg := &Config{
-		Env: map[string]interface{}{
-			"GIT_BRANCH": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"env": map[string]any{
+			"GIT_BRANCH": map[string]any{
 				"sh": "git branch --show-current",
 			},
-			"CURRENT_DIR": map[string]interface{}{
+			"CURRENT_DIR": map[string]any{
 				"sh": "pwd",
 			},
 		},
-	}
+	})
 
 	staticVars, shellVars := cfg.GetEnvVars()
 	assert.Len(t, staticVars, 0)
@@ -261,15 +271,15 @@ func TestConfig_GetEnvVars_ShellOnly(t *testing.T) {
 }
 
 func TestConfig_GetEnvVars_Mixed(t *testing.T) {
-	cfg := &Config{
-		Env: map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"env": map[string]any{
 			"STATIC_VAR": "static_value",
-			"GIT_BRANCH": map[string]interface{}{
+			"GIT_BRANCH": map[string]any{
 				"sh": "git branch --show-current",
 			},
 			"PROJECT_NAME": "myproject",
 		},
-	}
+	})
 
 	staticVars, shellVars := cfg.GetEnvVars()
 	assert.Len(t, staticVars, 2)
@@ -350,9 +360,9 @@ env:
 
 	// Should have both parent and child aliases
 	assert.Len(t, merged.Aliases, 3)
-	assert.Equal(t, "ls -la", merged.Aliases["ll"])
-	assert.Equal(t, "git status", merged.Aliases["gs"])
-	assert.Equal(t, "git diff", merged.Aliases["gd"])
+	assert.Equal(t, "ls -la", merged.Aliases["ll"].Command)
+	assert.Equal(t, "git status", merged.Aliases["gs"].Command)
+	assert.Equal(t, "git diff", merged.Aliases["gd"].Command)
 
 	// Should have both parent and child env vars
 	staticVars, _ := merged.GetEnvVars()
@@ -403,7 +413,7 @@ local_only: true
 
 	// Should only have child alias (local_only)
 	assert.Len(t, merged.Aliases, 1)
-	assert.Equal(t, "git diff", merged.Aliases["gd"])
+	assert.Equal(t, "git diff", merged.Aliases["gd"].Command)
 	assert.True(t, merged.LocalOnly)
 }
 
@@ -567,10 +577,10 @@ env:
 	assert.Len(t, files, 2) // global + local
 
 	// Check that both global and local are loaded
-	assert.Equal(t, "git", merged.Aliases["g"])               // from global
-	assert.Equal(t, "ls -la", merged.Aliases["ll"])           // overridden by local
-	assert.Equal(t, "echo local", merged.Aliases["local"])    // from local
-	assert.Equal(t, "global_value", merged.Env["GLOBAL_VAR"]) // from global
+	assert.Equal(t, "git", merged.Aliases["g"].Command)             // from global
+	assert.Equal(t, "ls -la", merged.Aliases["ll"].Command)         // overridden by local
+	assert.Equal(t, "echo local", merged.Aliases["local"].Command)  // from local
+	assert.Equal(t, "global_value", merged.Env["GLOBAL_VAR"].Value) // from global
 }
 
 func TestConfig_LoadHierarchy_IgnoreGlobal(t *testing.T) {
@@ -616,7 +626,7 @@ aliases:
 
 	// Should only have local alias
 	assert.Len(t, merged.Aliases, 1)
-	assert.Equal(t, "echo local", merged.Aliases["local"])
+	assert.Equal(t, "echo local", merged.Aliases["local"].Command)
 	assert.True(t, merged.IgnoreGlobal)
 }
 
@@ -703,7 +713,7 @@ env:
 	assert.ElementsMatch(t, expectedFiles, files)
 
 	// Verify merged config contains only A and C data
-	aliases := merged.GetAliases()
+	aliases := merged.Aliases
 	assert.Contains(t, aliases, "a_cmd")        // From A (authorized)
 	assert.Contains(t, aliases, "c_cmd")        // From C (authorized)
 	assert.NotContains(t, aliases, "b_cmd")     // From B (not authorized)
@@ -767,7 +777,7 @@ func TestConfig_LoadHierarchyWithAuth_AllAuthorized(t *testing.T) {
 	assert.ElementsMatch(t, expectedFiles, files)
 
 	// All aliases should be present
-	aliases := merged.GetAliases()
+	aliases := merged.Aliases
 	assert.Contains(t, aliases, "a_cmd")
 	assert.Contains(t, aliases, "b_cmd")
 	assert.Contains(t, aliases, "c_cmd")
@@ -894,32 +904,32 @@ func TestLoader_IsLocalOnly_NoConfig(t *testing.T) {
 }
 
 func TestConfig_GetAliases_SimpleString(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
 			"ll": "ls -la",
 			"gs": "git status",
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 2)
 	assert.Equal(t, "ls -la", aliases["ll"].Command)
-	assert.Nil(t, aliases["ll"].Completion) // Auto-detect
+	assert.Empty(t, aliases["ll"].Completion) // Auto-detect
 	assert.Equal(t, "git status", aliases["gs"].Command)
 }
 
 func TestConfig_GetAliases_WithCompletionString(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"kc": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"kc": map[string]any{
 				"command":    "kubecolor",
 				"completion": "kubectl",
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.Equal(t, "kubecolor", aliases["kc"].Command)
@@ -927,59 +937,59 @@ func TestConfig_GetAliases_WithCompletionString(t *testing.T) {
 }
 
 func TestConfig_GetAliases_WithCompletionDisabled(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"test": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"test": map[string]any{
 				"command":    "echo test",
 				"completion": false,
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.Equal(t, "echo test", aliases["test"].Command)
-	assert.Equal(t, false, aliases["test"].Completion)
+	assert.True(t, aliases["test"].NoCompletion)
 }
 
 func TestConfig_GetAliases_ObjectCompletionIgnored(t *testing.T) {
 	// The object form of completion (bash/zsh snippets) was never
 	// implemented and is no longer parsed: it behaves like an absent
 	// completion key (the alias completes with its own command).
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"mt": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"mt": map[string]any{
 				"command": "my-tool",
-				"completion": map[string]interface{}{
+				"completion": map[string]any{
 					"bash": "complete -W 'foo bar' mt",
 					"zsh":  "compdef _mt mt",
 				},
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.Equal(t, "my-tool", aliases["mt"].Command)
-	assert.Nil(t, aliases["mt"].Completion)
+	assert.Empty(t, aliases["mt"].Completion)
 }
 
 func TestConfig_GetAliases_WithConditionalSimple(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"kubectl": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"kubectl": map[string]any{
 				"command": "kubectl --kubeconfig $KUBECONFIG",
-				"when": map[string]interface{}{
+				"when": map[string]any{
 					"file": "$KUBECONFIG",
 				},
 				"else": "kubectl",
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.Equal(t, "kubectl --kubeconfig $KUBECONFIG", aliases["kubectl"].Command)
@@ -989,22 +999,22 @@ func TestConfig_GetAliases_WithConditionalSimple(t *testing.T) {
 }
 
 func TestConfig_GetAliases_WithConditionalAll(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"deploy": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"deploy": map[string]any{
 				"command": "./deploy.sh",
-				"when": map[string]interface{}{
-					"all": []interface{}{
-						map[string]interface{}{"var": "AWS_PROFILE"},
-						map[string]interface{}{"file": ".env"},
+				"when": map[string]any{
+					"all": []any{
+						map[string]any{"var": "AWS_PROFILE"},
+						map[string]any{"file": ".env"},
 					},
 				},
 				"else": "echo 'Prerequisites not met'",
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.Equal(t, "./deploy.sh", aliases["deploy"].Command)
@@ -1016,21 +1026,21 @@ func TestConfig_GetAliases_WithConditionalAll(t *testing.T) {
 }
 
 func TestConfig_GetAliases_WithConditionalAny(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"config": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"config": map[string]any{
 				"command": "vim $CONFIG_FILE",
-				"when": map[string]interface{}{
-					"any": []interface{}{
-						map[string]interface{}{"file": ".env.local"},
-						map[string]interface{}{"file": ".env"},
+				"when": map[string]any{
+					"any": []any{
+						map[string]any{"file": ".env.local"},
+						map[string]any{"file": ".env"},
 					},
 				},
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.NotNil(t, aliases["config"].When)
@@ -1040,17 +1050,17 @@ func TestConfig_GetAliases_WithConditionalAny(t *testing.T) {
 }
 
 func TestConfig_GetAliases_WithConditionalNested(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"start": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"start": map[string]any{
 				"command": "npm start",
-				"when": map[string]interface{}{
-					"all": []interface{}{
-						map[string]interface{}{"dir": "node_modules"},
-						map[string]interface{}{
-							"any": []interface{}{
-								map[string]interface{}{"file": ".env.local"},
-								map[string]interface{}{"file": ".env"},
+				"when": map[string]any{
+					"all": []any{
+						map[string]any{"dir": "node_modules"},
+						map[string]any{
+							"any": []any{
+								map[string]any{"file": ".env.local"},
+								map[string]any{"file": ".env"},
 							},
 						},
 					},
@@ -1058,9 +1068,9 @@ func TestConfig_GetAliases_WithConditionalNested(t *testing.T) {
 				"else": "echo 'Run npm install first'",
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.NotNil(t, aliases["start"].When)
@@ -1070,20 +1080,20 @@ func TestConfig_GetAliases_WithConditionalNested(t *testing.T) {
 }
 
 func TestConfig_GetAliases_WithConditionalMultipleAtomics(t *testing.T) {
-	cfg := &Config{
-		Aliases: map[string]interface{}{
-			"kubectl": map[string]interface{}{
+	cfg := decodeRaw(t, map[string]any{
+		"aliases": map[string]any{
+			"kubectl": map[string]any{
 				"command": "kubectl --kubeconfig $KUBECONFIG",
-				"when": map[string]interface{}{
+				"when": map[string]any{
 					"var":  "KUBECONFIG",
 					"file": "$KUBECONFIG",
 				},
 				"else": "kubectl",
 			},
 		},
-	}
+	})
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	assert.Len(t, aliases, 1)
 	assert.NotNil(t, aliases["kubectl"].When)
@@ -1117,7 +1127,7 @@ aliases:
 	cfg, err := c.Load(configPath)
 	require.NoError(t, err)
 
-	aliases := cfg.GetAliases()
+	aliases := cfg.Aliases
 
 	// Test kubectl alias
 	assert.Contains(t, aliases, "kubectl")
@@ -1203,7 +1213,7 @@ func TestLoader_Hash_RefreshesStaleEntry(t *testing.T) {
 
 	cfg, err := loader.Load(configPath)
 	require.NoError(t, err)
-	assert.Equal(t, "bc", cfg.Aliases["a"])
+	assert.Equal(t, "bc", cfg.Aliases["a"].Command)
 }
 
 // Unquoted numbers and booleans are ordinary env values; they used to be
@@ -1279,7 +1289,7 @@ env: {OK: a, "X=$(evil)": x, "A-B": x}
 `)
 	assert.Len(t, cfg.Aliases, 3)
 	assert.Equal(t, map[string]string{"fine": "a"}, cfg.Functions)
-	assert.Equal(t, map[string]interface{}{"OK": "a"}, cfg.Env)
+	assert.Equal(t, map[string]EnvVar{"OK": {Value: "a"}}, cfg.Env)
 }
 
 // A guard that cannot be read must not leave the command unguarded
@@ -1289,16 +1299,16 @@ aliases:
   scalar: {command: x, when: some-file}
   item: {command: x, when: {all: [{var: A}, oops]}}
   absent: {command: x, when: }
-`).GetAliases()
-	assert.Equal(t, &When{}, aliases["scalar"].When)
-	assert.Equal(t, []When{{Var: "A"}, {}}, aliases["item"].When.All)
+`).Aliases
+	require.ErrorContains(t, aliases["scalar"].When.Check(), "aliases/scalar/when: Must be a mapping")
+	require.ErrorContains(t, aliases["item"].When.Check(), "aliases/item/when/all/1: Must be a mapping")
 	assert.Nil(t, aliases["absent"].When)
 }
 
 // Aliases and functions share the shell's namespace: the closest one wins
 func TestMerge_ChildReplacesAcrossKinds(t *testing.T) {
-	parent := &Config{Aliases: map[string]interface{}{"a": "p"}, Functions: map[string]string{"f": "p"}}
-	child := &Config{Aliases: map[string]interface{}{"f": "c"}, Functions: map[string]string{"a": "c"}}
+	parent := &Config{Aliases: map[string]AliasConfig{"a": {Command: "p"}}, Functions: map[string]string{"f": "p"}}
+	child := &Config{Aliases: map[string]AliasConfig{"f": {Command: "c"}}, Functions: map[string]string{"a": "c"}}
 	merged := Merge(parent, child)
 	assert.Equal(t, child.Aliases, merged.Aliases)
 	assert.Equal(t, child.Functions, merged.Functions)
@@ -1315,7 +1325,7 @@ func TestLoad_UnreadableWhenKeyInvalidatesTheGuard(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte("aliases:\n  x:\n    command: ls\n    when: "+when+"\n"), 0o600))
 			cfg, err := New().Load(path)
 			require.NoError(t, err)
-			assert.Equal(t, &When{}, cfg.GetAliases()["x"].When)
+			require.Error(t, cfg.Aliases["x"].When.Check())
 		})
 	}
 }
@@ -1325,7 +1335,7 @@ func TestLoad_DropsNamesZshReadsAsGlobs(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("aliases: {'a^b': x, '~root': x, 'a~b': x, k.x: x}\n"), 0o600))
 	cfg, err := New().Load(path)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]interface{}{"k.x": "x"}, cfg.Aliases)
+	assert.Equal(t, map[string]AliasConfig{"k.x": {Command: "x"}}, cfg.Aliases)
 }
 
 func TestMerge_SelfReferencingEnvFollowsTheDefinition(t *testing.T) {

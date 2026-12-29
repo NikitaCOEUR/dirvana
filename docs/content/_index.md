@@ -84,7 +84,7 @@ $ cd ..
 - **Fast** - <10ms overhead with intelligent caching
 - **Secure** - Authorization system prevents untrusted configs
 - **Hierarchical** - Merge configurations from parent directories
-- **Simple** - YAML configuration with JSON Schema validation
+- **Simple** - YAML configuration with validation and a JSON Schema for editors
 - **Compatible** - Works with Bash, Zsh, and Fish
 - **Auto-completion** - Inherits completion from aliased commands
 

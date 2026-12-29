@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/invopop/jsonschema"
 )
 
@@ -42,10 +43,10 @@ type CompletionValue struct {
 
 // Condition represents conditions for alias execution
 type Condition struct {
-	File    string      `json:"file,omitempty" jsonschema:"description=Path to file that must exist (supports env var expansion like $VAR)"`
-	Var     string      `json:"var,omitempty" jsonschema:"description=Environment variable that must be set and non-empty"`
-	Dir     string      `json:"dir,omitempty" jsonschema:"description=Path to directory that must exist (supports env var expansion)"`
-	Command string      `json:"command,omitempty" jsonschema:"description=Command that must exist in PATH"`
+	File    string      `json:"file,omitempty" jsonschema:"minLength=1,description=Path to file that must exist (supports env var expansion like $VAR)"`
+	Var     string      `json:"var,omitempty" jsonschema:"minLength=1,description=Environment variable that must be set and non-empty"`
+	Dir     string      `json:"dir,omitempty" jsonschema:"minLength=1,description=Path to directory that must exist (supports env var expansion)"`
+	Command string      `json:"command,omitempty" jsonschema:"minLength=1,description=Command that must exist in PATH"`
 	All     []Condition `json:"all,omitempty" jsonschema:"minItems=1,description=All conditions must be true (AND logic)"`
 	Any     []Condition `json:"any,omitempty" jsonschema:"minItems=1,description=At least one condition must be true (OR logic)"`
 }
@@ -65,7 +66,7 @@ type EnvConfig struct {
 // envScalarSchemas describes a static env value: a string, or an unquoted
 // number or boolean that Load turns into its string form. A YAML file keeps
 // it as written; TOML and JSON decimals (1.20 parses as 1.2) are reported by
-// Validate, which knows the format.
+// 'dirvana validate', which knows the format.
 func envScalarSchemas(description string) []*jsonschema.Schema {
 	return []*jsonschema.Schema{
 		{Type: "string", Description: description},
@@ -155,6 +156,8 @@ func main() {
 		}
 	}
 	if def, ok := conditionSchema.Definitions["Condition"]; ok {
+		// An unknown condition would leave a weaker guard than the one meant
+		def.AdditionalProperties = jsonschema.FalseSchema
 		schema.Definitions["Condition"] = def
 	}
 	if def, ok := envConfigSchema.Definitions["EnvConfig"]; ok {
@@ -163,14 +166,10 @@ func main() {
 
 	// Customize SchemaConfig to use patternProperties for aliases, functions, and env
 	if schemaConfig, ok := schema.Definitions["SchemaConfig"]; ok {
-		aliasPattern := "^[a-zA-Z_][a-zA-Z0-9_-]*$"
-		funcPattern := "^[a-zA-Z_][a-zA-Z0-9_-]*$"
-		envPattern := "^[a-zA-Z_][a-zA-Z0-9_]*$"
-
 		// Convert aliases from additionalProperties to patternProperties
 		if aliases, ok := schemaConfig.Properties.Get("aliases"); ok {
 			aliases.PatternProperties = map[string]*jsonschema.Schema{
-				aliasPattern: aliases.AdditionalProperties,
+				config.NamePattern: aliases.AdditionalProperties,
 			}
 			aliases.AdditionalProperties = jsonschema.FalseSchema
 		}
@@ -178,7 +177,7 @@ func main() {
 		// Convert functions from additionalProperties to patternProperties
 		if functions, ok := schemaConfig.Properties.Get("functions"); ok {
 			functions.PatternProperties = map[string]*jsonschema.Schema{
-				funcPattern: functions.AdditionalProperties,
+				config.NamePattern: functions.AdditionalProperties,
 			}
 			functions.AdditionalProperties = jsonschema.FalseSchema
 		}
@@ -186,7 +185,7 @@ func main() {
 		// Convert env from additionalProperties to patternProperties
 		if env, ok := schemaConfig.Properties.Get("env"); ok {
 			env.PatternProperties = map[string]*jsonschema.Schema{
-				envPattern: env.AdditionalProperties,
+				config.EnvNamePattern: env.AdditionalProperties,
 			}
 			env.AdditionalProperties = jsonschema.FalseSchema
 		}

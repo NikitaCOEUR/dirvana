@@ -45,27 +45,21 @@ func TestContext_CompletionMap(t *testing.T) {
 			Completion: "kubectl", // String completion
 		},
 		"gs": {
-			Command:    "git status",
-			Completion: nil, // Auto-detect -> uses command
+			Command: "git status",
 		},
 		"test": {
-			Command:    "echo test",
-			Completion: false, // Disabled -> no entry
-		},
-		"empty": {
-			Command:    "echo empty",
-			Completion: "", // Empty string -> uses command
+			Command:      "echo test",
+			NoCompletion: true, // Disabled -> no entry
 		},
 		"enabled": {
-			Command:    "echo enabled",
-			Completion: true, // Explicitly enabled -> uses command
+			Command: "echo enabled",
 		},
 	}
 
 	completionMap := NewContext(aliases, nil).CompletionMap()
 
 	// Should include all except "test" (completion: false)
-	assert.Len(t, completionMap, 4)
+	assert.Len(t, completionMap, 3)
 
 	// Explicitly enabled -> uses command
 	assert.Equal(t, "echo enabled", completionMap["enabled"])
@@ -75,9 +69,6 @@ func TestContext_CompletionMap(t *testing.T) {
 
 	// No completion -> uses command
 	assert.Equal(t, "git status", completionMap["gs"])
-
-	// Empty string -> uses command
-	assert.Equal(t, "echo empty", completionMap["empty"])
 
 	// Disabled -> no entry
 	assert.NotContains(t, completionMap, "test")

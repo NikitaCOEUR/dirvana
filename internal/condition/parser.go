@@ -13,11 +13,11 @@ func Parse(when *config.When) (Condition, error) {
 		return nil, fmt.Errorf("when is nil")
 	}
 
-	atomic := collectAtomicConditions(when)
-
-	if err := validateConditions(len(atomic), when); err != nil {
+	if err := when.Check(); err != nil {
 		return nil, err
 	}
+
+	atomic := collectAtomicConditions(when)
 
 	switch {
 	case len(when.All) > 0:
@@ -30,28 +30,6 @@ func Parse(when *config.When) (Condition, error) {
 		// Several atomic conditions at one level must all hold
 		return AllCondition{Conditions: atomic}, nil
 	}
-}
-
-// validateConditions validates the condition structure
-func validateConditions(atomicCount int, when *config.When) error {
-	hasAll, hasAny := len(when.All) > 0, len(when.Any) > 0
-
-	// Must have at least one condition
-	if atomicCount == 0 && !hasAll && !hasAny {
-		return fmt.Errorf("when block must specify at least one condition, and only file, var, dir, command, all or any")
-	}
-
-	// Cannot mix atomic and composite conditions at the same level
-	if atomicCount > 0 && (hasAll || hasAny) {
-		return fmt.Errorf("cannot mix atomic conditions (file, var, dir, command) with composite conditions (all, any) at the same level")
-	}
-
-	// Cannot have both 'all' and 'any' at the same level
-	if hasAll && hasAny {
-		return fmt.Errorf("cannot have both 'all' and 'any' at the same level")
-	}
-
-	return nil
 }
 
 // collectAtomicConditions collects all atomic conditions into a slice

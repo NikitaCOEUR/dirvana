@@ -117,7 +117,7 @@ func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, approvalDir str
 	}
 
 	details := &DetailsInfo{
-		Aliases:   convertAliasesWithInfo(merged.GetAliases()),
+		Aliases:   convertAliasesWithInfo(merged.Aliases),
 		Functions: getFunctionsList(merged.Functions),
 		EnvShell:  make(map[string]EnvShellInfo),
 		Flags:     make([]string, 0),
@@ -156,9 +156,9 @@ func GetCompletionOverrides(merged *config.Config) map[string]string {
 	}
 
 	result := make(map[string]string)
-	for name, alias := range merged.GetAliases() {
-		if cc, ok := alias.Completion.(string); ok {
-			result[name] = cc
+	for name, alias := range merged.Aliases {
+		if alias.Completion != "" {
+			result[name] = alias.Completion
 		}
 	}
 	return result

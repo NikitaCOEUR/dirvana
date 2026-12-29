@@ -74,20 +74,11 @@ func (c *Context) CompletionMap() map[string]string {
 	if c.completionMap == nil {
 		m := make(map[string]string, len(c.Aliases))
 		for name, aliasConf := range c.Aliases {
-			switch v := aliasConf.Completion.(type) {
-			case string:
-				if v != "" {
-					m[name] = v
-				} else {
-					m[name] = aliasConf.Command
-				}
-			case bool:
-				if v {
-					m[name] = aliasConf.Command
-				}
-				// completion: false -> no entry
+			switch {
+			case aliasConf.NoCompletion:
+			case aliasConf.Completion != "":
+				m[name] = aliasConf.Completion
 			default:
-				// No completion specified: complete with the command itself
 				m[name] = aliasConf.Command
 			}
 		}
@@ -171,7 +162,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 		return NewContext(nil, nil), nil
 	}
 
-	c := NewContext(merged.GetAliases(), merged.Functions)
+	c := NewContext(merged.Aliases, merged.Functions)
 
 	// Write the refreshed snapshot back so the next exec/completion hits
 	// the fast path

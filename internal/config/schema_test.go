@@ -1,234 +1,99 @@
 package config
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
+	"encoding/json"
 	"testing"
 
+	"github.com/kaptinlin/jsonschema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestValidateWithSchema_ValidYAML(t *testing.T) {
-	content := []byte(`
-aliases:
-  ll: ls -lah
-  test: echo test
-functions:
-  greet: echo "Hello $1"
-env:
-  PROJECT_NAME: myproject
-  GIT_BRANCH:
-    sh: git branch --show-current
-local_only: false
-ignore_global: false
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.True(t, result.Valid)
-	assert.Empty(t, result.Errors)
-}
-
-func TestValidateWithSchema_InvalidAliasName(t *testing.T) {
-	content := []byte(`
-aliases:
-  123invalid: bad command
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.NotEmpty(t, result.Errors)
-	assert.Contains(t, result.Errors[0].Message, "123invalid")
-}
-
-func TestValidateWithSchema_InvalidEnvVarName(t *testing.T) {
-	content := []byte(`
-env:
-  123BAD: value
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.NotEmpty(t, result.Errors)
-}
-
-func TestValidateWithSchema_InvalidEnvVarShell(t *testing.T) {
-	content := []byte(`
-env:
-  VAR:
-    sh: ""
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.NotEmpty(t, result.Errors)
-}
-
-func TestValidateWithSchema_ValidYAMLExtension(t *testing.T) {
-	content := []byte(`
-aliases:
-  ll: ls -lah
-`)
-
-	result, err := ValidateWithSchema("test.yaml", content)
-	require.NoError(t, err)
-	assert.True(t, result.Valid)
-	assert.Empty(t, result.Errors)
-}
-
-func TestValidateWithSchema_ValidJSON(t *testing.T) {
-	content := []byte(`{
-  "aliases": {
-    "ll": "ls -lah"
-  },
-  "env": {
-    "VAR": "value"
-  }
-}`)
-
-	result, err := ValidateWithSchema("test.json", content)
-	require.NoError(t, err)
-	assert.True(t, result.Valid)
-	assert.Empty(t, result.Errors)
-}
-
-func TestValidateWithSchema_InvalidJSONSyntax(t *testing.T) {
-	content := []byte(`{invalid json`)
-
-	result, err := ValidateWithSchema("test.json", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.Contains(t, result.Errors[0].Field, "syntax")
-}
-
-func TestValidateWithSchema_InvalidYAMLSyntax(t *testing.T) {
-	content := []byte(`
-aliases:
-  - invalid yaml structure
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	// This YAML is valid syntax but wrong schema - aliases should be an object not array
-	assert.NotEmpty(t, result.Errors)
-}
-
-func TestValidateWithSchema_UnparsableYAML(t *testing.T) {
-	// Genuinely broken syntax, as opposed to a well-formed document that
-	// does not match the schema
-	content := []byte("aliases:\n  ll: [unterminated\n")
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	require.Len(t, result.Errors, 1)
-	assert.Equal(t, "syntax", result.Errors[0].Field)
-	assert.Contains(t, result.Errors[0].Message, "Invalid YAML syntax")
-}
-
-func TestValidateWithSchema_ValidTOML(t *testing.T) {
-	tmpDir := t.TempDir()
-	tomlFile := filepath.Join(tmpDir, "test.toml")
-
-	content := []byte(`
-[aliases]
-ll = "ls -lah"
-
-[env]
-PROJECT = "test"
-`)
-	require.NoError(t, os.WriteFile(tomlFile, content, 0o644))
-
-	result, err := ValidateWithSchema(tomlFile, content)
-	require.NoError(t, err)
-	assert.True(t, result.Valid)
-	assert.Empty(t, result.Errors)
-}
-
-func TestValidateWithSchema_InvalidTOML(t *testing.T) {
-	content := []byte(`[invalid toml syntax`)
-
-	result, err := ValidateWithSchema("test.toml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.NotEmpty(t, result.Errors)
-	assert.Contains(t, result.Errors[0].Message, "TOML")
-}
-
-// Load reads an upper-case extension; validate must accept the same files.
-func TestValidateWithSchema_UpperCaseExtension(t *testing.T) {
-	result, err := ValidateWithSchema("test.YML", []byte("aliases:\n  ll: ls -la\n"))
-	require.NoError(t, err)
-	assert.True(t, result.Valid)
-}
-
-func TestValidateWithSchema_UnsupportedFormat(t *testing.T) {
-	content := []byte(`some content`)
-
-	_, err := ValidateWithSchema("test.txt", content)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported config format")
-}
-
-func TestValidateWithSchema_InvalidYAMLSchema(t *testing.T) {
-	content := []byte(`
-aliases:
-  - invalid: structure
-`)
-
-	result, err := ValidateWithSchema("test.yml", content)
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-	assert.NotEmpty(t, result.Errors)
-}
-
 func TestGetSchemaJSON(t *testing.T) {
 	schema := GetSchemaJSON()
-	assert.NotEmpty(t, schema)
 	assert.Contains(t, schema, "draft-07")
 	assert.Contains(t, schema, "Dirvana Configuration")
-	assert.Contains(t, schema, "aliases")
-	assert.Contains(t, schema, "functions")
-	assert.Contains(t, schema, "env")
 }
 
-func TestValidateWithSchema_ScalarEnvValues(t *testing.T) {
-	result, err := ValidateWithSchema("test.yml", []byte("env:\n  PORT: 8080\n  DEBUG: true\n  N:\n    value: 3\n"))
+// TestSchema_AgreesWithTheDecoder holds the schema editors use to the rules
+// dirvana applies: a file one accepts and the other refuses sends the user
+// after a mistake that is not there, or hides one.
+func TestSchema_AgreesWithTheDecoder(t *testing.T) {
+	schema, err := jsonschema.NewCompiler().Compile([]byte(GetSchemaJSON()))
 	require.NoError(t, err)
-	assert.True(t, result.Valid, "%v", result.Errors)
 
-	// A decimal fits the schema; whether its spelling survived depends on
-	// the format, which Validate checks
-	result, err = ValidateWithSchema("test.yml", []byte("env:\n  GO_VERSION: 1.20\n"))
-	require.NoError(t, err)
-	assert.True(t, result.Valid, "%v", result.Errors)
+	tests := []struct {
+		name, content string
+		valid         bool
+		// decoderOnly marks a rule JSON Schema is not given
+		decoderOnly bool
+	}{
+		{name: "empty", content: `{}`, valid: true},
+		{name: "everything", valid: true, content: `{
+			"aliases": {
+				"ll": "ls", "k": {"command": "kubecolor", "completion": "kubectl"},
+				"n": {"command": "x", "completion": false, "else": "y", "when": {"all": [{"file": "a"}, {"any": [{"var": "A"}, {"dir": "d"}]}]}}
+			},
+			"functions": {"f": "echo"},
+			"env": {"A": "x", "B": {"sh": "date"}, "C": {"value": "v"}, "D": 1, "E": true, "F": {"value": 3}},
+			"local_only": true, "ignore_global": false
+		}`},
+		{name: "unknown keys are left to the user", content: `{"x-shared": 1, "aliases": {"a": {"command": "x", "note": 1}}}`, valid: true},
 
-	result, err = ValidateWithSchema("test.yml", []byte("env:\n  LIST: [a, b]\n"))
-	require.NoError(t, err)
-	assert.False(t, result.Valid)
-}
+		{name: "dotted name", content: `{"aliases": {"k.x": "y", "..": "cd ../.."}}`, valid: true},
+		{name: "name starting with a digit", content: `{"aliases": {"7z": "7zz"}, "functions": {"2x": "echo"}}`, valid: true},
+		{name: "accented name", content: `{"aliases": {"démarre": "x"}}`, valid: true},
+		{name: "name with a space", content: `{"aliases": {"a b": "x"}}`},
+		{name: "name with a semicolon", content: `{"functions": {"a;b": "x"}}`},
+		{name: "option-like name", content: `{"aliases": {"-n": "x"}}`},
+		{name: "empty name", content: `{"aliases": {"": "x"}}`},
+		{name: "glob name", content: `{"aliases": {"a^b": "x"}}`},
+		{name: "home directory name", content: `{"aliases": {"~root": "x"}}`},
+		{name: "bracket name", content: `{"aliases": {"a]b": "x"}}`},
+		{name: "backslash name", content: `{"aliases": {"a\\b": "x"}}`},
+		{name: "control character name", content: `{"aliases": {"a\u0007b": "x"}}`},
+		{name: "variable name with a dash", content: `{"env": {"A-B": "x"}}`},
+		{name: "variable name starting with a digit", content: `{"env": {"1A": "x"}}`},
 
-// Each mistake reads once, as what to fix: the missing property itself,
-// not a "Value is null" for it, nor the summaries of the branches below
-func TestValidateWithSchema_ReportsTheActualMistakes(t *testing.T) {
-	result, err := ValidateWithSchema("test.yml", []byte("aliases:\n  k:\n    comand: kubectl\nlocal_only: \"yes\"\nenv:\n  A:\n    sh: 1\n"))
-	require.NoError(t, err)
-	require.False(t, result.Valid)
+		{name: "aliases as a list", content: `{"aliases": ["x"]}`},
+		{name: "alias as a number", content: `{"aliases": {"a": 5}}`},
+		{name: "empty alias", content: `{"aliases": {"a": ""}}`},
+		{name: "alias without command", content: `{"aliases": {"a": {"comand": "x"}}}`},
+		{name: "alias with an empty command", content: `{"aliases": {"a": {"command": ""}}}`},
+		{name: "completion as a mapping", content: `{"aliases": {"a": {"command": "x", "completion": {}}}}`},
+		{name: "empty completion", content: `{"aliases": {"a": {"command": "x", "completion": ""}}}`},
+		{name: "else as a number", content: `{"aliases": {"a": {"command": "x", "else": 1}}}`},
+		{name: "when as a string", content: `{"aliases": {"a": {"command": "x", "when": "f"}}}`},
+		{name: "misspelled condition", content: `{"aliases": {"a": {"command": "x", "when": {"file": "a", "comand": "b"}}}}`},
+		{name: "empty condition", content: `{"aliases": {"a": {"command": "x", "when": {"file": "a", "var": ""}}}}`},
+		{name: "condition as a number", content: `{"aliases": {"a": {"command": "x", "when": {"var": 5}}}}`},
+		{name: "all without members", content: `{"aliases": {"a": {"command": "x", "when": {"all": []}}}}`},
+		{name: "function as a number", content: `{"functions": {"f": 1}}`},
+		{name: "variable as a list", content: `{"env": {"A": [1]}}`},
+		{name: "variable without a value", content: `{"env": {"A": null}}`},
+		{name: "empty sh", content: `{"env": {"A": {"sh": ""}}}`},
+		{name: "sh as a number", content: `{"env": {"A": {"sh": 1}}}`},
+		{name: "local_only as a string", content: `{"local_only": "yes"}`},
+		{name: "quoted local_only", content: `{"local_only": "true"}`},
 
-	var lines []string
-	for _, e := range result.Errors {
-		lines = append(lines, e.Message)
+		{name: "when without conditions", content: `{"aliases": {"a": {"command": "x", "when": {}}}}`, decoderOnly: true},
+		{name: "mixed conditions", content: `{"aliases": {"a": {"command": "x", "when": {"file": "a", "all": [{"var": "A"}]}}}}`, decoderOnly: true},
+		{name: "all and any", content: `{"aliases": {"a": {"command": "x", "when": {"any": [{"var": "B"}], "all": [{"var": "A"}]}}}}`, decoderOnly: true},
+		{name: "blank command", content: `{"aliases": {"a": " "}}`, decoderOnly: true},
+		{name: "function of comments", content: `{"functions": {"f": "# todo\n"}}`, decoderOnly: true},
+		{name: "same name twice", content: `{"aliases": {"a": "x"}, "functions": {"a": "x"}}`, decoderOnly: true},
+		{name: "decimal", content: `{"env": {"V": 1.2}}`, decoderOnly: true},
+		{name: "variable as an empty mapping", content: `{"env": {"A": {}}}`, decoderOnly: true},
 	}
-	all := strings.Join(lines, "\n")
-	assert.Contains(t, all, "/aliases/k: Required property 'command' is missing")
-	assert.Contains(t, all, "/local_only: Value is string but should be boolean")
-	assert.Contains(t, all, "/env/A/sh: Value is integer but should be string")
-	assert.NotContains(t, all, "null")
-	assert.NotContains(t, all, "does not match the")
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, problems, _ := parse("c.json", []byte(tt.content))
+			assert.Equal(t, tt.valid, len(problems) == 0, "decoder: %v", problems)
+
+			var instance any
+			require.NoError(t, json.Unmarshal([]byte(tt.content), &instance))
+			assert.Equal(t, tt.valid || tt.decoderOnly, schema.Validate(instance).IsValid(), "schema")
+		})
+	}
 }
