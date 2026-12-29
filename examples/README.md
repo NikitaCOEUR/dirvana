@@ -5,9 +5,9 @@ This directory contains real-world configuration examples for different developm
 ## 📁 Available Examples
 
 ### General Purpose
-- **[.dirvana.yml](/.dirvana.yml)** - Basic example showing all core features
-- **[.dirvana.json](/.dirvana.json)** - JSON format example
-- **[.dirvana.toml](/.dirvana.toml)** - TOML format example
+- **[.dirvana.yml](./.dirvana.yml)** - Basic example showing all core features
+- **[.dirvana.json](./.dirvana.json)** - JSON format example
+- **[.dirvana.toml](./.dirvana.toml)** - TOML format example
 
 ### Language-Specific
 
@@ -171,13 +171,6 @@ aliases:
   myalias:
     command: echo "hello"
     completion: false
-
-  # Custom completion
-  deploy:
-    command: ./deploy.sh
-    completion:
-      bash: "complete -W 'dev staging prod' deploy"
-      zsh: "compdef '_arguments \"1: :(dev staging prod)\"' deploy"
 ```
 
 ### Dynamic Environment Variables
@@ -218,7 +211,7 @@ ignore_global: true
 
 - [Main Documentation](../README.md)
 - [Configuration Schema](../schema/dirvana.schema.json)
-- [Setup Guide](../SETUP.md)
+- [Installation Guide](https://nikitacoeur.github.io/dirvana/docs/installation/)
 
 ## 🤝 Contributing Examples
 

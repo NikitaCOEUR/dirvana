@@ -4,7 +4,7 @@ This directory contains integration tests for dirvana's completion system across
 
 ## Overview
 
-The tests validate that dirvana's completion system works correctly with various tools (kubectl, terraform, aqua) in different shells (bash, zsh).
+The tests validate that dirvana's completion system works correctly with various tools (kubectl, terraform, aqua) in different shells (bash, zsh, fish).
 
 ## Architecture
 
@@ -13,7 +13,9 @@ tests/completion/
 ├── Dockerfile                    # Multi-stage build with test tools
 ├── scripts/
 │   ├── test_bash_completion.sh  # Expect script for bash
-│   └── test_zsh_completion.sh   # Expect script for zsh
+│   ├── test_zsh_completion.sh   # Expect script for zsh
+│   ├── test_fish_completion.sh  # Expect script for fish
+│   └── test_fish_coverage.sh    # What fish completes on its own
 ├── testdata/
 │   └── .dirvana.yml             # Test configuration with aliases
 └── shell_integration_test.go    # Go integration tests
@@ -35,6 +37,9 @@ TEST_SHELL=bash task test-completion
 
 # Zsh only
 TEST_SHELL=zsh task test-completion
+
+# Fish only
+TEST_SHELL=fish task test-completion
 ```
 
 ### Interactive testing
@@ -96,7 +101,7 @@ aliases:
 
 The expect scripts automate shell interaction:
 
-1. Spawn shell (bash/zsh)
+1. Spawn shell (bash/zsh/fish)
 2. Navigate to test directory
 3. Load dirvana environment (`eval "$(dirvana export)"`)
 4. Trigger completion with TAB
@@ -147,7 +152,7 @@ Check completion detection:
 
 ```bash
 # In container
-dirvana completion --alias k -- kubectl
+DIRVANA_LOG_LEVEL=debug dirvana completion -- k ""
 ```
 
 ### Completions not matching
@@ -179,8 +184,7 @@ The tests run in Docker, making them suitable for CI/CD:
 The Dockerfile uses a configurable Go version via ARG:
 
 ```dockerfile
-ARG GO_VERSION=1.25
-FROM golang:${GO_VERSION}-alpine AS base
+ARG GO_VERSION=1.27.4
 ```
 
-This can be overridden in Taskfile.yml via the `GO_VERSION` variable.
+`task` passes the version of `go.mod`; the default only serves a plain `docker build`.

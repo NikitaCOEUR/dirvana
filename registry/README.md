@@ -50,7 +50,7 @@ tools:
     homepage: "https://github.com/..."
     script:
       url: "https://raw.githubusercontent.com/.../completion.sh"
-      sha256: "abc123..."  # Optional checksum
+      sha256: "abc123..."  # Required: a script that does not match is refused
 ```
 
 ## Adding a Tool to the Registry
@@ -119,7 +119,7 @@ To add a new tool to the registry:
 1. Verify it meets the inclusion criteria above
 2. Test the completion script manually
 3. Add entry to `v1/completion-scripts.yml`
-4. (Optional) Add SHA256 checksum for security
+4. Point `url` at a tag or commit, never a branch, and add its SHA256 checksum
 5. Submit PR with justification for inclusion
 
 ### Testing a Script Locally

@@ -77,8 +77,12 @@ $ cd ..
 go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest
 
 # Or download binary
-curl -L https://github.com/NikitaCOEUR/dirvana/releases/latest/download/dirvana-linux-amd64 -o /usr/local/bin/dirvana
-chmod +x /usr/local/bin/dirvana
+# See https://github.com/NikitaCOEUR/dirvana/releases for the latest version
+VERSION=0.12.0
+# Linux or Darwin (macOS), x86_64 or arm64 (Apple Silicon)
+PLATFORM=Linux_x86_64
+curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
+  sudo tar -xz -C /usr/local/bin dirvana
 ```
 
 ### 2. Setup Shell Hook

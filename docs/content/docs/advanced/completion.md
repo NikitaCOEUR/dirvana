@@ -40,9 +40,9 @@ k get <TAB>
 ## How It Works
 
 When you set `completion: kubectl`, Dirvana:
-1. Detects your shell (Bash or Zsh)
-2. Finds the completion function for `kubectl`
-3. Registers the same completion for your alias `k`
+1. Detects your shell (Bash, Zsh or Fish)
+2. In Zsh and Fish, reuses the completion the shell already has for `kubectl`
+3. Otherwise, and always in Bash, answers itself, as described [below](#how-a-commands-completion-is-found)
 
 ---
 
@@ -174,7 +174,7 @@ aliases:
 
 1. **Check dirvana status:**
    ```bash
-   dirvana status # Installs completion
+   dirvana status # Shows the hook and the detected completions
    ```
 
 2. **Ensure dirvana is setup :**
@@ -190,7 +190,7 @@ aliases:
 
 4. **Test dirvana completion:**
    ```bash
-   dirvana completion <command>
+   dirvana completion -- k get ""   # What k get <TAB> is offered
    ```
 
 ### Completion for Wrapper Commands

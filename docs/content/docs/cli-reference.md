@@ -39,7 +39,8 @@ Authorizes a directory (default: current directory) so its config loads automati
 If the effective configuration (inherited configs included) contains
 `env: {sh: ...}` commands — which run automatically on every `cd` — they are
 shown and consented to in the same interaction. You will only be prompted
-again when those commands change. `--auto-approve-shell` skips the prompt
+again when those commands change, or after an update that changes how
+approvals are recorded. `--auto-approve-shell` skips the prompt
 (useful for CI).
 
 An authorization applies to the directory itself, not to the path used to
