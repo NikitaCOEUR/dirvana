@@ -8,6 +8,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   shells:
     name: Test ${{ matrix.shell }} Shell
