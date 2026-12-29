@@ -146,8 +146,8 @@ func Export(params ExportParams) error {
 	// Cache the merged configuration for fast completion/exec access
 	dctx := core.NewContext(mergedConfig.GetAliases(), mergedConfig.Functions)
 
-	// Compute hierarchy hash from all active config paths
-	hierarchyHash, err := core.HierarchyHash(activeChain, comps.config)
+	// Hashed over the same directories exec and completion check it against
+	hierarchyHash, err := core.HierarchyHash(core.AuthorizedConfigDirs(currentDir, comps.auth, comps.config), comps.config)
 	if err != nil {
 		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
 	}

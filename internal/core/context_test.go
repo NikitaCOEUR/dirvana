@@ -573,3 +573,37 @@ func TestEngine_Load_SeesGlobalConfigEditsAfterTTL(t *testing.T) {
 	assert.Equal(t, "echo two", ctx2.Aliases["g"].Command,
 		"a global config edit must be seen once the TTL expired, not on the next cd")
 }
+
+// exec validates its cache entry on every call: that must not cost a parse
+// of the whole hierarchy, and must still notice local_only coming and going
+func TestEntryUpToDate_LocalOnlyHierarchy(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "child")
+	require.NoError(t, os.MkdirAll(child, 0o755))
+	write := func(dir, content string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana.yml"), []byte(content), 0o644))
+	}
+	write(root, "aliases:\n  root: echo root\n")
+	write(child, "local_only: true\naliases:\n  child: echo child\n")
+
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	authMgr, err := auth.New(authPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(root))
+	require.NoError(t, authMgr.Allow(child))
+
+	cachePath := filepath.Join(t.TempDir(), "cache.json")
+	engine := NewEngine(cachePath, authPath)
+	loaded, err := engine.Load(child)
+	require.NoError(t, err)
+	assert.NotContains(t, loaded.Aliases, "root")
+
+	store, err := cache.New(cachePath)
+	require.NoError(t, err)
+	entry, found := store.Get(child)
+	require.True(t, found)
+	assert.True(t, EntryUpToDate(entry, child, config.New(), authMgr))
+
+	write(child, "aliases:\n  child: echo child\n")
+	assert.False(t, EntryUpToDate(entry, child, config.New(), authMgr))
+}
