@@ -1,0 +1,44 @@
+name: Upgrade Test
+
+# An upgrade happens under open shells, which keep the hook and the
+# definitions of the version they started with
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    name: Upgrade from the latest release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install shells
+        run: sudo apt-get update && sudo apt-get install -y zsh fish
+
+      # The install script checks the archive against checksums.txt
+      - name: Download the latest release
+        run: |
+          version=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          DIRVANA_VERSION="$version" DIRVANA_BIN_DIR="$RUNNER_TEMP/released" sh docs/static/install.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Replace it under open sessions
+        run: go test ./cmd/dirvana -run '^TestUpgrade_' -count 1 -v
+        env:
+          DIRVANA_RELEASED: ${{ runner.temp }}/released/dirvana
