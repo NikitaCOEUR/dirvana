@@ -274,8 +274,8 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 }
 
 // HierarchyHash computes a composite hash from the global config and the
-// configs of the given directories: the colon-joined hashes of
-// each path and content, sensitive to changes in any file the merged context
+// configs of the given directories: the colon-joined hashes of each path and
+// content, sensitive to changes in any file the merged context
 // can come from.
 //
 // It is given every authorized directory (AuthorizedConfigDirs) and takes the
