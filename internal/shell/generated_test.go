@@ -248,3 +248,11 @@ complete -c k | string match '*answers*' | count`)
 	assert.Empty(t, stderr)
 	assert.Equal(t, "zed\n=\nget\tRead\n=\n2\n1\n", stdout)
 }
+
+// The value of a command is not expanded, whatever the options say
+func TestGenerated_ZshGlobSubst(t *testing.T) {
+	code := NewGenerator().WithShell(Zsh).Generate(nil, nil, nil, map[string]string{"V": "echo '=nosuch \"q\" *'"}, nil)
+	stdout, stderr := runGenerated(t, Zsh, "", "setopt glob_subst\n"+code, `print -r -- "$V"`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "=nosuch \"q\" *\n", stdout)
+}

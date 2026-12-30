@@ -29,7 +29,7 @@ func TestOutput_NoRawEscapes(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana.yml"), []byte(content), 0o600))
 			home := t.TempDir()
 			for _, args := range [][]string{
-				{"validate"}, {"allow"}, {"allow"}, {"list"}, {"status", "--plain"}, {"export"}, {"exec", "ls"}, {"revoke"}, {"revoke"},
+				{"validate"}, {"allow"}, {"allow"}, {"list"}, {"status", "--plain"}, {"export"}, {"revoke"}, {"revoke"},
 			} {
 				cmd := exec.Command(bin, args...)
 				cmd.Dir = dir

@@ -237,12 +237,15 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 		}
 		// As a function, the command is read whole before any of it runs.
 		// It then runs in a subshell of its own: whatever status it ends
-		// with, even through exit, its output is the value.
+		// with, even through exit, its output is the value. With glob_subst,
+		// zsh expands an unquoted one that starts with = or ~.
+		quotes := ""
 		if g.Shell == Zsh {
 			parts = append(parts, "typeset -g __dirvana_value")
+			quotes = `"`
 		}
 		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
-		parts = append(parts, fmt.Sprintf("if __dirvana_value=$(eval %s || exit 1; (__dirvana_sh) || :); then", code),
+		parts = append(parts, fmt.Sprintf("if __dirvana_value=%[2]s$(eval %[1]s || exit 1; (__dirvana_sh) || :)%[2]s; then", code, quotes),
 			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
 		if given != "" {
 			parts = append(parts, given)
