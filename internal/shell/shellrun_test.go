@@ -80,3 +80,56 @@ func TestGenerate_HereDocumentInShellEnv(t *testing.T) {
 		})
 	}
 }
+
+// A definition that does not parse costs itself alone, and is named
+func TestGenerate_SyntaxErrorIsContained(t *testing.T) {
+	broken := map[string][]string{
+		Bash: {"if then (", "x=$(if; )", "echo 'open", "cat <<E\nno end", "}"},
+		Zsh:  {"if then (", "echo 'open", "}}"},
+		Fish: {"if (", "echo 'open", "echo (if"},
+	}
+	checks := map[string]string{Fish: `good; echo "[$BEFORE][$KEPT][$FAILS]"; type -q bad; and echo defined; true`}
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		for _, body := range broken[sh] {
+			t.Run(sh+"/"+body, func(t *testing.T) {
+				good := "echo $(echo it works)"
+				if sh == Fish {
+					good = "echo (echo it works)"
+				}
+				code := (&Generator{Shell: sh}).Generate(nil,
+					map[string]string{"bad": body, "good": good}, nil,
+					map[string]string{"BEFORE": "echo fine", "KEPT": body, "FAILS": "echo out; exit 3"}, nil)
+				check := checks[sh]
+				if check == "" {
+					check = `good; echo "[$BEFORE][$KEPT][$FAILS]"; ! type bad >/dev/null 2>&1 || echo defined`
+				}
+				setup := "export KEPT=mine"
+				if sh == Fish {
+					// exit there leaves the shell itself, as it always did
+					code = (&Generator{Shell: sh}).Generate(nil,
+						map[string]string{"bad": body, "good": good}, nil,
+						map[string]string{"BEFORE": "echo fine", "KEPT": body, "FAILS": "echo out; false"}, nil)
+				}
+				out, errOut := runGenerated(t, sh, setup, code, check)
+				require.Equal(t, "it works\n[fine][mine][out]\n", out, errOut)
+				require.Contains(t, errOut, "function bad not loaded")
+				require.Contains(t, errOut, "variable KEPT not set")
+				require.NotContains(t, errOut, "FAILS")
+			})
+		}
+	}
+}
+
+// Shells read some substitutions only once they run them. The definition
+// stands then, and still nothing else is lost.
+func TestGenerate_SyntaxErrorFoundWhenRun(t *testing.T) {
+	for _, sh := range []string{Bash, Zsh} {
+		t.Run(sh, func(t *testing.T) {
+			code := (&Generator{Shell: sh}).Generate(nil,
+				map[string]string{"bad": "x=`if; `", "good": "echo it works"}, nil,
+				map[string]string{"A": "x=`if; `", "B": "echo fine"}, nil)
+			out, _ := runGenerated(t, sh, "", code, `good; echo "[$B]"`)
+			require.Equal(t, "it works\n[fine]\n", out)
+		})
+	}
+}

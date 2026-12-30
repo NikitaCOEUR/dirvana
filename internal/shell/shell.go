@@ -187,6 +187,89 @@ func isCommandName(s string) bool {
 	return true
 }
 
+// functions returns the code defining the functions of the config.
+//
+// Each definition is a string given to eval, so that a body with a syntax
+// error costs that function alone: written out, it is a syntax error of the
+// whole generated code, and every later definition is lost with it. The body
+// goes in as written, since indenting it would change its multi-line strings
+// and hide the end of its here-documents.
+func (g *Generator) functions(functions map[string]string) []string {
+	const notLoaded = "echo 'dirvana: function '%s' not loaded: syntax error' >&2"
+	var parts, names, codes []string
+	for _, name := range sortedKeys(functions) {
+		body := functions[name]
+		failed := fmt.Sprintf(notLoaded, name)
+		if g.Shell == Fish {
+			parts = append(parts, "eval "+quote(Fish, fmt.Sprintf("function %s\n%s\nend", name, body))+"; or "+failed)
+			continue
+		}
+		code := quote(g.Shell, aliasProofFunction(name, body))
+		if g.Shell != Zsh && strings.ContainsAny(body, "(`") {
+			names, codes = append(names, name), append(codes, code)
+			continue
+		}
+		parts = append(parts, "eval "+code+" || "+failed)
+	}
+	if len(names) == 0 {
+		return parts
+	}
+
+	// Bash gives up on everything it is evaluating, not just on the
+	// innermost eval, for an error inside $(...): these are tried in a
+	// subshell first. All at once, since a subshell costs more than the
+	// definitions, and one by one only to find which one is wrong.
+	return append(parts,
+		"__dirvana_names=("+strings.Join(names, " ")+")",
+		"__dirvana_codes=("+strings.Join(codes, "\n")+")",
+		`if (for __dirvana_i in "${!__dirvana_codes[@]}"; do eval "${__dirvana_codes[__dirvana_i]}" || exit 1; done) 2>/dev/null; then
+for __dirvana_i in "${!__dirvana_codes[@]}"; do eval "${__dirvana_codes[__dirvana_i]}"; done
+else
+for __dirvana_i in "${!__dirvana_codes[@]}"; do
+(eval "${__dirvana_codes[__dirvana_i]}") && eval "${__dirvana_codes[__dirvana_i]}" || `+fmt.Sprintf(notLoaded, `"${__dirvana_names[__dirvana_i]}"`)+`
+done
+fi
+unset __dirvana_names __dirvana_codes __dirvana_i`)
+}
+
+// shellEnv returns the code setting variables from the output of commands. A
+// command with a syntax error leaves its variable alone, and the rest of the
+// code unharmed (see functions).
+func (g *Generator) shellEnv(shellEnv map[string]string) []string {
+	var parts []string
+	for _, name := range sortedKeys(shellEnv) {
+		failed := fmt.Sprintf("echo 'dirvana: variable %s not set: syntax error in its command' >&2", name)
+		given := strings.Join(g.recordGiven(name), "\n")
+		if g.Shell == Fish {
+			// A bare substitution splits the output into a list, one
+			// element per line; string collect keeps it one value like
+			// "$(...)" does. begin/end makes it collect every statement
+			// of the command (a && b), on lines of their own so a
+			// trailing comment cannot swallow the end. The final true tells
+			// a command that failed from one that could not be read.
+			code := fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)\n%s\ntrue", name, shellEnv[name], given)
+			parts = append(parts, "eval "+quote(Fish, code)+"; or "+failed)
+			continue
+		}
+		// As a function, the command is read whole before any of it runs.
+		// It then runs in a subshell of its own: whatever status it ends
+		// with, even through exit, its output is the value.
+		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
+		parts = append(parts, fmt.Sprintf("if __dirvana_value=\"$(eval %s || exit 1; (__dirvana_sh) || :)\"; then", code),
+			fmt.Sprintf("export %s=\"$__dirvana_value\"", name))
+		if given != "" {
+			parts = append(parts, given)
+		}
+		parts = append(parts, "else "+failed, "fi", "unset __dirvana_value")
+	}
+	return parts
+}
+
+// GenerateShellEnv creates the code setting only these variables again
+func (g *Generator) GenerateShellEnv(shellEnv map[string]string) string {
+	return strings.Join(g.shellEnv(shellEnv), "\n") + "\n"
+}
+
 // Generate creates shell code for aliases, functions, and environment variables.
 // Aliases are thin wrappers around dirvana exec.
 // completionMap maps alias names to their completion commands (core.Context.CompletionMap).
@@ -211,17 +294,8 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	// Functions contain actual shell code and must be defined directly (not via dirvana exec)
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		for _, key := range sortedKeys(functions) {
-			// The body goes in as written: indenting it would change its
-			// multi-line strings and hide the end of its here-documents,
-			// which makes the whole generated code a syntax error
-			body := functions[key]
-			if g.Shell == Fish {
-				// Fish syntax: function name; ...; end
-				parts = append(parts, fmt.Sprintf("function %s\n%s\nend", key, body))
-			} else {
-				parts = append(parts, aliasProofFunction(key, body))
-			}
+		parts = append(parts, g.functions(functions)...)
+		for key := range functions {
 			// Functions have no underlying command
 			aliasCommands[key] = ""
 		}
@@ -239,26 +313,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	// Generate dynamic environment variables (shell commands that get executed)
 	if len(shellEnv) > 0 {
 		parts = append(parts, "\n# Dynamic Environment Variables")
-		for _, key := range sortedKeys(shellEnv) {
-			shellCmd := shellEnv[key]
-			if g.Shell == Fish {
-				// A bare substitution splits the output into a list, one
-				// element per line; string collect keeps it one value like
-				// "$(...)" does. begin/end makes it collect every statement
-				// of the command (a && b), on lines of their own so a
-				// trailing comment cannot swallow the end.
-				parts = append(parts, fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)", key, shellCmd))
-			} else {
-				// Bash/Zsh syntax: export VAR="$(command)". A trailing comment
-				// would swallow the closing parenthesis, and so would the
-				// last line of a here-document.
-				if strings.ContainsAny(shellCmd, "#\n") {
-					shellCmd += "\n"
-				}
-				parts = append(parts, fmt.Sprintf("export %s=\"$(%s)\"", key, shellCmd))
-			}
-			parts = append(parts, g.recordGiven(key)...)
-		}
+		parts = append(parts, g.shellEnv(shellEnv)...)
 	}
 
 	// Generate smart completion function for bash, zsh, and fish

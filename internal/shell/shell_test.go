@@ -50,7 +50,7 @@ func TestGenerator_Generate(t *testing.T) {
 	assert.Contains(t, code, "export DEBUG='true'")
 
 	// Shell env vars use command substitution to execute commands
-	assert.Contains(t, code, "export GIT_BRANCH=\"$(git rev-parse --abbrev-ref HEAD)\"")
+	assert.Contains(t, code, "__dirvana_sh() {\ngit rev-parse --abbrev-ref HEAD\n}")
 }
 
 func TestGenerator_WithShell(t *testing.T) {
@@ -136,8 +136,8 @@ func TestGenerator_GenerateShellEnvOnly(t *testing.T) {
 
 	code := g.Generate(nil, nil, nil, shellEnv, nil)
 	// Shell env vars use command substitution to execute commands
-	assert.Contains(t, code, "export CURRENT_DIR=\"$(pwd)\"")
-	assert.Contains(t, code, "export GIT_BRANCH=\"$(git branch --show-current)\"")
+	assert.Contains(t, code, "__dirvana_sh() {\npwd\n}")
+	assert.Contains(t, code, "__dirvana_sh() {\ngit branch --show-current\n}")
 }
 
 func TestGenerator_EscapeQuotes(t *testing.T) {
