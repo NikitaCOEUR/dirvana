@@ -145,25 +145,53 @@ func withoutGiven(current *string, given string, origin *string) *string {
 	if origin != nil {
 		was = *origin
 	}
-	if strings.Contains(*current, given) {
-		value := strings.Replace(*current, given, was, 1)
-		return &value
+	// What was added ends or starts with what separates the entries
+	before, after := given, ""
+	if was != "" {
+		var ok bool
+		if before, ok = strings.CutSuffix(given, was); !ok {
+			if before, after, ok = strings.Cut(given, was); !ok {
+				before, after = "", ""
+			}
+		}
+	}
+	separator := ""
+	if before != "" {
+		separator = before[len(before)-1:]
+	} else if after != "" {
+		separator = after[:1]
 	}
 
-	// The rest changed too: deactivate puts back the PATH its virtualenv was
-	// activated with, where what dirvana added is in front of another value
-	before, after, ok := strings.Cut(given, was)
-	if !ok || was == "" {
-		return current
-	}
-	value := *current
-	if i := strings.Index(value, before); before != "" && (i == 0 || i > 0 && value[i-1] == before[len(before)-1]) {
-		value = value[:i] + value[i+len(before):]
-	}
-	if i := strings.LastIndex(value, after); after != "" && i >= 0 && (i+len(after) == len(value) || value[i+len(after)] == after[0]) {
-		value = value[:i] + value[i+len(after):]
+	value, found := replaceEntries(*current, given, was, separator)
+	if !found && was != "" {
+		// The rest changed too: deactivate puts back the PATH its virtualenv
+		// was activated with, where what dirvana added is in front of
+		// another value
+		value, _ = replaceEntries(value, before, "", separator)
+		value, _ = replaceEntries(value, after, "", separator)
 	}
 	return &value
+}
+
+// replaceEntries replaces the first occurrence of old in a list that starts
+// and ends at the edge of an entry: /a:/b is not in /home/a:/b
+func replaceEntries(list, old, replacement, separator string) (string, bool) {
+	if old == "" {
+		return list, false
+	}
+	for from := 0; ; from++ {
+		i := strings.Index(list[from:], old)
+		if i < 0 {
+			return list, false
+		}
+		from += i
+		end := from + len(old)
+		starts := from == 0 || strings.HasPrefix(old, separator) || strings.HasSuffix(list[:from], separator)
+		ends := end == len(list) || strings.HasSuffix(old, separator) || strings.HasPrefix(list[end:], separator)
+		if starts && ends {
+			return list[:from] + replacement + list[end:], true
+		}
+	}
 }
 
 // lookupEnv returns a variable of this process, nil when it is not set

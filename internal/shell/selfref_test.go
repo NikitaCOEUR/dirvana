@@ -66,6 +66,9 @@ func TestWithoutGiven(t *testing.T) {
 		"both sides":                {"/x:" + origin + ":/y", "/x:/usr/bin:/y", "/usr/bin"},
 		"only looks like it":        {"/x:" + origin, "/a/x:/usr/bin", "/a/x:/usr/bin"},
 		"only starts like it":       {origin + ":/x", "/usr/bin:/xy", "/usr/bin:/xy"},
+		"inside another entry":      {"/a:" + origin, "/home/a:" + origin, "/home/a:" + origin},
+		"after a lookalike":         {"/a:" + origin, "/home/a:/a:" + origin, "/home/a:" + origin},
+		"longer than given":         {"/x:" + origin, "/x:" + origin + "64", origin + "64"},
 		"replaced":                  {"/x:" + origin, "/mine", "/mine"},
 		"not built from it":         {"/other", "/usr/bin", "/usr/bin"},
 	} {
@@ -73,9 +76,16 @@ func TestWithoutGiven(t *testing.T) {
 			assert.Equal(t, tt.want, *withoutGiven(&tt.current, tt.given, &origin))
 		})
 	}
+	// What was added may itself end like the original value
+	bin, current := "/bin", "/proj/bin:/sbin"
+	assert.Equal(t, "/sbin", *withoutGiven(&current, "/proj/bin:/bin", &bin))
+	// Not only paths
+	flags, current := "-O2", "-g -Wall -O2 -v"
+	assert.Equal(t, "-g -O2 -v", *withoutGiven(&current, "-Wall -O2", &flags))
+
 	assert.Nil(t, withoutGiven(nil, "/x:", nil))
 	// Nothing to tell what was added by when there was nothing before
-	current := "/mine"
+	current = "/mine"
 	assert.Equal(t, current, *withoutGiven(&current, "/x:", nil))
 }
 

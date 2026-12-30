@@ -84,20 +84,22 @@ func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *co
 // export instead would leave the hook with nothing to eval. What the session
 // had would stay defined, and since the hook does not record the move, bash
 // would ask again at every prompt.
-func approveShellEnv(approvalDir string, shellEnv map[string]string, comps *components) (bool, error) {
+func approveShellEnv(approvalDir string, shellEnv map[string]string, comps *components) bool {
 	if !comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
-		return true, nil
+		return true
 	}
 	displayShellCommandsForApproval(shellEnv)
 	if approved, err := promptShellApproval(); err != nil || !approved {
 		notifyUser("⚠️  Shell commands not approved - skipped; you will be asked again on the next cd\n")
-		return false, nil
+		return false
 	}
 	if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
-		return false, err
+		// Approved all the same, this once
+		notifyUser("⚠️  Approval not saved, you will be asked again on the next cd: " + tui.Escape(err.Error()) + "\n")
+		return true
 	}
 	notifyUser("\n✓ Shell commands approved and cached\n\n")
-	return true, nil
+	return true
 }
 
 // location is a directory and the configuration that applies there, told
@@ -267,11 +269,7 @@ func Export(params ExportParams) error {
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
-	approved, err := approveShellEnv(core.ShellApprovalDir(activeChain), shellEnv, comps)
-	if err != nil {
-		return err
-	}
-	if !approved {
+	if !approveShellEnv(core.ShellApprovalDir(activeChain), shellEnv, comps) {
 		shellEnv = nil
 		place.loaded = shell.Loaded{} // for the next cd to ask again
 	}
