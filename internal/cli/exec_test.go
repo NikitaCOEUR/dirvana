@@ -288,9 +288,11 @@ func TestExec_ShellNotFound(t *testing.T) {
 func TestExec_UnusableCachePath(t *testing.T) {
 	env := newTestEnv(t)
 
-	// A directory where the cache file is expected
+	// A file where the cache directory is expected
+	file := filepath.Join(env.Dir, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	err := Exec(ExecParams{
-		CachePath: env.Dir,
+		CachePath: file,
 		AuthPath:  env.AuthPath,
 		LogLevel:  "error",
 		Alias:     "test",

@@ -1,9 +1,10 @@
 package cache
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 
 func TestNew(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -22,7 +23,7 @@ func TestNew(t *testing.T) {
 
 func TestCache_Set(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -46,7 +47,7 @@ func TestCache_Set(t *testing.T) {
 
 func TestCache_Get(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -69,7 +70,7 @@ func TestCache_Get(t *testing.T) {
 
 func TestCache_Delete(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -86,7 +87,7 @@ func TestCache_Delete(t *testing.T) {
 
 func TestCache_Persistence(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	// Create cache and add entry
 	c1, err := New(cachePath)
@@ -109,14 +110,14 @@ func TestCache_Persistence(t *testing.T) {
 }
 
 func TestCache_InvalidPath(t *testing.T) {
-	invalidPath := filepath.Join(unusableDir(t), "cache.json")
+	invalidPath := filepath.Join(unusableDir(t), "contexts")
 	_, err := New(invalidPath)
 	assert.Error(t, err)
 }
 
 func TestCache_Clear(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -136,7 +137,7 @@ func TestCache_Clear(t *testing.T) {
 
 func TestCache_ClearHierarchy(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -167,7 +168,7 @@ func TestCache_ClearHierarchy(t *testing.T) {
 
 func TestCache_ClearHierarchy_RootDir(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -270,7 +271,7 @@ func TestIsWithin(t *testing.T) {
 
 func TestCache_DeleteWithSubdirs(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -304,7 +305,7 @@ func TestCache_DeleteWithSubdirs(t *testing.T) {
 
 func TestCache_DeleteWithSubdirs_EmptyCache(t *testing.T) {
 	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
+	cachePath := filepath.Join(tmpDir, "contexts")
 
 	c, err := New(cachePath)
 	require.NoError(t, err)
@@ -324,7 +325,7 @@ func TestCache_SymlinkedPathSharesOneEntry(t *testing.T) {
 	require.NoError(t, os.Mkdir(target, 0o755))
 	require.NoError(t, os.Symlink(target, link))
 
-	c, err := New(filepath.Join(tmp, "cache.json"))
+	c, err := New(filepath.Join(tmp, "contexts"))
 	require.NoError(t, err)
 
 	require.NoError(t, c.Set(&Entry{Path: link, HierarchyHash: "h", Version: "v1"}))
@@ -335,51 +336,12 @@ func TestCache_SymlinkedPathSharesOneEntry(t *testing.T) {
 
 	// And one entry, not two
 	require.NoError(t, c.Set(&Entry{Path: target, HierarchyHash: "h2", Version: "v1"}))
-	assert.Len(t, c.entries, 1)
+	entries, _ := c.Usage()
+	assert.Equal(t, 1, entries)
 
 	require.NoError(t, c.Delete(link))
 	_, found = c.Get(target)
 	assert.False(t, found, "deleting through either name removes the entry")
-}
-
-func TestNew_UnusableContentStartsOver(t *testing.T) {
-	for name, content := range map[string]string{
-		"null":        "null",
-		"garbage":     "{not json",
-		"null entry":  `{"/some/dir": null}`,
-		"wrong shape": `["a", "b"]`,
-		"empty file":  "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			cachePath := filepath.Join(t.TempDir(), "cache.json")
-			require.NoError(t, os.WriteFile(cachePath, []byte(content), 0o600))
-
-			c, err := New(cachePath)
-			require.NoError(t, err, "a broken cache must not block the commands that use it")
-
-			_, found := c.Get("/some/dir")
-			assert.False(t, found)
-			require.NoError(t, c.Set(&Entry{Path: "/test/path", Version: "1.0.0"}))
-
-			reloaded, err := New(cachePath)
-			require.NoError(t, err)
-			_, found = reloaded.Get("/test/path")
-			assert.True(t, found, "the rebuilt cache must be usable afterwards")
-		})
-	}
-}
-
-func TestNew_DiscardedReportsWhy(t *testing.T) {
-	cachePath := filepath.Join(t.TempDir(), "cache.json")
-	require.NoError(t, os.WriteFile(cachePath, []byte("{not json"), 0o600))
-
-	c, err := New(cachePath)
-	require.NoError(t, err)
-	assert.ErrorContains(t, c.Discarded(), cachePath)
-
-	fresh, err := New(filepath.Join(t.TempDir(), "cache.json"))
-	require.NoError(t, err)
-	assert.NoError(t, fresh.Discarded())
 }
 
 // setLiveEntries creates each directory and stores a fresh entry for it:
@@ -392,75 +354,92 @@ func setLiveEntries(t *testing.T, c *Cache, dirs ...string) {
 	}
 }
 
-func TestCache_SetPrunesEntriesNoLongerWorthKeeping(t *testing.T) {
-	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
-	c, err := New(cachePath)
-	require.NoError(t, err)
+func TestCache_UnusableEntryIsRebuilt(t *testing.T) {
+	for name, content := range map[string]string{
+		"null":          "null",
+		"garbage":       "{not json",
+		"wrong shape":   `["a", "b"]`,
+		"empty file":    "",
+		"other entry's": `{"path": "/other", "hierarchy_hash": "hash"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, err := New(filepath.Join(t.TempDir(), "contexts"))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(c.file("/some/dir"), []byte(content), 0o600))
 
-	live := filepath.Join(tmpDir, "live")
-	removed := filepath.Join(tmpDir, "removed")
-	stale := filepath.Join(tmpDir, "stale")
-	setLiveEntries(t, c, live, removed, stale)
-	require.NoError(t, os.Remove(removed))
-	c.entries[cacheKey(stale)].Timestamp = time.Now().Add(-maxEntryAge - time.Hour)
-
-	// Any write is the occasion: the entry written is never the one dropped
-	written := filepath.Join(tmpDir, "written")
-	require.NoError(t, c.Set(&Entry{Path: written, HierarchyHash: "hash"}))
-
-	reloaded, err := New(cachePath)
-	require.NoError(t, err)
-	for dir, kept := range map[string]bool{live: true, written: true, removed: false, stale: false} {
-		_, found := reloaded.Get(dir)
-		assert.Equal(t, kept, found, dir)
+			_, found := c.Get("/some/dir")
+			assert.False(t, found)
+			require.NoError(t, c.Set(&Entry{Path: "/some/dir", HierarchyHash: "hash"}))
+			entry, found := c.Get("/some/dir")
+			require.True(t, found)
+			assert.Equal(t, "hash", entry.HierarchyHash)
+		})
 	}
 }
 
-func TestCache_WritesCompactJSON(t *testing.T) {
-	tmpDir := t.TempDir()
-	cachePath := filepath.Join(tmpDir, "cache.json")
-	c, err := New(cachePath)
+func TestCache_ClearRemovesUnusableFiles(t *testing.T) {
+	c, err := New(filepath.Join(t.TempDir(), "contexts"))
 	require.NoError(t, err)
-	setLiveEntries(t, c, filepath.Join(tmpDir, "project"))
-
-	data, err := os.ReadFile(cachePath)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), "\n", "every exec reads the file whole: no indentation")
+	require.NoError(t, os.WriteFile(c.file("/some/dir"), []byte("{not json"), 0o600))
+	require.NoError(t, c.Clear())
+	entries, size := c.Usage()
+	assert.Zero(t, entries)
+	assert.Zero(t, size)
 }
 
-func TestNew_LoadsEntriesWrittenByEarlierVersions(t *testing.T) {
-	// The file holds resolved paths (on macOS the temp dir is behind /private)
-	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+func TestCache_SetPrunesEntriesNoLongerWorthKeeping(t *testing.T) {
+	tmpDir := t.TempDir()
+	c, err := New(filepath.Join(tmpDir, "contexts"))
 	require.NoError(t, err)
-	cachePath := filepath.Join(tmpDir, "cache.json")
-	project := filepath.Join(tmpDir, "project")
-	require.NoError(t, os.Mkdir(project, 0o755))
+	former := filepath.Join(tmpDir, formerFile)
+	live := filepath.Join(tmpDir, "live")
+	removed := filepath.Join(tmpDir, "removed")
+	stale := filepath.Join(tmpDir, "stale")
+	setLiveEntries(t, c, live, removed)
+	require.NoError(t, os.Mkdir(stale, 0o755))
+	require.NoError(t, c.Set(&Entry{Path: stale, Timestamp: time.Now().Add(-maxEntryAge - time.Hour)}))
+	require.NoError(t, os.Remove(removed))
+	require.NoError(t, os.WriteFile(former, []byte("{}"), 0o600))
 
-	// The cleanup bookkeeping earlier versions kept in each entry
-	old := `{
-  "PROJECT": {
-    "path": "PROJECT",
-    "timestamp": "2026-11-30T10:00:00Z",
-    "version": "1.0.0",
-    "local_only": false,
-    "aliases": ["ll"],
-    "functions": ["greet"],
-    "env_vars": ["EDITOR"],
-    "merged_aliases": {"ll": {"command": "ls -la"}},
-    "merged_functions": {},
-    "hierarchy_hash": "hash"
-  }
-}`
-	require.NoError(t, os.WriteFile(cachePath, []byte(strings.ReplaceAll(old, "PROJECT", project)), 0o600))
+	kept := func() (dirs []string) {
+		for _, dir := range []string{live, removed, stale} {
+			if _, found := c.Get(dir); found {
+				dirs = append(dirs, dir)
+			}
+		}
+		return dirs
+	}
 
-	c, err := New(cachePath)
+	// Not on every write: it reads all entries
+	written := filepath.Join(tmpDir, "written")
+	require.NoError(t, c.Set(&Entry{Path: written}))
+	assert.Equal(t, []string{live, removed, stale}, kept())
+
+	lastTime := time.Now().Add(-pruneEvery - time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Join(c.dir, prunedMark), lastTime, lastTime))
+	require.NoError(t, c.Set(&Entry{Path: written}))
+	assert.Equal(t, []string{live}, kept())
+	_, found := c.Get(written)
+	assert.True(t, found, "the entry written is never the one dropped")
+	assert.NoFileExists(t, former, "nothing reads the file of earlier versions any more")
+}
+
+func TestCache_TwoShellsWritingAtOnceLoseNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "contexts")
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			c, err := New(dir)
+			if assert.NoError(t, err) {
+				assert.NoError(t, c.Set(&Entry{Path: fmt.Sprintf("/project/%d", i), Timestamp: time.Now()}))
+			}
+		})
+	}
+	wg.Wait()
+	c, err := New(dir)
 	require.NoError(t, err)
-	require.NoError(t, c.Discarded())
-	entry, found := c.Get(project)
-	require.True(t, found)
-	assert.Equal(t, "hash", entry.HierarchyHash)
-	assert.Equal(t, "ls -la", entry.MergedAliases["ll"].Command)
+	entries, _ := c.Usage()
+	assert.Equal(t, 20, entries)
 }
 
 // unusableDir returns a path no directory can be created at, root included:

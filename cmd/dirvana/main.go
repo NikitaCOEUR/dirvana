@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/urfave/cli/v3"
 
@@ -14,6 +15,11 @@ import (
 )
 
 func main() {
+	// Dirvana runs for a few milliseconds, at each cd and each alias: garbage
+	// is not worth collecting, unless something needs a lot of memory
+	debug.SetGCPercent(-1)
+	debug.SetMemoryLimit(256 << 20)
+
 	// Initialize tracing (only active in dev builds with DIRVANA_TRACE set)
 	defer trace.Init()()
 

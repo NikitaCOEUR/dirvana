@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -117,11 +118,14 @@ func TestClean_EmptyCache(t *testing.T) {
 
 func TestClean_AllWithUnreadableCache(t *testing.T) {
 	env := newTestEnv(t)
-	require.NoError(t, os.WriteFile(env.CachePath, []byte("{not json"), 0o600))
+	entry := filepath.Join(env.CachePath, "entry.json")
+	require.NoError(t, os.MkdirAll(env.CachePath, 0o700))
+	require.NoError(t, os.WriteFile(entry, []byte("{not json"), 0o600))
 
 	captureStdout(t, func() {
 		require.NoError(t, Clean(CleanParams{CachePath: env.CachePath, LogLevel: "error", All: true}))
 	})
+	assert.NoFileExists(t, entry)
 }
 
 // unusableDir returns a path no directory can be created at, root included:

@@ -6,13 +6,14 @@ import (
 	"path/filepath"
 )
 
-// appPaths holds the XDG-resolved state file locations
+// appPaths holds the XDG-resolved state locations: a directory for the cache,
+// a file for the authorizations
 type appPaths struct {
 	cache string
 	auth  string
 }
 
-// resolvePaths computes the cache and auth file paths from XDG directories
+// resolvePaths computes the cache and auth paths from XDG directories
 func resolvePaths() appPaths {
 	cacheHome := os.Getenv("XDG_CACHE_HOME")
 	if cacheHome == "" {
@@ -27,7 +28,7 @@ func resolvePaths() appPaths {
 	}
 
 	return appPaths{
-		cache: filepath.Join(cacheHome, "dirvana", "cache.json"),
+		cache: filepath.Join(cacheHome, "dirvana", "contexts"),
 		auth:  filepath.Join(dataHome, "dirvana", "authorized_v2.json"),
 	}
 }

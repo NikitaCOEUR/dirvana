@@ -130,12 +130,7 @@ func collectSystemInfo(data *Data) {
 }
 
 func collectCacheInfo(data *Data, cacheObj *cache.Cache, currentDir string, loader *config.Loader, authMgr *auth.Auth) {
-	// Get cache file info from cache module
-	cacheInfo, err := cache.GetCacheInfo(data.CachePath)
-	if err == nil && cacheInfo != nil {
-		data.CacheFileSize = cacheInfo.Size
-		data.CacheTotalEntries = cacheInfo.TotalEntries
-	}
+	data.CacheTotalEntries, data.CacheFileSize = cacheObj.Usage()
 
 	// Check current directory cache status, the way export and exec judge
 	// it: comparing the leaf config alone calls every merged hierarchy stale
