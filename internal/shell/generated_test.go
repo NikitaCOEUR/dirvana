@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,10 +160,42 @@ func TestGenerated_BashCompletionDoesNotGlob(t *testing.T) {
 	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
 	code := NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
 	stdout, _ := runGenerated(t, Bash, "", code, `dirvana() { printf '%s\n' '*' 'a b'; }
-COMP_WORDS=(k "") COMP_CWORD=1
+COMP_WORDS=(k "") COMP_CWORD=1 COMP_LINE="k " COMP_POINT=2
 __dirvana_complete
 printf '[%s]\n' "${COMPREPLY[@]}"`)
 	assert.Equal(t, "[*]\n[a b]\n", stdout)
+}
+
+// Bash cuts words at : = and @, with or without the bash-completion package
+func TestGenerated_BashCompletionJoinsWords(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	code := NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	for _, tt := range []struct{ words, line, point, want string }{
+		{`k ""`, "k ", "", "[k][] kept="},
+		{`k docs : bu`, "k docs:bu", "", "[k][docs:bu] kept=docs:"},
+		{`k docs :`, "k docs:", "", "[k][docs:] kept=docs:"},
+		{`k docs : ""`, "k docs: ", "", "[k][docs:][] kept="},
+		{`k --out = js`, "k  --out=js", "", "[k][--out=js] kept=--out="},
+		{`k a = = b`, "k a = =b", "", "[k][a][=][=b] kept=="},
+		{`k me @ ho`, "k me@ho", "", "[k][me@ho] kept=me"},
+		{`k a : bcd e`, "k a:bcd e", "5", "[k][a:b] kept=a:"},
+		{`k '"a:b'`, `k "a:b`, "", `[k]["a:b] kept=`},
+		{`k a : b c`, "k a:b c", "", "[k][a:b][c] kept="},
+	} {
+		point := tt.point
+		if point == "" {
+			point = "${#COMP_LINE}"
+		}
+		cword := "$((${#COMP_WORDS[@]} - 1))"
+		if tt.point != "" {
+			cword = "3"
+		}
+		stdout, stderr := runGenerated(t, Bash, "", code, "set -u\nCOMP_WORDS=("+tt.words+") COMP_LINE='"+tt.line+"'\n"+
+			"COMP_POINT="+point+" COMP_CWORD="+cword+"\nwords=()\n__dirvana_words\n"+
+			`printf '[%s]' "${words[@]}"; echo " kept=$kept"`)
+		assert.Empty(t, stderr)
+		assert.Equal(t, tt.want+"\n", stdout, tt.line)
+	}
 }
 
 // The hook runs first in PROMPT_COMMAND: what follows must still see the
@@ -192,6 +225,82 @@ func TestFishReserved(t *testing.T) {
 	}
 	for _, name := range append(slices.Clone(fishReserved), builtins...) {
 		out, _ := exec.Command(bin, "--no-config", "-c", "function "+name+"; end").CombinedOutput()
-		assert.Equal(t, strings.Contains(string(out), "reserved"), Refuses(Fish, name), name)
+		assert.Equal(t, strings.Contains(string(out), "reserved"), slices.Contains(fishReserved, name), name)
 	}
+}
+
+// Without an answer from dirvana, fish offers files as for any command, and
+// loading again does not add rules
+func TestGenerated_FishCompletion(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "nosuchtool"}}
+	code := NewGenerator().WithShell(Fish).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zed"), nil, 0o600))
+	bin := filepath.Join(dir, "asked")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho x >>\"$0.log\"\n"+
+		"case $4 in z) ;; *) printf 'get\\tRead\\n' ;; esac\n"), 0o755))
+	stdout, stderr := runGenerated(t, Fish, "", code, "cd "+dir+"\nset -g __dirvana_bin "+bin+"\n"+code+`
+complete -C"k z"
+echo =
+complete -C"k "
+echo =
+count <asked.log
+complete -c k | string match '*answers*' | count`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "zed\n=\nget\tRead\n=\n2\n1\n", stdout)
+}
+
+// The value of a command is not expanded, whatever the options say
+func TestGenerated_ZshGlobSubst(t *testing.T) {
+	code := NewGenerator().WithShell(Zsh).Generate(nil, nil, nil, map[string]string{"V": "echo '=nosuch \"q\" *'"}, nil)
+	stdout, stderr := runGenerated(t, Zsh, "", "setopt glob_subst\n"+code, `print -r -- "$V"`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "=nosuch \"q\" *\n", stdout)
+}
+
+func TestZsh_WrappersKnowTheirNameWhateverTheOptions(t *testing.T) {
+	code := strings.Join(NewGenerator().WithShell(Zsh).Wrappers([]string{"one", "two"}), "\n")
+	for _, options := range []string{"", "setopt ksh_arrays", "setopt no_function_argzero", "setopt no_multi_func_def", "IFS=o"} {
+		script := options + "\ndirvana() { print -r -- \"$@\"; }\n" + code + "\ntwo x\nouter() { one y; }; outer"
+		out, err := exec.Command("zsh", "-f", "-c", script).CombinedOutput()
+		if errors.Is(err, exec.ErrNotFound) {
+			t.Skip("zsh is not installed")
+		}
+		require.NoError(t, err, string(out))
+		assert.Equal(t, "exec two x\nexec one y\n", string(out), options)
+	}
+}
+
+// Sourcing the hook succeeds, or a new shell shows a failure and set -e ends
+// it, and leaves nothing in the environment that calls the hook
+func TestHook_BashSourced(t *testing.T) {
+	code, err := GenerateHookCode(Bash, "dirvana")
+	require.NoError(t, err)
+	stdout, stderr := runGenerated(t, Bash, "", "set -e\nunset DIRVANA_STATE\nexport PROMPT_COMMAND=mine\n"+code,
+		`echo "$? $PROMPT_COMMAND"; bash --norc -c 'echo "${PROMPT_COMMAND-none}"'`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "0 __dirvana_hook;mine\nnone\n", stdout)
+}
+
+// Zsh stops the code at a change to a read-only variable: the rest must load
+// all the same, and unload later
+func TestGenerated_ZshReadOnlyVariable(t *testing.T) {
+	given := State{Env: map[string]*string{"LAST": nil, "PPID": nil, "RO": nil}, recorded: true}
+	env := map[string]string{"LAST": "x", "PPID": "1", "RO": "2"}
+	load := NewGenerator().WithShell(Zsh).Generate(nil, nil, env, map[string]string{"RO": "echo 3", "SH": "echo s"}, nil)
+	leave := GenerateCleanupCode(given, State{}, Zsh)
+	for _, option := range []string{"err_exit", "no_unset", "ksh_arrays"} {
+		stdout, stderr := runGenerated(t, Zsh, "", "setopt "+option+"\nRO=user; typeset -r RO\n"+load,
+			`echo "$LAST $RO $SH"`+"\n"+leave+`echo "${LAST-gone} $RO"`)
+		assert.Equal(t, "x user s\ngone user\n", stdout, option)
+		assert.Contains(t, stderr, "variable PPID not set: it is read-only", option)
+		assert.NotContains(t, stderr, "read-only variable", option)
+	}
+}
+
+// "complete -r" without a name removes every completion the user has
+func TestGenerated_KeepsTheUsersCompletionsWithoutAnyAlias(t *testing.T) {
+	code := NewGenerator().WithShell(Bash).Generate(map[string]config.AliasConfig{"cd": {Command: "x"}}, nil, nil, nil, nil)
+	out, errOut := runGenerated(t, Bash, "complete -W 'a b' mine", code, "complete -p mine")
+	assert.Equal(t, "complete -W 'a b' mine\n", out, errOut)
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -184,5 +185,21 @@ func TestValidate_DecimalEnvValue(t *testing.T) {
 	assert.ElementsMatch(t, []string{"env/GO_VERSION", "env/OTHER"}, fields)
 	for _, e := range result.Errors {
 		assert.Contains(t, e.Message, "quote")
+	}
+}
+
+func TestValidate_SaysWhatANameCanBe(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), ".dirvana.yml")
+	require.NoError(t, os.WriteFile(configPath, []byte("aliases: {'a b': x}\nenv: {A-B: x}\n"), 0o644))
+
+	result, err := Validate(configPath)
+	require.NoError(t, err)
+	require.Len(t, result.Errors, 2)
+	for _, problem := range result.Errors {
+		if strings.HasPrefix(problem.Field, "env") {
+			assert.Contains(t, problem.Message, "is not a variable name")
+		} else {
+			assert.Contains(t, problem.Message, "cannot be a command name")
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // Validate validates a Dirvana configuration file
@@ -24,7 +25,7 @@ func Validate(configPath string) error {
 		}
 	}
 
-	fmt.Printf("Validating: %s\n\n", configPath)
+	fmt.Printf("Validating: %s\n\n", tui.Escape(configPath))
 
 	result, err := config.Validate(configPath)
 	if err != nil {
@@ -32,7 +33,7 @@ func Validate(configPath string) error {
 	}
 
 	for _, hint := range result.Hints {
-		fmt.Printf("💡 [%s] %s\n", hint.Field, hint.Message)
+		fmt.Printf("💡 [%s] %s\n", tui.Escape(hint.Field), tui.EscapeLines(hint.Message))
 	}
 	if len(result.Hints) > 0 {
 		fmt.Println()
@@ -46,7 +47,7 @@ func Validate(configPath string) error {
 	// Display errors
 	fmt.Println("❌ Configuration has errors:")
 	for i, validationErr := range result.Errors {
-		fmt.Printf("%d. [%s] %s\n", i+1, validationErr.Field, validationErr.Message)
+		fmt.Printf("%d. [%s] %s\n", i+1, tui.Escape(validationErr.Field), tui.EscapeLines(validationErr.Message))
 	}
 
 	fmt.Printf("\nFound %d error(s)\n", len(result.Errors))

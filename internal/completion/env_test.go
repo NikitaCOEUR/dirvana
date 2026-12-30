@@ -1,10 +1,12 @@
 package completion
 
 import (
-	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEnvCompleter_New(t *testing.T) {
@@ -37,148 +39,37 @@ func TestEnvCompleter_Complete_NonExistentCommand(t *testing.T) {
 	assert.Nil(t, suggestions)
 }
 
-func TestEnvCompleter_Complete_WithArgs(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock completion script that responds to COMP_LINE
-	mockScript := `#!/bin/bash
-if [ -n "$COMP_LINE" ]; then
-    echo "suggestion1"
-    echo "suggestion2"
-fi
-`
-	// Create temp directory
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-completer.sh"
-
-	// Write script to file
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
-	}
-
-	// Test with our mock script
-	suggestions, err := e.Complete(t.Context(), scriptPath, []string{"arg1"})
-	// Should succeed and return suggestions
-	if err != nil {
-		t.Logf("Completion error: %v", err)
-		t.Skip("Mock script failed to execute")
-	}
-
-	assert.NoError(t, err)
-	assert.Len(t, suggestions, 2)
-	if len(suggestions) >= 2 {
-		assert.Equal(t, "suggestion1", suggestions[0].Value)
-		assert.Equal(t, "suggestion2", suggestions[1].Value)
+func TestEnvCompleter_Supports(t *testing.T) {
+	for name, tt := range map[string]struct {
+		body string
+		want bool
+	}{
+		"subcommands":       {`[ -n "$COMP_LINE" ] && printf 'init\nplan\n\n'`, true},
+		"path with a space": {`echo "my file"`, true},
+		"nothing":           {`exit 0`, false},
+		"blank lines":       {`echo; echo`, false},
+		"failure":           {`echo init; exit 1`, false},
+		"sentence":          {`echo init; echo initialize the project; echo plan`, false},
+		"title":             {`echo Commands:; echo init`, false},
+		"usage":             {`echo init; echo Usage`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tool := fakeTool(t, tt.body+"\n")
+			assert.Equal(t, tt.want, NewEnvCompleter().Supports(t.Context(), tool, nil))
+		})
 	}
 }
 
-func TestEnvCompleter_Supports_ValidOutput(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock script that returns valid completions
-	mockScript := `#!/bin/bash
-if [ -n "$COMP_LINE" ]; then
-    echo "init"
-    echo "plan"
-    echo "apply"
-fi
-`
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-valid.sh"
-
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
+// The tool only knows what is being completed from the line it is given
+func TestEnvCompleter_Complete_GivesTheLineTyped(t *testing.T) {
+	tool := fakeTool(t, `echo "$COMP_LINE"; echo "$COMP_POINT"`+"\n")
+	for line, args := range map[string][]string{
+		tool:                      nil,
+		tool + " state li":        {"state", "li"},
+		tool + " workspace list ": {"workspace", "list", ""},
+	} {
+		suggestions, err := NewEnvCompleter().Complete(t.Context(), tool, args)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []Suggestion{{Value: strings.TrimSpace(line)}, {Value: strconv.Itoa(len(line))}}, suggestions)
 	}
-
-	result := e.Supports(t.Context(), scriptPath, []string{})
-	if result {
-		assert.True(t, result, "Should support tool with valid output")
-	} else {
-		t.Logf("Mock script did not return expected support (may be environment issue)")
-	}
-}
-
-func TestEnvCompleter_Supports_HelpText(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock script that returns help text (invalid)
-	mockScript := `#!/bin/bash
-echo "Usage: command [options]"
-echo "Available commands:"
-echo "  init - Initialize"
-`
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-help.sh"
-
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
-	}
-
-	result := e.Supports(t.Context(), scriptPath, []string{})
-	assert.False(t, result, "Should not support tool that returns help text")
-}
-
-func TestEnvCompleter_Supports_EmptyOutput(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock script that returns nothing
-	mockScript := `#!/bin/bash
-# Return nothing
-exit 0
-`
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-empty.sh"
-
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
-	}
-
-	result := e.Supports(t.Context(), scriptPath, []string{})
-	assert.False(t, result, "Should not support tool that returns empty output")
-}
-
-func TestEnvCompleter_Supports_MixedOutput(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock script that returns some valid and some invalid lines
-	mockScript := `#!/bin/bash
-echo "command1"
-echo "Usage: some help text here"
-echo "command2"
-`
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-mixed.sh"
-
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
-	}
-
-	result := e.Supports(t.Context(), scriptPath, []string{})
-	assert.False(t, result, "Should not support tool with mixed valid/invalid output")
-}
-
-func TestEnvCompleter_Complete_NoArgs(t *testing.T) {
-	e := NewEnvCompleter()
-
-	// Create a mock script
-	mockScript := `#!/bin/bash
-if [ -n "$COMP_LINE" ]; then
-    echo "cmd1"
-    echo "cmd2"
-fi
-`
-	tmpDir := t.TempDir()
-	scriptPath := tmpDir + "/mock-noargs.sh"
-
-	if err := os.WriteFile(scriptPath, []byte(mockScript), 0o755); err != nil {
-		t.Skip("Cannot write test script")
-	}
-
-	suggestions, err := e.Complete(t.Context(), scriptPath, []string{})
-	if err != nil {
-		t.Skip("Mock script failed to execute")
-	}
-
-	assert.NoError(t, err)
-	assert.Len(t, suggestions, 2)
 }

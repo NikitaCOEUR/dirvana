@@ -1,8 +1,6 @@
 package completion
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -87,9 +85,8 @@ func parseCompletionOutput(output []byte, parseDescriptions bool) []Suggestion {
 	// Most completions have at least a few suggestions
 	suggestions := make([]Suggestion, 0, 16)
 
-	scanner := bufio.NewScanner(bytes.NewReader(output))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+	for line := range strings.Lines(string(output)) {
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}

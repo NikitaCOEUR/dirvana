@@ -23,7 +23,7 @@ type ValidationResult struct {
 // Validate reports everything Load would leave out of a config file, or
 // refuse it for. The error is for a file that cannot be read at all.
 func Validate(path string) (*ValidationResult, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("config file not found: %s", path)

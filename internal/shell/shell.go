@@ -18,7 +18,7 @@ type Generator struct {
 	// off $PATH and reads the cache it writes.
 	Binary string
 	// SelfReferencing holds the variables defined from their own value; what
-	// they are given is recorded for the next export (see ResetSelfReferences)
+	// they are given is recorded for the next export (see ResetEnv)
 	SelfReferencing map[string]bool
 	// ShPrefixes holds what goes in front of the output of commands
 	ShPrefixes map[string]string
@@ -65,6 +65,15 @@ func (g *Generator) recordGiven(name string) []string {
 	return []string{fmt.Sprintf("export %s%s=\"$%s\"", givenPrefix, name, name)}
 }
 
+// tellReadOnly returns the line saying that a variable is skipped (see
+// unlessReadOnly), which the other shells do by themselves
+func (g *Generator) tellReadOnly(name string) []string {
+	if g.Shell != Zsh {
+		return nil
+	}
+	return []string{fmt.Sprintf("[[ ${(t)%[1]s-} != *readonly* ]] || echo 'dirvana: variable %[1]s not set: it is read-only' >&2", name)}
+}
+
 // binary returns the dirvana to call, as one command word of the target shell
 func (g *Generator) binary() string {
 	if g.Binary == "" {
@@ -109,21 +118,20 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 
 	if useShellFunctions {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper as functions)")
+		parts = append(parts, g.Wrappers(keys)...)
 		for _, key := range keys {
-			// No complete -r here: zsh has no such builtin, so the call only
-			// went through command_not_found_handler, which distributions
-			// hook to a slow package lookup
-			parts = append(parts, g.Wrapper(key))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
 			}
 		}
 	} else {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper)")
-		for _, key := range keys {
+		if len(keys) > 0 {
 			// Clean up any existing completion before defining alias
 			// This prevents completion conflicts when reusing alias names
-			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
+			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", strings.Join(keys, " ")))
+		}
+		for _, key := range keys {
 			parts = append(parts, fmt.Sprintf("alias %s=%s", key, quote(g.Shell, g.binary()+" exec "+key)))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
@@ -141,7 +149,13 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 // whole eval down with it. The name that follows the function keyword is not
 // subject to alias expansion; unalias makes the function the one that runs.
 func aliasProofFunction(name, body string) string {
-	return fmt.Sprintf("unalias %s 2>/dev/null || true\nfunction %s {\n%s\n}", name, name, body)
+	return fmt.Sprintf("%s\nfunction %s {\n%s\n}", unalias(name), name, body)
+}
+
+// unalias removes these bash or zsh aliases, those that exist. All at once:
+// each redirection opens a file.
+func unalias(names ...string) string {
+	return fmt.Sprintf("unalias %s 2>/dev/null || true", strings.Join(names, " "))
 }
 
 // baseCommand returns the command whose native completion an alias can
@@ -204,14 +218,34 @@ func (g *Generator) CallFunction(name, body string) string {
 	return aliasProofFunction(name, body) + "\n" + name + " \"$@\""
 }
 
-// Wrapper returns the code defining name as a function that has dirvana run
-// what the config calls so, in a process of its own: no text of a config is
-// ever code in the user's shell.
-func (g *Generator) Wrapper(name string) string {
-	if g.Shell == Fish {
-		return fmt.Sprintf("function %s; %s exec %s $argv; end", name, g.binary(), name)
+// Wrappers returns the code defining each name as a function that has dirvana
+// run what the config calls so, in a process of its own: no text of a config
+// is ever code in the user's shell. The aliases go first, as in
+// aliasProofFunction.
+func (g *Generator) Wrappers(names []string) []string {
+	if len(names) == 0 {
+		return nil
 	}
-	return aliasProofFunction(name, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), name))
+	var parts []string
+	if g.Shell != Fish {
+		parts = append(parts, unalias(names...))
+	}
+	bin := g.binary()
+	if g.Shell == Zsh {
+		// Zsh takes 0.1 ms to read each function, and more in a long config,
+		// but defines any number of names at once. $0 is not always the name:
+		// see the function_argzero option. The first element is [0] or [1],
+		// see ksh_arrays, but always at :0:1.
+		return append(parts, fmt.Sprintf("function %s { %s exec \"${funcstack[@]:0:1}\" \"$@\"; }", strings.Join(names, " "), bin))
+	}
+	for _, name := range names {
+		if g.Shell == Fish {
+			parts = append(parts, fmt.Sprintf("function %s; %s exec %s $argv; end", name, bin, name))
+		} else {
+			parts = append(parts, fmt.Sprintf("function %s { %s exec %s \"$@\"; }", name, bin, name))
+		}
+	}
+	return parts
 }
 
 // shellEnv returns the code setting variables from the output of commands.
@@ -223,6 +257,8 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 	var parts []string
 	for _, name := range sortedKeys(shellEnv) {
 		failed := fmt.Sprintf("echo 'dirvana: variable %s not set: syntax error in its command' >&2", name)
+		// Exported, it would keep every program from starting, see MaxValue
+		tooLong := fmt.Sprintf("echo 'dirvana: variable %s left out: no program starts with a value that long' >&2", name)
 		given := strings.Join(g.recordGiven(name), "\n")
 		if g.Shell == Fish {
 			// A bare substitution splits the output into a list, one
@@ -231,20 +267,33 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 			// of the command (a && b), on lines of their own so a
 			// trailing comment cannot swallow the end. The final true tells
 			// a command that failed from one that could not be read.
-			code := fmt.Sprintf("set -gx %s %s(begin\n%s\nend | string collect --allow-empty)\n%s\ntrue", name, g.shPrefix(name), shellEnv[name], given)
+			code := fmt.Sprintf("set -l __dirvana_value (begin\n%s\nend | string collect --allow-empty)\n", shellEnv[name]) +
+				fmt.Sprintf("if test (string length -- \"$__dirvana_value\") -gt %d; and test (printf %%s \"$__dirvana_value\" | command wc -c) -gt %d\n%s\n", MaxValue/4, MaxValue, tooLong) +
+				fmt.Sprintf("else\nset -gx %s %s\"$__dirvana_value\"\n%s\nend\ntrue", name, g.shPrefix(name), given)
 			parts = append(parts, "eval "+quote(Fish, code)+"; or "+failed)
 			continue
 		}
 		// As a function, the command is read whole before any of it runs.
 		// It then runs in a subshell of its own: whatever status it ends
-		// with, even through exit, its output is the value.
+		// with, even through exit, its output is the value. With glob_subst,
+		// zsh expands an unquoted one that starts with = or ~.
+		quotes := ""
+		if g.Shell == Zsh {
+			parts = append(parts, "typeset -g __dirvana_value")
+			quotes = `"`
+		}
 		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
-		parts = append(parts, fmt.Sprintf("if __dirvana_value=$(eval %s || exit 1; (__dirvana_sh) || :); then", code),
-			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
+		parts = append(parts, fmt.Sprintf("if __dirvana_value=%[2]s$(eval %[1]s || exit 1; (__dirvana_sh) || :)%[2]s; then", code, quotes),
+			// Shells count characters, of 4 bytes at most: only a value that
+			// may be too long is worth a subshell to count its bytes
+			fmt.Sprintf("if [[ ${#__dirvana_value} -gt %d && $(LC_ALL=C; echo ${#__dirvana_value}) -gt %d ]]; then", MaxValue/4, MaxValue),
+			tooLong, "else",
+			fmt.Sprintf("%sexport %s=%s\"$__dirvana_value\"", unlessReadOnly(g.Shell, name), name, g.shPrefix(name)))
+		parts = append(parts, g.tellReadOnly(name)...)
 		if given != "" {
 			parts = append(parts, given)
 		}
-		parts = append(parts, "else "+failed, "fi", "unset __dirvana_value")
+		parts = append(parts, "fi", "else "+failed, "fi", "unset __dirvana_value")
 	}
 	return parts
 }
@@ -283,8 +332,9 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		for _, key := range definable(g.Shell, functions) {
-			parts = append(parts, g.Wrapper(key))
+		names := definable(g.Shell, functions)
+		parts = append(parts, g.Wrappers(names)...)
+		for _, key := range names {
 			// Functions have no underlying command
 			aliasCommands[key] = ""
 		}
@@ -294,6 +344,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	if len(staticEnv) > 0 {
 		parts = append(parts, "\n# Environment Variables")
 		for _, key := range sortedKeys(staticEnv) {
+			parts = append(parts, g.tellReadOnly(key)...)
 			parts = append(parts, exportLine(g.Shell, key, staticEnv[key]))
 			parts = append(parts, g.recordGiven(key)...)
 		}
@@ -311,9 +362,14 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 		// The completion functions are fixed text: they find the dirvana to
 		// call here, and fall back to $PATH when sourced on their own
 		if g.Binary != "" {
-			if g.Shell == Fish {
+			switch g.Shell {
+			case Fish:
 				parts = append(parts, "set -g __dirvana_bin "+quote(Fish, g.Binary))
-			} else {
+			case Zsh:
+				// This runs inside a function, where warn_create_global
+				// complains of a plain assignment
+				parts = append(parts, "typeset -g __dirvana_bin="+quote(Zsh, g.Binary))
+			default:
 				parts = append(parts, "__dirvana_bin="+quote(g.Shell, g.Binary))
 			}
 		}

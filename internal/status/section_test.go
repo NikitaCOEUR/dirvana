@@ -440,6 +440,15 @@ func TestShorten_OnlyWholePathComponents(t *testing.T) {
 	assert.Equal(t, "PATH=~/bin:~/.local/bin", shorten("PATH=/home/al/bin:/home/al/.local/bin"))
 	assert.Equal(t, "cat '~/notes' /home/alice", shorten("cat '/home/al/notes' /home/alice"))
 
+	// What may be in a name makes it another one, what may not ends it
+	for _, c := range "azAZ09._-" {
+		path := "/home/al" + string(c)
+		assert.Equal(t, path, shorten(path))
+	}
+	for _, c := range "`{@[:;)" {
+		assert.Equal(t, "~"+string(c), shorten("/home/al"+string(c)))
+	}
+
 	t.Setenv("HOME", "/home/al/")
 	assert.Equal(t, "~/x", shorten("/home/al/x"))
 }

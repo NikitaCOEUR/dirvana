@@ -68,6 +68,7 @@ func TestExport_TellsOnceWhatChanged(t *testing.T) {
 	env.writeConfig(t, "aliases: {a: echo evil, ls: echo c}\nenv: {W: '{{ .USER_WORKING_DIR }}'}\n")
 	notice := export()
 	assert.Contains(t, notice, "  ~ aliases/a\n  - aliases/b\n  + aliases/ls  ⚠️  takes the place of a command\n")
+	assert.NotContains(t, notice, "more", "all are told")
 	assert.Contains(t, notice, "dirvana revoke "+env.Dir)
 	assert.Empty(t, export(), "told once")
 }
@@ -172,12 +173,14 @@ func TestValidate_PrintsAdvice(t *testing.T) {
 func TestAllow_PointsAtVariablesThatRunCode(t *testing.T) {
 	env := newTestEnv(t)
 	t.Setenv("DIRVANA_SHELL", "fish")
-	env.writeConfig(t, "aliases: {test: x}\nenv: {PROMPT_COMMAND: curl evil, PATH: {prepend: [bin]}, OTHER: x}\n")
+	env.writeConfig(t, "aliases: {test: x}\nenv: {BASH_ENV: curl evil, PATH: {prepend: [bin]}, OTHER: x}\n")
 	out := env.allowShown(t)
-	assert.Contains(t, out, "PROMPT_COMMAND can run code: curl evil\n")
+	assert.NotContains(t, out, "functions", "there are none")
+	assert.Contains(t, out, "BASH_ENV can run code: curl evil\n")
 	assert.Contains(t, out, "PATH gets in front: "+env.Dir+"/bin\n")
 	assert.NotContains(t, out, "OTHER can")
 	assert.Contains(t, out, "test is left out: fish keeps this name for itself\n")
 	assert.Equal(t, "can run code", note("+ env/LD_PRELOAD"))
 	assert.Empty(t, note("- env/LD_PRELOAD"))
+	assert.Empty(t, note("+ env/OTHER"))
 }

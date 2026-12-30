@@ -25,13 +25,14 @@ const maxChangesTold = 10
 // runsCode has the variables through which the shell, the programs or the
 // dynamic linker run what the variable names
 var runsCode = []string{
-	"BASH_ENV", "BROWSER", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_ASKPASS",
-	"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_EDITOR", "GIT_EXEC_PATH",
+	"BASH_ENV", "BASH_LOADABLES_PATH", "BROWSER", "CDPATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_ASKPASS",
+	"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_SYSTEM", "GIT_EDITOR", "GIT_EXEC_PATH",
 	"GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "IFS",
-	"JAVA_TOOL_OPTIONS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSCLOSE", "LESSOPEN", "MANPAGER",
-	"NODE_OPTIONS", "NODE_PATH", "PAGER", "PATH", "PERL5LIB", "PERL5OPT", "PROMPT", "PROMPT_COMMAND", "PS0", "PS1",
-	"PS2", "PS4", "PYTHONPATH", "PYTHONSTARTUP", "RPROMPT", "RUBYLIB", "RUBYOPT", "RUSTC_WRAPPER", "SSH_ASKPASS",
-	"SUDO_EDITOR", "VISUAL", "ZDOTDIR",
+	"HOME", "JAVA_TOOL_OPTIONS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSCLOSE", "LESSOPEN", "MANPAGER", "MODULE_PATH",
+	"NODE_OPTIONS", "NODE_PATH", "PAGER", "PATH", "PERL5LIB", "PERL5OPT", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "PROMPT_COMMAND", "PS0", "PS1",
+	"PS2", "PS3", "PS4", "PYTHONPATH", "PYTHONSTARTUP", "RPROMPT", "RPROMPT2", "RPS1", "RPS2", "RUBYLIB", "RUBYOPT", "RUSTC_WRAPPER", "SPROMPT", "SSH_ASKPASS",
+	"SUDO_EDITOR", "VISUAL", "XDG_CONFIG_HOME", "ZDOTDIR", "fish_complete_path", "fish_function_path", "fish_user_paths",
+	"prompt",
 }
 
 // replacesCommand reports whether name is a command without dirvana
@@ -51,7 +52,7 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 		fmt.Println("⚠️  There is no config in this directory")
 		for _, above := range config.FindConfigFiles(dir) {
 			if allowed, err := authMgr.IsAllowed(filepath.Dir(above)); err == nil && !allowed {
-				fmt.Printf("   For %s, run: dirvana allow %s\n", tui.Escape(above), dirArgument(filepath.Dir(above)))
+				fmt.Printf("   For %s, run: dirvana allow %s\n", tui.Escape(above), pathArgument(filepath.Dir(above)))
 			}
 		}
 		recordSeen(dir, noConfig, nil, authMgr, log)
@@ -104,12 +105,7 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 			fmt.Printf("  ⚠️  %s gets in front: %s\n", tui.Escape(name), tui.Escape(strings.Join(lists[name], ", ")))
 		}
 	}
-	target := detectTargetShell()
-	for _, name := range slices.Sorted(maps.Keys(core.NewContext(cfg.Aliases, cfg.Functions).CommandMap())) {
-		if shell.Refuses(target, name) {
-			fmt.Printf("  ⚠️  %s is left out: %s keeps this name for itself\n", tui.Escape(name), target)
-		}
-	}
+	describeLeftOut(cfg)
 
 	hash, err := loader.Hash(path)
 	if err != nil {
@@ -117,6 +113,25 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 	}
 	if definitions, err := config.Definitions(path); err == nil {
 		recordSeen(dir, hash, definitions, authMgr, log)
+	}
+}
+
+// describeLeftOut shows what the config defines and the shell does not take
+func describeLeftOut(cfg *config.Config) {
+	static, _ := cfg.GetEnvVars()
+	target := detectTargetShell()
+	for _, name := range slices.Sorted(maps.Keys(cfg.Env)) {
+		value, isStatic := static[name]
+		if shell.RefusesVariable(target, name) {
+			fmt.Printf("  ⚠️  %s is left out: %s keeps this variable for itself\n", tui.Escape(name), target)
+		} else if shell.NeedsNumber(target, name) && (!isStatic || shell.RefusesValue(target, name, value)) {
+			fmt.Printf("  ⚠️  %s is left out: %s only takes a plain number there\n", tui.Escape(name), target)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(core.NewContext(cfg.Aliases, cfg.Functions).CommandMap())) {
+		if shell.Refuses(target, name) {
+			fmt.Printf("  ⚠️  %s is left out: %s keeps this name for itself\n", tui.Escape(name), target)
+		}
 	}
 }
 
@@ -144,7 +159,7 @@ func tellChanges(configDirs []string, authMgr *auth.Auth, loader *config.Loader,
 		if err != nil {
 			continue // loading it says why
 		}
-		if changes := config.Changes(entry.Seen, definitions); entry.SeenFile != "" && len(changes) > 0 {
+		if changes := config.Changes(entry.Definitions(), definitions); entry.SeenFile != "" && len(changes) > 0 {
 			if !notifyUser(changeNotice(path, changes)) {
 				continue // nobody saw it: said again next time
 			}
@@ -174,7 +189,7 @@ func changeNotice(path string, changes []string) string {
 	if more := len(changes) - len(shown); more > 0 {
 		fmt.Fprintf(&b, "  and %d more\n", more)
 	}
-	b.WriteString("  Not expected? Run: dirvana revoke " + dirArgument(filepath.Dir(path)) + "\n")
+	b.WriteString("  Not expected? Run: dirvana revoke " + pathArgument(filepath.Dir(path)) + "\n")
 	return b.String()
 }
 

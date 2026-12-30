@@ -80,6 +80,15 @@ func TestContext_CompletionMap_Empty(t *testing.T) {
 	assert.NotNil(t, completionMap)
 }
 
+func TestContext_Empty(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"a": {Command: "ls"}}
+	functions := map[string]string{"f": "ls"}
+	assert.True(t, NewContext(nil, nil).Empty())
+	assert.False(t, NewContext(aliases, nil).Empty())
+	assert.False(t, NewContext(nil, functions).Empty())
+	assert.False(t, NewContext(aliases, functions).Empty())
+}
+
 func TestHierarchyHash(t *testing.T) {
 	tmpDir := t.TempDir()
 
@@ -178,80 +187,90 @@ func TestHierarchyHash_SingleConfig(t *testing.T) {
 	assert.NotContains(t, hierarchyHash, ":")
 }
 
-func TestValidateEntry_Valid(t *testing.T) {
+// allowedProject creates an authorized project defining the alias test
+func allowedProject(t *testing.T) (projectDir, cachePath, authPath string) {
+	t.Helper()
 	tmpDir := t.TempDir()
-	authPath := filepath.Join(tmpDir, "auth.json")
+	projectDir = filepath.Join(tmpDir, "project")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, ".dirvana.yml"), []byte(testAliasConfig), 0o644))
 
-	// Create config
-	configDir := filepath.Join(tmpDir, "project")
-	require.NoError(t, os.MkdirAll(configDir, 0o755))
-
-	configPath := filepath.Join(configDir, ".dirvana.yml")
-	require.NoError(t, os.WriteFile(configPath, []byte(testAliasConfig), 0o644))
-
+	authPath = filepath.Join(tmpDir, "auth.json")
 	authMgr, err := auth.New(authPath)
 	require.NoError(t, err)
-	require.NoError(t, authMgr.Allow(configDir))
-
-	loader := config.New()
-
-	hierarchyHash, err := HierarchyHash([]string{configDir}, loader)
-	require.NoError(t, err)
-
-	entry := &cache.Entry{
-		Path:            configDir,
-		Version:         version.Version,
-		Timestamp:       time.Now(),
-		MergedAliases:   map[string]config.AliasConfig{"test": {Command: "echo test"}},
-		MergedFunctions: map[string]string{},
-		HierarchyHash:   hierarchyHash,
-	}
-
-	assert.True(t, EntryUpToDate(entry, configDir, loader, authMgr))
+	require.NoError(t, authMgr.Allow(projectDir))
+	return projectDir, filepath.Join(tmpDir, "contexts"), authPath
 }
 
-func TestValidateEntry_InvalidVersion(t *testing.T) {
-	tmpDir := t.TempDir()
-	authPath := filepath.Join(tmpDir, "auth.json")
-
-	configDir := filepath.Join(tmpDir, "project")
-	require.NoError(t, os.MkdirAll(configDir, 0o755))
-
-	authMgr, err := auth.New(authPath)
-	require.NoError(t, err)
-	loader := config.New()
-
-	entry := &cache.Entry{
-		Path:            configDir,
-		Version:         "0.0.1", // Wrong version
-		MergedAliases:   map[string]config.AliasConfig{"test": {Command: "echo test"}},
-		MergedFunctions: map[string]string{},
-		HierarchyHash:   "somehash",
+// Which entries are served, and which are worked out again: just after they
+// were written, when they are trusted, and later, when they are compared to
+// the files. The entry holds another command than the file, to tell them apart.
+func TestEngine_Load_EntriesServed(t *testing.T) {
+	tests := []struct {
+		name          string
+		change        func(*cache.Entry)
+		fresh, stale  string
+		staleUpToDate bool
+	}{
+		{"as written", func(*cache.Entry) {}, "echo cached", "echo cached", true},
+		{"files changed", func(e *cache.Entry) { e.HierarchyHash = "other" }, "echo cached", "echo test", false},
+		{"no hash to compare", func(e *cache.Entry) { e.HierarchyHash = "" }, "echo test", "echo test", false},
+		{"another dirvana's", func(e *cache.Entry) { e.Version = "0.0.1" }, "echo test", "echo test", false},
+		{"no snapshot", func(e *cache.Entry) { e.MergedAliases = nil }, "echo test", "echo test", false},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			projectDir, cachePath, authPath := allowedProject(t)
+			hash, err := HierarchyHash([]string{projectDir}, config.New())
+			require.NoError(t, err)
+			store, err := cache.New(cachePath)
+			require.NoError(t, err)
+			authMgr, err := auth.New(authPath)
+			require.NoError(t, err)
 
-	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
+			load := func(timestamp time.Time) string {
+				entry := &cache.Entry{
+					Path:          projectDir,
+					Version:       version.Version,
+					Timestamp:     timestamp,
+					MergedAliases: map[string]config.AliasConfig{"test": {Command: "echo cached"}},
+					HierarchyHash: hash,
+				}
+				tt.change(entry)
+				require.NoError(t, store.Set(entry))
+				assert.Equal(t, tt.staleUpToDate, EntryUpToDate(entry, projectDir, config.New(), authMgr))
+
+				loaded, err := NewEngine(cachePath, authPath).Load(projectDir)
+				require.NoError(t, err)
+				return loaded.Aliases["test"].Command
+			}
+
+			assert.Equal(t, tt.fresh, load(time.Now()), "just written")
+			assert.Equal(t, tt.stale, load(time.Now().Add(-2*cacheValidationTTL)), "written a while ago")
+			assert.Equal(t, tt.stale, load(time.Now().Add(time.Hour)), "written before the clock was set back")
+		})
+	}
 }
 
-func TestValidateEntry_NoMergedSnapshot(t *testing.T) {
-	tmpDir := t.TempDir()
-	authPath := filepath.Join(tmpDir, "auth.json")
+// exec keeps what it worked out, or every alias after an edit would pay for
+// it. Completion leaves it, so exec still finds the change to tell of.
+func TestEngine_Load_KeepsWhatItWorkedOut(t *testing.T) {
+	for _, leave := range []bool{false, true} {
+		projectDir, cachePath, authPath := allowedProject(t)
+		store, err := cache.New(cachePath)
+		require.NoError(t, err)
+		require.NoError(t, store.Set(&cache.Entry{Path: projectDir, HierarchyHash: "before"}))
 
-	configDir := filepath.Join(tmpDir, "project")
-	require.NoError(t, os.MkdirAll(configDir, 0o755))
+		engine := NewEngine(cachePath, authPath)
+		engine.LeaveChanged = leave
+		_, err = engine.Load(projectDir)
+		require.NoError(t, err)
+		assert.True(t, engine.Changed)
 
-	authMgr, err := auth.New(authPath)
-	require.NoError(t, err)
-	loader := config.New()
-
-	// Entry without merged snapshot (old format)
-	entry := &cache.Entry{
-		Path:          configDir,
-		Version:       version.Version,
-		MergedAliases: nil, // Missing merged snapshot
-		HierarchyHash: "somehash",
+		entry, found := store.Get(projectDir)
+		require.True(t, found)
+		assert.Equal(t, leave, entry.HierarchyHash == "before")
 	}
-
-	assert.False(t, EntryUpToDate(entry, configDir, loader, authMgr))
 }
 
 func TestValidateEntry_NoHierarchyHash(t *testing.T) {
@@ -486,7 +505,7 @@ func TestEngine_Load_UnreadableState(t *testing.T) {
 
 	t.Run("broken cache path", func(t *testing.T) {
 		_, err := NewEngine(filepath.Join(blocker, "cache.json"), filepath.Join(tmpDir, "auth.json")).Load(tmpDir)
-		require.Error(t, err)
+		require.NoError(t, err, "a cache only saves work")
 	})
 
 	t.Run("broken auth path", func(t *testing.T) {
@@ -627,5 +646,73 @@ func TestShareMerged(t *testing.T) {
 		require.True(t, found)
 		assert.Contains(t, entry.MergedAliases, "hi")
 		assert.True(t, entry.LocalOnly)
+	}
+}
+
+// Entries are shared between shells, and each write replaces a file: what is
+// there already is left alone, and anything else is replaced
+func TestStoreMerged_WritesOnlyWhatChanged(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"a": {Command: "ls"}}
+	functions := map[string]string{"f": "ls"}
+	tests := map[string]struct {
+		change    func(*cache.Entry)
+		rewritten bool
+	}{
+		"same":              {func(*cache.Entry) {}, false},
+		"other files":       {func(e *cache.Entry) { e.HierarchyHash = "old" }, true},
+		"other version":     {func(e *cache.Entry) { e.Version = "0.0.1" }, true},
+		"local_only":        {func(e *cache.Entry) { e.LocalOnly = true }, true},
+		"other aliases":     {func(e *cache.Entry) { e.MergedAliases = nil }, true},
+		"other functions":   {func(e *cache.Entry) { e.MergedFunctions = map[string]string{"f": "pwd"} }, true},
+		"template's result": {func(e *cache.Entry) { e.MergedAliases = map[string]config.AliasConfig{"a": {Command: "x"}} }, true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store, err := cache.New(filepath.Join(t.TempDir(), "contexts"))
+			require.NoError(t, err)
+			written := time.Now().Add(-time.Hour)
+			entry := &cache.Entry{
+				Path: "/p", Version: version.Version, Timestamp: written, HierarchyHash: "h",
+				MergedAliases: aliases, MergedFunctions: functions,
+			}
+			tt.change(entry)
+			require.NoError(t, store.Set(entry))
+
+			require.NoError(t, StoreMerged(store, "/p", "h", NewContext(aliases, functions), false))
+
+			got, found := store.Get("/p")
+			require.True(t, found)
+			assert.Equal(t, tt.rewritten, !got.Timestamp.Equal(written))
+			assert.Equal(t, "h", got.HierarchyHash)
+			assert.Equal(t, version.Version, got.Version)
+			assert.False(t, got.LocalOnly)
+			assert.Equal(t, aliases, got.MergedAliases)
+			assert.Equal(t, functions, got.MergedFunctions)
+		})
+	}
+}
+
+// A subdirectory can have a snapshot of its own for the same files, when a
+// template reads the working directory: only an outdated one is replaced
+func TestShareMerged_KeepsAnUpToDateSnapshot(t *testing.T) {
+	for name, tt := range map[string]struct{ version, hash, want string }{
+		"up to date":        {version.Version, "h", "own"},
+		"other files":       {version.Version, "old", "shared"},
+		"another dirvana's": {"0.0.1", "h", "shared"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, err := cache.New(filepath.Join(t.TempDir(), "contexts"))
+			require.NoError(t, err)
+			alias := func(command string) map[string]config.AliasConfig {
+				return map[string]config.AliasConfig{"a": {Command: command}}
+			}
+			require.NoError(t, store.Set(&cache.Entry{Path: "/p/sub", Version: tt.version, HierarchyHash: tt.hash, MergedAliases: alias("own")}))
+			require.NoError(t, StoreMerged(store, "/p", "h", NewContext(alias("shared"), nil), false))
+
+			require.NoError(t, ShareMerged(store, "/p", "/p/sub", "h"))
+			entry, found := store.Get("/p/sub")
+			require.True(t, found)
+			assert.Equal(t, tt.want, entry.MergedAliases["a"].Command)
+		})
 	}
 }

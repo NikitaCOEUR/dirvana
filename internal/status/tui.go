@@ -117,7 +117,7 @@ func (m *tuiModel) View() string {
 func (m *tuiModel) run(action *Action) {
 	message, err := action.Run()
 	if err != nil {
-		m.notice, m.noticeTone = err.Error(), ToneError
+		m.notice, m.noticeTone = tui.EscapeLines(err.Error()), ToneError
 		return
 	}
 
@@ -288,6 +288,8 @@ func (m *tuiModel) body(from, to int) []string {
 				marker = "▾ "
 			}
 			text = RenderSectionTitle(m.sections[l.section], strings.Repeat(" ", gutter)+helpStyle.Render(marker))
+			// Wrapped, it would push the top of the view out of the screen
+			text = tui.Truncate(text, m.width-1, "…")
 		} else {
 			lines, ok := rowLines[l.section]
 			if !ok {

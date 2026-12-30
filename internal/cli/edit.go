@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // Edit opens the config file in the user's editor
@@ -42,15 +43,15 @@ func Edit(global bool) error {
 			return fmt.Errorf("failed to create config file: %w", err)
 		}
 		if global {
-			fmt.Printf("Created new global config: %s\n", configPath)
+			fmt.Printf("Created new global config: %s\n", tui.Escape(configPath))
 		} else {
-			fmt.Printf("Created new config: %s\n", configPath)
+			fmt.Printf("Created new config: %s\n", tui.Escape(configPath))
 		}
 	} else {
 		if global {
-			fmt.Printf("Opening global config: %s\n", configPath)
+			fmt.Printf("Opening global config: %s\n", tui.Escape(configPath))
 		} else {
-			fmt.Printf("Opening config: %s\n", configPath)
+			fmt.Printf("Opening config: %s\n", tui.Escape(configPath))
 		}
 	}
 

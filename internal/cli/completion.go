@@ -12,6 +12,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/completion"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/trace"
 )
 
@@ -84,6 +85,25 @@ func prepareCompletionArgs(params CompletionParams, log *logger.Logger) []string
 	}
 
 	return args
+}
+
+// readTyped gives the words the text they stand for, and returns the one being
+// completed as it is typed
+func readTyped(params CompletionParams) (CompletionParams, shell.Typed) {
+	target := detectTargetShell()
+	params.Words = slices.Clone(params.Words)
+	var current shell.Typed
+	for i, word := range params.Words {
+		typed := shell.ParseTyped(target, word)
+		// Fish has read the words before the current one already
+		if target != shell.Fish || i == params.CWord {
+			params.Words[i] = typed.Text
+		}
+		if i == params.CWord {
+			current = typed
+		}
+	}
+	return params, current
 }
 
 // getCurrentWord returns the word currently being completed
@@ -160,6 +180,8 @@ func Completion(params CompletionParams) error {
 		log.Debug().Str("cmd", baseCmd).Msg("Skipping LookPath (detection cache hit)")
 	}
 
+	params, typed := readTyped(params)
+
 	// Prepare completion arguments. The alias stands for its whole command,
 	// so the words it carries come first: "dc" for "docker compose" completes
 	// compose's subcommands, not docker's.
@@ -197,6 +219,7 @@ func Completion(params CompletionParams) error {
 
 	// Output suggestions
 	for _, suggestion := range filtered {
+		suggestion.Value = typed.Reply(detectTargetShell(), suggestion.Value)
 		if suggestion.Description != "" {
 			fmt.Printf("%s\t%s\n", suggestion.Value, suggestion.Description)
 		} else {

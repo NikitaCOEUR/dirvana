@@ -3,8 +3,11 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,6 +48,47 @@ func TestInit_AlreadyExists(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(env.Dir, ".dirvana.yml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "existing")
+}
+
+func TestInit_AlreadyExistsUnderAnotherName(t *testing.T) {
+	for _, name := range config.SupportedConfigNames {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			require.NoError(t, os.WriteFile(filepath.Join(env.Dir, name), nil, 0o644))
+
+			require.ErrorContains(t, Init(false), "already exists: "+filepath.Join(env.Dir, name))
+			entries, err := os.ReadDir(env.Dir)
+			require.NoError(t, err)
+			assert.Len(t, entries, 1)
+		})
+	}
+}
+
+// Everything the sample proposes has to work once uncommented
+func TestSampleConfig_Uncommented(t *testing.T) {
+	env := newTestEnv(t)
+	commented := regexp.MustCompile(`(?m)^( *)# `)
+	schema, rest, _ := strings.Cut(sampleConfig, "\n")
+	require.Contains(t, schema, "$schema=")
+	env.writeConfig(t, commented.ReplaceAllString(rest, "$1"))
+	path := filepath.Join(env.Dir, ".dirvana.yml")
+
+	result, err := config.Validate(path)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "%v", result.Errors)
+	assert.Empty(t, result.Hints)
+
+	cfg, err := config.New().Load(path)
+	require.NoError(t, err)
+	assert.Len(t, cfg.Aliases, 3)
+	assert.Equal(t, "npm install && npm run dev", cfg.Aliases["dev"].Else)
+	assert.Contains(t, cfg.Functions, "greet")
+	assert.Equal(t, map[string][]string{"PATH": {filepath.Join(env.Dir, "bin")}}, cfg.Lists())
+	static, shellEnv := cfg.GetEnvVars()
+	assert.Len(t, static, 3)
+	assert.Empty(t, shellEnv)
+	assert.True(t, cfg.LocalOnly)
+	assert.True(t, cfg.IgnoreGlobal)
 }
 
 func TestInit_Global(t *testing.T) {

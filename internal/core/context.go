@@ -123,13 +123,10 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	defer trace.Region(ctx, "core.Load")()
 
 	var cacheStore *cache.Cache
-	var err error
 	trace.WithRegion(ctx, "cache.New", func() {
-		cacheStore, err = cache.New(e.CachePath)
+		// Without one, everything is worked out again each time
+		cacheStore, _ = cache.New(e.CachePath)
 	})
-	if err != nil {
-		return nil, err
-	}
 
 	// FAST PATH: check cache TTL before loading heavy components (auth, config)
 	entry, found := cacheStore.Get(dir)
@@ -255,7 +252,9 @@ func entryValidFast(entry *cache.Entry) bool {
 	return entry.Version == version.Version &&
 		entry.MergedAliases != nil &&
 		entry.HierarchyHash != "" &&
-		time.Since(entry.Timestamp) < cacheValidationTTL
+		// A clock set back leaves entries from the future, which would
+		// otherwise be trusted until it catches up with them
+		time.Since(entry.Timestamp).Abs() < cacheValidationTTL
 }
 
 // EntryUpToDate checks an entry against the config files on disk: it stays
@@ -275,8 +274,9 @@ func EntryUpToDate(entry *cache.Entry, dir string, loader *config.Loader, authMg
 }
 
 // HierarchyHash computes a composite hash from the global config and the
-// configs of the given directories: the colon-joined per-file hashes,
-// sensitive to changes in any file the merged context can come from.
+// configs of the given directories: the colon-joined hashes of each path and
+// content, sensitive to changes in any file the merged context
+// can come from.
 //
 // It is given every authorized directory (AuthorizedConfigDirs) and takes the
 // global config along, whether or not local_only or ignore_global leaves some
@@ -301,7 +301,10 @@ func HierarchyHash(configDirs []string, loader *config.Loader) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("failed to hash %s: %w", configPath, err)
 		}
-		hashes = append(hashes, hash)
+		// With the path: moved to another directory, the same file can expand
+		// to something else ({{ .DIRVANA_DIR }})
+		sum := sha256.Sum256([]byte(hash + configPath))
+		hashes = append(hashes, hex.EncodeToString(sum[:]))
 	}
 
 	return strings.Join(hashes, ":"), nil

@@ -1,13 +1,17 @@
 package shell
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // StateVar names the environment variable in which a shell session keeps
@@ -23,6 +27,22 @@ const StateVar = "DIRVANA_STATE"
 // when it comes from a command, hence a variable rather than the state.
 const givenPrefix = "DIRVANA_GIVEN_"
 
+// MaxValue is the length above which a variable must not be exported: Linux
+// refuses to start any program with one of 128 KiB, name included, and the
+// shell can then do nothing, not even leave the project.
+const MaxValue = 120_000
+
+// MaxTotal is how much the variables of a project can hold together. Systems
+// limit the whole environment too, macOS to 1 MB with the arguments.
+const MaxTotal = 500_000
+
+// A state of more than compressFrom bytes is compressed, after a mark that
+// base64 cannot start with
+const (
+	compressFrom   = 4096
+	compressedMark = "~"
+)
+
 // State is what dirvana defined in a shell session. Env maps each variable
 // to the value it had before dirvana first set it, nil when it had none.
 type State struct {
@@ -31,6 +51,9 @@ type State struct {
 	Env       map[string]*string `json:"env,omitempty"`
 	// Lists has the entries put in front of variables such as PATH
 	Lists map[string][]string `json:"lists,omitempty"`
+	// Bytes says each character of the strings stands for a byte. Only the
+	// recorded form has it, for a variable that is not UTF-8.
+	Bytes bool `json:"bytes,omitempty"`
 	// recorded says the session carried a state at all. Every export
 	// leaves one, empty or not, so only a session whose hook ran an older
 	// dirvana - or that lost its environment - has none.
@@ -51,12 +74,20 @@ func ParseState(value string) (State, error) {
 	if value == "" {
 		return state, nil
 	}
-	data, err := base64.RawURLEncoding.DecodeString(value)
+	encoded, compressed := strings.CutPrefix(value, compressedMark)
+	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err == nil && compressed {
+		data, err = io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(data)), 1<<26))
+	}
 	if err != nil {
 		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
 		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
+	}
+	if state.Bytes {
+		state.Bytes = false
+		state = state.mapStrings(runesToBytes)
 	}
 	state.recorded = true
 	return state, nil
@@ -105,27 +136,29 @@ func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0 && len(s.Lists) == 0
 }
 
-// ResetSelfReferences takes back, in this process, what dirvana added to the
-// self-referencing variables of the session: all of them, or only those
-// given. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied to
-// its own result, it would grow each time.
+// ResetEnv gives back, in this process, the value they had before dirvana to
+// the variables of the session: all of them, or only those given. A config
+// is evaluated from there. PATH: {sh: echo "/x:$PATH"}, applied to its own
+// result, would grow each time, and a template must not read what the project
+// one comes from had set.
 //
-// What the user changed since is kept, and is from then on the value to go
-// back to: with an activated virtualenv, /venv:/x:/usr/bin becomes
-// /venv:/usr/bin. Returned are the state saying so, the names of the
-// variables, and what puts them back as they were in this process.
-func (s State) ResetSelfReferences(only ...string) (next State, reset []string, undo func()) {
+// In a variable defined from its own value, what the user changed since is
+// kept, and is from then on the value to go back to: with an activated
+// virtualenv, /venv:/x:/usr/bin becomes /venv:/usr/bin. Returned are the
+// state saying so, the names of the variables, and what puts them back as
+// they were in this process.
+func (s State) ResetEnv(only ...string) (next State, reset []string, undo func()) {
 	next = s
 	next.Env = maps.Clone(s.Env)
 	before := make(map[string]*string)
 	for _, name := range sortedKeys(s.Env) {
-		given, ok := os.LookupEnv(givenPrefix + name)
-		if !ok || (len(only) > 0 && !slices.Contains(only, name)) {
+		if len(only) > 0 && !slices.Contains(only, name) {
 			continue
 		}
 		reset = append(reset, name)
 		before[name] = lookupEnv(name)
-		if current := before[name]; current == nil || *current != given {
+		given, ok := os.LookupEnv(givenPrefix + name)
+		if current := before[name]; ok && (current == nil || *current != given) {
 			next.Env[name] = withoutGiven(current, given, s.Env[name])
 		}
 		setEnv(name, next.Env[name])
@@ -216,10 +249,10 @@ func setEnv(name string, value *string) {
 	}
 }
 
-// GenerateSelfReferenceReset generates the code doing in the session what
-// ResetSelfReferences, which returned these, did here, and dropping the
-// recorded values. It goes before the code defining the variables again.
-func GenerateSelfReferenceReset(next State, reset []string, shell string) string {
+// GenerateEnvReset generates the code doing in the session what ResetEnv,
+// which returned these, did here, and dropping the recorded values. It goes
+// before the code defining the variables again.
+func GenerateEnvReset(next State, reset []string, shell string) string {
 	var out strings.Builder
 	for _, name := range reset {
 		if origin := next.Env[name]; origin != nil {
@@ -227,7 +260,9 @@ func GenerateSelfReferenceReset(next State, reset []string, shell string) string
 		} else {
 			out.WriteString(unsetLine(shell, name) + "\n")
 		}
-		out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
+		if _, ok := os.LookupEnv(givenPrefix + name); ok {
+			out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
+		}
 	}
 	return out.String()
 }
@@ -235,9 +270,71 @@ func GenerateSelfReferenceReset(next State, reset []string, shell string) string
 // Value is the state as StateVar holds it: a single word of plain
 // characters, which ParseState reads back
 func (s State) Value() string {
+	// JSON would replace the bytes that are not UTF-8, and leaving the project
+	// would give the user another value than the one they had
+	valid := true
+	s.mapStrings(func(text string) string {
+		valid = valid && utf8.ValidString(text)
+		return text
+	})
+	if !valid {
+		s = s.mapStrings(bytesToRunes)
+		s.Bytes = true
+	}
 	// Marshalling strings, slices and maps cannot fail
 	data, _ := json.Marshal(s)
+	if len(data) > compressFrom {
+		var out bytes.Buffer
+		// Neither can fail: the level is valid, and a buffer takes everything
+		w, _ := flate.NewWriter(&out, flate.BestSpeed)
+		_, _ = w.Write(data)
+		_ = w.Close()
+		return compressedMark + base64.RawURLEncoding.EncodeToString(out.Bytes())
+	}
 	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// mapStrings returns s with f applied to each string it holds
+func (s State) mapStrings(f func(string) string) State {
+	each := func(texts []string) []string {
+		texts = slices.Clone(texts)
+		for i := range texts {
+			texts[i] = f(texts[i])
+		}
+		return texts
+	}
+	s.Aliases, s.Functions = each(s.Aliases), each(s.Functions)
+	env, lists := s.Env, s.Lists
+	s.Env, s.Lists = maps.Clone(env), maps.Clone(lists)
+	clear(s.Env)
+	clear(s.Lists)
+	for name, value := range env {
+		if value != nil {
+			mapped := f(*value)
+			value = &mapped
+		}
+		s.Env[f(name)] = value
+	}
+	for name, entries := range lists {
+		s.Lists[f(name)] = each(entries)
+	}
+	return s
+}
+
+func bytesToRunes(text string) string {
+	runes := make([]rune, len(text))
+	for i := range len(text) {
+		runes[i] = rune(text[i])
+	}
+	return string(runes)
+}
+
+func runesToBytes(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		out.WriteByte(byte(r & 0xff))
+	}
+	return out.String()
 }
 
 // sortedNames copies names in a stable order, so the same definitions
@@ -257,8 +354,12 @@ func sortedNames(names []string) []string {
 // be "bash", "zsh" or "fish"; anything else gets bash syntax.
 func GenerateCleanupCode(prev, next State, shell string) string {
 	var lines []string
-	lines = append(lines, generateAliasCleanup(missing(prev.Aliases, next.Aliases), shell)...)
-	lines = append(lines, generateFunctionCleanup(missing(prev.Functions, next.Functions), shell)...)
+	// Names left out were never defined: fish would lose its own cd
+	defined := func(names []string) []string {
+		return slices.DeleteFunc(names, func(name string) bool { return Refuses(shell, name) })
+	}
+	lines = append(lines, generateAliasCleanup(defined(missing(prev.Aliases, next.Aliases)), shell)...)
+	lines = append(lines, generateFunctionCleanup(defined(missing(prev.Functions, next.Functions)), shell)...)
 	lines = append(lines, generateEnvRestore(prev.Env, next.Env, shell)...)
 	if len(lines) > 0 {
 		lines = append([]string{"# Dirvana cleanup"}, lines...)
@@ -276,49 +377,41 @@ func GenerateCleanupCode(prev, next State, shell string) string {
 
 // missing returns the names of prev that are not in next
 func missing(prev, next []string) []string {
+	kept := make(map[string]bool, len(next))
+	for _, name := range next {
+		kept[name] = true
+	}
 	var out []string
 	for _, name := range prev {
-		if !slices.Contains(next, name) {
+		if !kept[name] {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-// generateAliasCleanup generates shell commands to remove aliases
-// Completions (complete -r / compdef -d) are left in place: once the alias
-// is gone, its completion is no longer reached through it. This is not about
-// cost - complete -r takes about 10µs in bash - and compdef only exists once
-// compinit has run, so removing them would need guarding as well.
+// generateAliasCleanup generates the command removing aliases: real ones in
+// bash, functions elsewhere (see Generate). A bash function the user has under
+// the same name stays. Completions are left in place: once the alias is gone,
+// its completion is no longer reached through it.
 func generateAliasCleanup(aliases []string, shell string) []string {
-	var lines []string
-	for _, alias := range aliases {
-		if shell == Fish {
-			// Fish uses 'functions -e' to remove functions/aliases
-			lines = append(lines, "functions -e "+alias+" 2>/dev/null; or true")
-		} else {
-			// Bash defines real aliases, but zsh wraps them as shell
-			// functions so completion can attach: remove whichever form
-			// exists, without tripping `set -e` shells
-			lines = append(lines, "{ unalias "+alias+" || unset -f "+alias+"; } 2>/dev/null || true")
-		}
+	if len(aliases) == 0 || shell == Fish || shell == Zsh {
+		return generateFunctionCleanup(aliases, shell)
 	}
-	return lines
+	return []string{unalias(aliases...)}
 }
 
-// generateFunctionCleanup generates shell commands to unset functions
+// generateFunctionCleanup generates the command removing functions, without
+// tripping set -e when one is gone already
 func generateFunctionCleanup(functions []string, shell string) []string {
-	var lines []string
-	for _, fn := range functions {
-		if shell == Fish {
-			// Fish uses 'functions -e' to remove functions
-			lines = append(lines, "functions -e "+fn+" 2>/dev/null; or true")
-		} else {
-			// Bash/Zsh use 'unset -f'
-			lines = append(lines, "unset -f "+fn+" 2>/dev/null || true")
-		}
+	if len(functions) == 0 {
+		return nil
 	}
-	return lines
+	names := strings.Join(functions, " ")
+	if shell == Fish {
+		return []string{"functions -e " + names + " 2>/dev/null; or true"}
+	}
+	return []string{"unset -f " + names + " 2>/dev/null || true"}
 }
 
 // generateEnvRestore gives each variable of prev that next no longer sets
@@ -343,7 +436,7 @@ func exportLine(shell, name, value string) string {
 	if shell == Fish {
 		return "set -gx " + name + " " + quote(Fish, value)
 	}
-	return "export " + name + "=" + quote(shell, value)
+	return unlessReadOnly(shell, name) + "export " + name + "=" + quote(shell, value)
 }
 
 // unsetLine removes a variable
@@ -351,5 +444,16 @@ func unsetLine(shell, name string) string {
 	if shell == Fish {
 		return "set -e " + name
 	}
-	return "unset " + name
+	return unlessReadOnly(shell, name) + "unset " + name
+}
+
+// unlessReadOnly returns what makes the rest of the line skip a variable zsh
+// or the user made read-only. Zsh stops the whole generated code at an
+// attempt to change one: the session would lose the rest of its project, and
+// could no longer leave it. Bash and fish only say so and go on.
+func unlessReadOnly(shell, name string) string {
+	if shell != Zsh || strings.HasPrefix(name, "DIRVANA_") {
+		return ""
+	}
+	return "[[ ${(t)" + name + "-} = *readonly* ]] || "
 }

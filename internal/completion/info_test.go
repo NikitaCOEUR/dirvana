@@ -53,6 +53,20 @@ func TestGetDetectionCacheInfo_EmptyJSON(t *testing.T) {
 	assert.Empty(t, result.Commands)
 }
 
+// What status shows is what the completions found out
+func TestGetDetectionCacheInfo_Commands(t *testing.T) {
+	tmpDir := t.TempDir()
+	detected := NewDetectionCache(detectionCachePath(tmpDir))
+	detected.Set("kubectl", "Cobra")
+	detected.Set("terraform", "Env")
+	require.NoError(t, detected.Save())
+
+	result, err := GetDetectionCacheInfo(tmpDir)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, map[string]string{"kubectl": "Cobra", "terraform": "Env"}, result.Commands)
+}
+
 // TestGetRegistryInfo_NoRegistry tests when registry doesn't exist
 func TestGetRegistryInfo_NoRegistry(t *testing.T) {
 	tmpDir := t.TempDir()

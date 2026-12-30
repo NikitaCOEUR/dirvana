@@ -71,6 +71,9 @@ func hashContent(data []byte) string {
 type Loader struct {
 	// Cache for parsed configs with modtime validation
 	parsedCache map[string]*cachedConfig
+	// spent is the time parsing took so far: parseTimeout is for all the
+	// configs of a directory together
+	spent time.Duration
 	// Mutex to protect cache access for thread safety
 	mu sync.RWMutex
 }
@@ -129,12 +132,17 @@ func (l *Loader) Load(path string) (*Config, error) {
 
 	// File was modified or not cached, need to load it
 	// Read file once for both parsing and hashing
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	cfg, _, err := parse(path, data)
+	l.mu.RLock()
+	// Never nothing: a config that is quick to read is still read
+	left := max(parseTimeout-l.spent, parseTimeout/20)
+	l.mu.RUnlock()
+	start := time.Now()
+	cfg, _, err := parseWithin(left, path, data)
 	if err != nil {
 		cfg, err = nil, fmt.Errorf("failed to load config %s: %w", path, err)
 	}
@@ -142,6 +150,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 	// Cache the parsed config with write lock. An error too: export asks
 	// several times, and each would wait for a file that is too slow.
 	l.mu.Lock()
+	l.spent += time.Since(start)
 	l.parsedCache[path] = &cachedConfig{
 		config:  cfg,
 		err:     err,
@@ -171,7 +180,7 @@ func (l *Loader) Hash(path string) (string, error) {
 	}
 
 	// Compute hash
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -196,15 +205,22 @@ func (l *Loader) Hash(path string) (string, error) {
 // among them) resolve their own config the same way, so files written for
 // them must be placed from here too.
 func UserConfigHome() (string, error) {
-	if configHome := os.Getenv("XDG_CONFIG_HOME"); configHome != "" {
+	if configHome := UserEnv("XDG_CONFIG_HOME"); configHome != "" {
 		return configHome, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to get home directory: %w", err)
+	home := UserEnv("HOME")
+	if home == "" {
+		var err error
+		if home, err = os.UserHomeDir(); err != nil {
+			return "", fmt.Errorf("failed to get home directory: %w", err)
+		}
 	}
 	return filepath.Join(home, ".config"), nil
 }
+
+// UserEnv reads a variable as it is without the project loaded in the shell.
+// The shell package, which knows what that is, sets it.
+var UserEnv = os.Getenv
 
 // Dir returns dirvana's configuration directory, which holds the global
 // config and the shell hook files.

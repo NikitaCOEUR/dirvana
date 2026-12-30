@@ -71,7 +71,7 @@ func TestGenerator_WithShell(t *testing.T) {
 	g.WithShell("zsh")
 	code = g.Generate(aliases, nil, nil, nil, cm)
 	// Zsh uses functions
-	assert.Contains(t, code, "function tst {\ndirvana exec tst")
+	assert.Contains(t, code, "function tst { dirvana exec ")
 
 	// Test setting shell to fish
 	g.WithShell("fish")
@@ -110,7 +110,7 @@ func TestGenerator_GenerateFunctionsOnly(t *testing.T) {
 	}
 
 	code := g.Generate(nil, functions, nil, nil, nil)
-	assert.Contains(t, code, "function greet {\ndirvana exec greet \"$@\"\n}")
+	assert.Contains(t, code, "function greet { dirvana exec greet \"$@\"; }")
 }
 
 func TestGenerator_GenerateEnvOnly(t *testing.T) {
@@ -246,7 +246,7 @@ func TestGenerator_CompletionInherit_UsesCompletionField(t *testing.T) {
 	code := g.Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
 
 	// Should wrap terraform (from completion field), not task (from command field)
-	assert.Contains(t, code, "complete -c tf -w terraform")
+	assert.Contains(t, code, "__dirvana_register_completion 'terraform' tf")
 	assert.NotContains(t, code, "-w task")
 }
 
@@ -279,4 +279,8 @@ func indexOf(s, substr string) int {
 		}
 	}
 	return -1
+}
+
+func TestGenerator_NothingForNoName(t *testing.T) {
+	assert.Empty(t, NewGenerator().Wrappers(nil))
 }

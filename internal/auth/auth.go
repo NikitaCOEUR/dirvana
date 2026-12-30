@@ -108,8 +108,17 @@ type DirAuth struct {
 	// SeenFile identifies the content of the config the user was last told
 	// about, and Seen what it defines (config.Definitions). Empty for a
 	// directory allowed by a dirvana that kept none.
-	SeenFile string            `json:"seen_file,omitempty"`
-	Seen     map[string]string `json:"seen,omitempty"`
+	SeenFile string `json:"seen_file,omitempty"`
+	// Kept as it is in the file: every cd reads those of all projects, and
+	// needs those of one, once its config changed
+	Seen json.RawMessage `json:"seen,omitempty"`
+}
+
+// Definitions returns what the user was last told the config defines
+func (d *DirAuth) Definitions() map[string]string {
+	var definitions map[string]string
+	_ = json.Unmarshal(d.Seen, &definitions) // what cannot be read was not seen
+	return definitions
 }
 
 // File represents the v2 auth file structure with version metadata
@@ -206,12 +215,16 @@ func (a *Auth) IsAllowed(path string) (bool, error) {
 
 // RecordSeen saves what the user was told the config of a directory defines
 func (a *Auth) RecordSeen(dir, file string, definitions map[string]string) error {
+	seen, err := json.Marshal(definitions)
+	if err != nil {
+		return err
+	}
 	return a.update(func() (bool, error) {
 		entry, _ := a.lookup(dir)
 		if entry == nil {
 			return false, nil // revoked meanwhile
 		}
-		entry.SeenFile, entry.Seen = file, definitions
+		entry.SeenFile, entry.Seen = file, seen
 		return true, nil
 	})
 }
@@ -279,7 +292,7 @@ func (a *Auth) persist() error {
 		Directories: a.authorized,
 	}
 
-	data, err := json.MarshalIndent(authFile, "", "  ")
+	data, err := json.Marshal(authFile)
 	if err != nil {
 		return err
 	}

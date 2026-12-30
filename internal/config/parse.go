@@ -1,12 +1,17 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"runtime/metrics"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -28,81 +33,191 @@ func (e *syntaxError) Unwrap() error { return e.err }
 // take milliseconds.
 const parseTimeout = 2 * time.Second
 
+// maxMemory bounds what reading a config file can take. Doubling a string, or
+// YAML aliases of aliases, fills any memory well before parseTimeout.
+const maxMemory = 400 << 20
+
+var errTooBig = fmt.Errorf("refused: reading it takes more than %d MB of memory", maxMemory>>20)
+
+// memoryUsed returns what the values and the stacks of this process take
+func memoryUsed() uint64 {
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/heap/stacks:bytes"}}
+	metrics.Read(samples)
+	return samples[0].Value.Uint64() + samples[1].Value.Uint64()
+}
+
 var errTooSlow = fmt.Errorf("refused: reading it takes more than %s", parseTimeout)
 
 // parse reads the content of a config file into a Config, along with the
 // problems found in it. Those come even with an error, when there are any.
 func parse(path string, data []byte) (*Config, []ValidationError, error) {
+	return parseWithin(parseTimeout, path, data)
+}
+
+func parseWithin(limit time.Duration, path string, data []byte) (*Config, []ValidationError, error) {
 	type result struct {
 		cfg      *Config
 		problems []ValidationError
-		err      error
+	}
+	r, err := within(limit, func() (result, error) {
+		cfg, problems, err := parseContent(path, data)
+		return result{cfg, problems}, err
+	})
+	return r.cfg, r.problems, err
+}
+
+// within returns what read does, or an error if it takes too long or too much
+// memory
+func within[T any](limit time.Duration, read func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		cfg, problems, err := parseContent(path, data)
-		done <- result{cfg, problems, err}
+		value, err := read()
+		done <- result{value, err}
 	}()
 
-	timeout := time.NewTimer(parseTimeout)
+	timeout := time.NewTimer(limit)
 	defer timeout.Stop()
-	select {
-	case r := <-done:
-		return r.cfg, r.problems, r.err
-	case <-timeout.C:
+	memory := time.NewTicker(5 * time.Millisecond)
+	defer memory.Stop()
+	var none T
+	before := memoryUsed()
+	for {
 		// Nothing can stop the parser, but this process ends soon
-		return nil, nil, errTooSlow
+		select {
+		case r := <-done:
+			return r.value, r.err
+		case <-timeout.C:
+			return none, errTooSlow
+		case <-memory.C:
+			if memoryUsed() > before+maxMemory {
+				return none, errTooBig
+			}
+		}
 	}
 }
 
 func parseContent(path string, data []byte) (*Config, []ValidationError, error) {
-	raw, format, err := unmarshal(path, data)
+	raw, format, moreDocuments, err := unmarshal(path, data)
 	if err != nil {
 		return nil, nil, err
 	}
 	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
+	if moreDocuments {
+		d.problem("root", "only the first YAML document is read: what follows the second --- is ignored")
+	}
 	cfg, err := d.decode(raw)
 	return cfg, d.problems, err
 }
 
 // unmarshal reads a config file in the format its name tells
-func unmarshal(path string, data []byte) (raw map[string]any, format string, err error) {
+func unmarshal(path string, data []byte) (raw map[string]any, format string, moreDocuments bool, err error) {
+	// The mark some Windows editors start a file with is not part of the
+	// first key
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	// Bytes of another encoding would not survive the cache and the session
+	// state, which are JSON, and two of them would read as the same change
+	if !utf8.Valid(data) {
+		return nil, "", false, &syntaxError{format: "config", err: errors.New("the file is not in UTF-8")}
+	}
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
-		format, err = "YAML", yaml.Unmarshal(data, &raw)
+		format = "YAML"
+		raw, moreDocuments, err = unmarshalYAML(data)
 	case ".toml":
 		format, err = "TOML", toml.Unmarshal(data, &raw)
 	case ".json":
-		format, err = "JSON", json.Unmarshal(data, &raw)
+		format = "JSON"
+		raw, err = unmarshalJSON(data)
 	default:
-		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
+		return nil, "", false, fmt.Errorf("unsupported config format: %s", ext)
 	}
 	if err != nil {
-		return nil, "", &syntaxError{format: format, err: err}
+		return nil, "", false, &syntaxError{format: format, err: err}
 	}
-	if format == "YAML" {
-		keepEnvLiterals(data, raw)
+	return raw, format, moreDocuments, nil
+}
+
+// unmarshalJSON keeps the integers as written: as float64, the only number of
+// JSON by default, 9007199254740993 becomes 9007199254740992
+func unmarshalJSON(data []byte) (raw map[string]any, err error) {
+	// Refuses what follows the first value, which a decoder leaves unread
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
 	}
-	return raw, format, nil
+	raw = nil
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, err
+	}
+	for key, value := range raw {
+		raw[key] = plainNumbers(value)
+	}
+	return raw, nil
+}
+
+// plainNumbers gives the numbers of a JSON value the types of the other
+// formats, but for the integers too long for them
+func plainNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
+		}
+		if !strings.ContainsAny(v.String(), ".eE") {
+			return v
+		}
+		f, _ := v.Float64() // json.Unmarshal read it already
+		return f
+	case []any:
+		for i := range v {
+			v[i] = plainNumbers(v[i])
+		}
+	case map[string]any:
+		for key := range v {
+			v[key] = plainNumbers(v[key])
+		}
+	}
+	return value
+}
+
+// unmarshalYAML reads the first document of a YAML file that holds anything,
+// and tells whether there are others
+func unmarshalYAML(data []byte) (raw map[string]any, more bool, err error) {
+	file, err := parser.ParseBytes(data, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	docs := slices.DeleteFunc(file.Docs, func(doc *ast.DocumentNode) bool {
+		return doc.Body == nil || doc.Body.Type() == ast.DirectiveType || doc.Body.Type() == ast.CommentType
+	})
+	if len(docs) == 0 {
+		return nil, false, nil
+	}
+	if err := yaml.NodeToValue(docs[0].Body, &raw); err != nil {
+		return nil, false, err
+	}
+	keepEnvLiterals(docs[0].Body, raw)
+	return raw, len(docs) > 1, nil
 }
 
 // keepEnvLiterals gives the unquoted numbers and booleans of env the text
 // they have in the file. The YAML parser reads 0755 as 493, 0x10 as 16 and
 // 1.20 as 1.2, while a variable is meant to hold the characters written.
-func keepEnvLiterals(data []byte, raw map[string]any) {
+func keepEnvLiterals(body ast.Node, raw map[string]any) {
 	key := spelling(raw, "env")
 	env, _ := raw[key].(map[string]any)
 	if !hasScalars(env) {
 		return
 	}
-	file, err := parser.ParseBytes(data, 0)
-	if err != nil || len(file.Docs) == 0 {
-		return
-	}
 	doc := yamlDoc{aliased: map[*ast.AliasNode]ast.Node{}, anchors: map[string]ast.Node{}}
-	ast.Walk(doc, file.Docs[0].Body)
+	ast.Walk(doc, body)
 
-	for name, node := range doc.mapping(doc.mapping(file.Docs[0].Body)[key]) {
+	for name, node := range doc.mapping(doc.mapping(body)[key]) {
 		if nested := doc.mapping(node); nested != nil {
 			node = nested["value"]
 		}
@@ -119,7 +234,7 @@ func keepEnvLiterals(data []byte, raw map[string]any) {
 }
 
 // hasScalars reports whether an env value, plain or as value:, is not
-// already a string - the only case worth reading the file a second time for
+// already a string - the only case worth looking at the text for
 func hasScalars(env map[string]any) bool {
 	for _, value := range env {
 		if m, ok := value.(map[string]any); ok {

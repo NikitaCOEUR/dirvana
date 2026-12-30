@@ -46,7 +46,7 @@ func Allow(params AllowParams) error {
 		// Still settle the sh: commands: rerunning allow is how a declined
 		// or since-changed set gets approved, and what the decline message
 		// tells the user to do
-		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		fmt.Printf("Already authorized: %s\n", tui.Escape(params.PathToAllow))
 		describe(params.PathToAllow, authMgr, log)
 		warnOthersCanWrite(params.PathToAllow)
 		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
@@ -68,7 +68,7 @@ func Allow(params AllowParams) error {
 		}
 	}
 
-	fmt.Printf("Authorized: %s\n", params.PathToAllow)
+	fmt.Printf("Authorized: %s\n", tui.Escape(params.PathToAllow))
 	describe(params.PathToAllow, authMgr, log)
 	warnOthersCanWrite(params.PathToAllow)
 
@@ -88,9 +88,9 @@ func Allow(params AllowParams) error {
 	return nil
 }
 
-// dirArgument writes a directory so that it can be pasted after a command
-func dirArgument(dir string) string {
-	return tui.Escape(shell.CommandWord(detectTargetShell(), dir))
+// pathArgument writes a path so that it can be pasted after a command
+func pathArgument(path string) string {
+	return tui.Escape(shell.CommandWord(detectTargetShell(), path))
 }
 
 // warnOthersCanWrite tells when another user of the machine could change the
@@ -107,7 +107,7 @@ func warnOthersCanWrite(dir string) {
 		}
 		// Not for the group: with a umask of 002, it is the user alone
 		if info.Mode().Perm()&0o002 != 0 {
-			fmt.Printf("⚠️  Any user of this machine can change %s, and so what runs in your shell\n   Run: chmod o-w %s\n", tui.Escape(p), tui.Escape(p))
+			fmt.Printf("⚠️  Any user of this machine can change %s, and so what runs in your shell\n   Run: chmod o-w %s\n", tui.Escape(p), pathArgument(p))
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid != 0 && int(stat.Uid) != os.Getuid() {
 			fmt.Printf("⚠️  Another user (id %d) owns %s, and can change what runs in your shell\n", stat.Uid, tui.Escape(p))
@@ -216,14 +216,14 @@ func Revoke(params RevokeParams) error {
 	}
 
 	if wasAllowed {
-		fmt.Printf("Revoked: %s\n", params.PathToRevoke)
+		fmt.Printf("Revoked: %s\n", tui.Escape(params.PathToRevoke))
 	} else {
-		fmt.Printf("Nothing to revoke: %s was not authorized\n", params.PathToRevoke)
+		fmt.Printf("Nothing to revoke: %s was not authorized\n", tui.Escape(params.PathToRevoke))
 	}
 	// What applies there may come from above, and still does
 	for _, path := range config.FindConfigFiles(filepath.Dir(params.PathToRevoke)) {
 		if allowed, err := authMgr.IsAllowed(filepath.Dir(path)); err == nil && allowed {
-			fmt.Printf("  %s is still authorized. To revoke it: dirvana revoke %s\n", tui.Escape(path), dirArgument(filepath.Dir(path)))
+			fmt.Printf("  %s is still authorized. To revoke it: dirvana revoke %s\n", tui.Escape(path), pathArgument(filepath.Dir(path)))
 		}
 	}
 
@@ -251,10 +251,36 @@ func displayShellCommandsForApproval(shellEnv map[string]string) {
 		for i := range lines {
 			lines[i] = tui.Escape(lines[i])
 		}
+		lines = countEmpty(lines)
 		fmt.Fprintf(&b, "   • %s: %s\n", tui.Escape(key), strings.Join(lines, "\n       "))
 	}
 	b.WriteString("\nThese commands will execute to set environment variables.\n")
 	notifyUser(b.String())
+}
+
+// maxEmpty is how many empty lines in a row are shown
+const maxEmpty = 3
+
+// countEmpty replaces long runs of empty lines, which would push the start of
+// a command out of the screen, by their number
+func countEmpty(lines []string) []string {
+	var shown []string
+	for i := 0; i < len(lines); {
+		end := i
+		for end < len(lines) && strings.TrimSpace(lines[end]) == "" {
+			end++
+		}
+		switch {
+		case end-i > maxEmpty:
+			shown = append(shown, fmt.Sprintf("[%d empty lines]", end-i))
+			i = end
+		default:
+			end = max(end, i+1)
+			shown = append(shown, lines[i:end]...)
+			i = end
+		}
+	}
+	return shown
 }
 
 // promptShellApproval asks the user to approve the dynamic shell commands.
@@ -299,7 +325,7 @@ func List(authPath string) error {
 
 	fmt.Println("Authorized projects:")
 	for _, path := range paths {
-		fmt.Printf("  %s\n", path)
+		fmt.Printf("  %s\n", tui.Escape(path))
 	}
 
 	return nil

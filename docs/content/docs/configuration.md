@@ -134,7 +134,7 @@ env:
 
 The command runs when the config loads, and again on every `cd` while it applies. It is the only thing dirvana runs without you typing it, so it needs an approval of its own, asked again when the commands change.
 
-A command with a syntax error is reported and leaves its variable alone. The rest of the config still loads.
+A command with a syntax error is reported, and its variable is as it was before the project. The rest of the config still loads.
 
 ## Checking a file
 
@@ -146,4 +146,6 @@ It applies the rules used to load the file, so one it accepts works as written. 
 
 ## Names your shell keeps
 
-Some names cannot be defined. In fish, `test`, `read`, `set`, `status` and `string` belong to the shell, so an alias with such a name is left out there. `dirvana allow` tells you. If your team mixes shells, prefer `t` to `test`.
+Some names cannot be defined: your shell would stop working without its own `if`, `cd`, `export` or `source`. An alias or a function with such a name is left out, and `dirvana allow` tells you.
+
+Fish keeps a few more, such as `test`, `read`, `echo` and `status`. If your team mixes shells, prefer `t` to `test`.

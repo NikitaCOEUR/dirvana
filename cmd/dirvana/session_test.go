@@ -18,7 +18,7 @@ var hookSteps = map[string]string{
 	"bash": `shopt -s expand_aliases
 go() { cd "$1"; local c; c=$("$DV" export --prev "${P:-}") || echo "export failed"; [[ -n "$c" ]] && eval "$c"; P="$PWD"; }
 `,
-	"zsh": `go() { cd "$1"; local c; c=$("$DV" export --prev "${P:-}") || echo "export failed"; [[ -n "$c" ]] && eval "$c"; P="$PWD"; }
+	"zsh": `go() { cd "$1"; local c; c=$("$DV" export --prev "${P:-}") || echo "export failed"; [[ -n "$c" ]] && eval "$c"; typeset -g P="$PWD"; }
 `,
 	"fish": `function go
   cd $argv[1]

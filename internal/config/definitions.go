@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Definitions identifies each thing a config file defines, as it is written:
@@ -14,15 +16,15 @@ import (
 // saw when allowing the directory is compared to it, wherever they are in the
 // project and whatever the templates give there.
 func Definitions(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}
 	// A file that takes too long to read is refused here too
-	if _, _, err := parse(path, data); err != nil {
-		return nil, err
-	}
-	raw, _, err := unmarshal(path, data)
+	raw, err := within(parseTimeout, func() (map[string]any, error) {
+		raw, _, _, err := unmarshal(path, data)
+		return raw, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -44,17 +46,68 @@ func Definitions(path string) (map[string]string, error) {
 			if name != "" {
 				at += "/" + name
 			}
-			encoded, err := json.Marshal(definition)
-			if err != nil {
-				// What JSON cannot hold, such as .nan
-				encoded = []byte(fmt.Sprintf("%v", definition))
-			}
-			sum := sha256.Sum256(encoded)
-			definitions[at] = hex.EncodeToString(sum[:8])
+			sum := sha256.Sum256(spell(definition))
+			definitions[at] = hex.EncodeToString(sum[:])
 		}
 	}
 	return definitions, nil
 }
+
+// spell writes a value so that two that load differently never read the same.
+// JSON does it for most, and what was recorded by earlier versions is in JSON.
+// But it writes the date 1979-05-27, which is refused, as the string
+// "1979-05-27", which is loaded, 1.0 as 1, and cannot hold .nan.
+func spell(value any) []byte {
+	if jsonTellsApart(value) {
+		if encoded, err := json.Marshal(value); err == nil {
+			return encoded
+		}
+	}
+	return []byte(spellTyped(value))
+}
+
+func jsonTellsApart(value any) bool {
+	switch v := value.(type) {
+	case nil, string, bool, int, int64, uint64, json.Number:
+		return true
+	case []any:
+		return !slices.ContainsFunc(v, func(item any) bool { return !jsonTellsApart(item) })
+	case map[string]any:
+		for _, item := range v {
+			if !jsonTellsApart(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// spellTyped writes the type of each value along, which is not JSON
+func spellTyped(value any) string {
+	var out strings.Builder
+	switch v := value.(type) {
+	case []any:
+		out.WriteString("list(")
+		for _, item := range v {
+			out.WriteString(spellTyped(item) + ",")
+		}
+		out.WriteString(")")
+	case map[string]any:
+		out.WriteString("mapping(")
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			out.WriteString(strconv.Quote(key) + ":" + spellTyped(v[key]) + ",")
+		}
+		out.WriteString(")")
+	default:
+		fmt.Fprintf(&out, "%T(%#v)", v, v)
+	}
+	return out.String()
+}
+
+// shortHash is the length of the hashes older versions recorded, the start of
+// the whole ones. They were short enough to make two definitions that share one.
+const shortHash = 16
 
 // Changes compares two results of Definitions: "+ aliases/k" is new,
 // "~ env/PATH" is defined otherwise, "- functions/f" is gone
@@ -63,7 +116,7 @@ func Changes(before, after map[string]string) []string {
 	for name, hash := range after {
 		if old, ok := before[name]; !ok {
 			changes = append(changes, "+ "+name)
-		} else if old != hash {
+		} else if len(old) < shortHash || !strings.HasPrefix(hash, old) {
 			changes = append(changes, "~ "+name)
 		}
 	}

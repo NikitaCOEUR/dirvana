@@ -48,6 +48,12 @@ jobs:
         id: pages
         uses: actions/configure-pages@v6
 
+      - name: Check the install script
+        run: |
+          shellcheck docs/static/install.sh
+          DIRVANA_BIN_DIR="$RUNNER_TEMP/bin" sh docs/static/install.sh
+          "$RUNNER_TEMP/bin/dirvana" --version
+
       - name: Build with Hugo
         env:
           HUGO_ENVIRONMENT: production

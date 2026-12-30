@@ -102,7 +102,12 @@ func (v EnvVar) over(parent EnvVar) EnvVar {
 		return v
 	}
 	if parent.Sh == "" && len(parent.Prepend) == 0 {
-		parent.Value = JoinList(v.Prepend, parent.Value)
+		// Added at two levels, an entry is there once, as with those a
+		// command's output gets
+		rest := slices.DeleteFunc(strings.Split(parent.Value, ListSeparator), func(entry string) bool {
+			return slices.Contains(v.Prepend, entry)
+		})
+		parent.Value = JoinList(v.Prepend, strings.Join(rest, ListSeparator))
 		return parent
 	}
 	parent.Prepend = unique(append(slices.Clone(v.Prepend), parent.Prepend...))

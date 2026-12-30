@@ -253,7 +253,9 @@ func markerIsRecent(path string) bool {
 	if err != nil {
 		return false
 	}
-	return time.Since(info.ModTime()) < DownloadRetryAfter
+	// A marker from the future, left by a clock set back, must not stop the
+	// downloads until the clock catches up with it
+	return time.Since(info.ModTime()).Abs() < DownloadRetryAfter
 }
 
 // touchMarker records a failure; its modification time is the record

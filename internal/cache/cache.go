@@ -1,14 +1,15 @@
-// Package cache provides persistent and in-memory caching for Dirvana configuration.
+// Package cache keeps the merged configuration of the directories visited.
 package cache
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"fmt"
-	"maps"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
@@ -35,54 +36,36 @@ type Entry struct {
 }
 
 // maxEntryAge is how long an entry is kept without being rewritten. Entries
-// are added for every directory visited and nothing else removes them, so
-// without a limit the file - read whole by every exec - grows for ever. A
+// are added for every directory visited and nothing else removes them. A
 // dropped entry is rebuilt the next time its directory is used.
 const maxEntryAge = 30 * 24 * time.Hour
 
-// Cache manages persistent and in-memory cache
+// pruneEvery is how often old entries are looked for, which reads them all
+const pruneEvery = 24 * time.Hour
+
+const (
+	// entryExt ends the name of an entry's file
+	entryExt = ".json"
+	// prunedMark is the file whose date is that of the last pruning
+	prunedMark = ".pruned"
+	// formerFile is what versions up to 0.12 kept every entry in, next to
+	// where the cache is now
+	formerFile = "cache.json"
+)
+
+// Cache keeps one file per directory. Every exec and every cd reads the entry
+// of one directory: a single file for all of them would make each alias pay
+// for all the directories visited in a month, and two shells writing at once
+// lose an entry.
 type Cache struct {
-	path    string
-	mu      sync.RWMutex
-	entries map[string]*Entry
-	// discarded is why the file's content was thrown away, if it was
-	discarded error
+	dir string
 }
 
-// New creates a new cache instance
-func New(path string) (*Cache, error) {
-	c := &Cache{
-		path:    path,
-		entries: make(map[string]*Entry),
-	}
-
-	// Ensure directory exists
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, fsutil.StateDirPerm); err != nil {
-		return nil, err
-	}
-
-	// Load existing cache if it exists
-	if err := c.load(); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-
-	return c, nil
-}
-
-// Discarded returns why the cache file's content could not be used and was
-// started over empty, or nil when it was read (or did not exist yet)
-func (c *Cache) Discarded() error {
-	return c.discarded
-}
-
-// Get retrieves an entry from cache
-func (c *Cache) Get(path string) (*Entry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	entry, found := c.entries[cacheKey(path)]
-	return entry, found
+// New returns the cache kept in the given directory, created if needed. With
+// an error, which says why nothing can be kept, comes a cache that is always
+// empty: whoever only wants to save work can go on with it.
+func New(dir string) (*Cache, error) {
+	return &Cache{dir: dir}, os.MkdirAll(dir, fsutil.StateDirPerm)
 }
 
 // cacheKey is how a directory is identified here: the same identity auth uses,
@@ -92,76 +75,148 @@ func cacheKey(path string) string {
 	return fsutil.ResolvePath(path)
 }
 
-// Set stores an entry in cache and persists it. Entries that are no longer
-// worth keeping go in the same write: Set is what makes the cache grow.
-func (c *Cache) Set(entry *Entry) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// file returns the file of the entry with the given key
+func (c *Cache) file(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(c.dir, hex.EncodeToString(sum[:16])+entryExt)
+}
 
-	// The stored path is keyed the same way, so the hierarchy walks below
-	// compare like with like
+// Get retrieves the entry of a directory. A cache only saves work: a file that
+// cannot be used counts as none, and is written again.
+func (c *Cache) Get(path string) (*Entry, bool) {
+	key := cacheKey(path)
+	entry := readEntry(c.file(key))
+	if entry == nil || entry.Path != key {
+		return nil, false
+	}
+	return entry, true
+}
+
+// readEntry returns the entry in a file, nil when there is none to use
+func readEntry(file string) *Entry {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	var entry *Entry
+	if json.Unmarshal(data, &entry) != nil {
+		return nil
+	}
+	return entry
+}
+
+// Set stores an entry. Entries that are no longer worth keeping are dropped
+// on the way, once in a while: Set is what makes the cache grow.
+func (c *Cache) Set(entry *Entry) error {
 	entry.Path = cacheKey(entry.Path)
 	c.prune(time.Now())
-	c.entries[entry.Path] = entry
-	return c.persist()
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	return fsutil.AtomicWrite(c.file(entry.Path), data, fsutil.StateFilePerm)
 }
 
 // prune drops the entries of directories that are gone and those older than
-// maxEntryAge
+// maxEntryAge, unless that was done lately. Best effort: it only saves space.
 func (c *Cache) prune(now time.Time) {
-	for path, entry := range c.entries {
+	mark := filepath.Join(c.dir, prunedMark)
+	if info, err := os.Stat(mark); err == nil && now.Sub(info.ModTime()).Abs() < pruneEvery {
+		return
+	}
+	if os.WriteFile(mark, nil, fsutil.StateFilePerm) != nil || os.Chtimes(mark, now, now) != nil {
+		return
+	}
+	_ = c.deleteIf(func(entry *Entry) bool {
 		if now.Sub(entry.Timestamp) > maxEntryAge {
-			delete(c.entries, path)
-			continue
+			return true
 		}
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			delete(c.entries, path)
+		_, err := os.Stat(entry.Path)
+		return errors.Is(err, fs.ErrNotExist)
+	})
+	if former := filepath.Join(filepath.Dir(c.dir), formerFile); former != c.dir {
+		if info, err := os.Lstat(former); err == nil && info.Mode().IsRegular() {
+			_ = os.Remove(former)
 		}
 	}
 }
 
-// Delete removes an entry from cache
+// deleteIf removes the entries drop is true for, and the files that hold none
+func (c *Cache) deleteIf(drop func(*Entry) bool) error {
+	files, err := c.files()
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, file := range files {
+		if entry := readEntry(file); entry == nil || drop(entry) {
+			failed = errors.Join(failed, remove(file))
+		}
+	}
+	return failed
+}
+
+// files returns the files of all entries
+func (c *Cache) files() ([]string, error) {
+	found, err := os.ReadDir(c.dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range found {
+		if strings.HasSuffix(f.Name(), entryExt) {
+			files = append(files, filepath.Join(c.dir, f.Name()))
+		}
+	}
+	return files, nil
+}
+
+// remove deletes a file, which another shell may have done already
+func remove(file string) error {
+	if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Delete removes the entry of a directory
 func (c *Cache) Delete(path string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	delete(c.entries, cacheKey(path))
-	return c.persist()
+	return remove(c.file(cacheKey(path)))
 }
 
-// Clear removes all entries from cache
+// Clear removes all entries
 func (c *Cache) Clear() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.entries = make(map[string]*Entry)
-	return c.persist()
+	return c.deleteIf(func(*Entry) bool { return true })
 }
 
-// ClearHierarchy removes cache entries for the given directory and its hierarchy
+// ClearHierarchy removes the entries of a directory, of those above it and of
+// those below
 func (c *Cache) ClearHierarchy(dir string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	dir = cacheKey(dir)
-	maps.DeleteFunc(c.entries, func(path string, _ *Entry) bool {
-		return isWithin(dir, path) || isWithin(path, dir)
+	return c.deleteIf(func(entry *Entry) bool {
+		return isWithin(dir, entry.Path) || isWithin(entry.Path, dir)
 	})
-	return c.persist()
 }
 
-// DeleteWithSubdirs removes cache entries for the given directory and all its subdirectories
-// This is useful when revoking authorization - we want to invalidate the revoked directory
-// and all subdirectories, but not parent directories
+// DeleteWithSubdirs removes the entries of a directory and of all its
+// subdirectories: those a revoked authorization no longer applies to
 func (c *Cache) DeleteWithSubdirs(dir string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	dir = cacheKey(dir)
-	maps.DeleteFunc(c.entries, func(path string, _ *Entry) bool {
-		return isWithin(dir, path)
+	return c.deleteIf(func(entry *Entry) bool {
+		return isWithin(dir, entry.Path)
 	})
-	return c.persist()
+}
+
+// Usage returns how many entries there are, and the space they take
+func (c *Cache) Usage() (entries int, size int64) {
+	files, _ := c.files()
+	for _, file := range files {
+		if info, err := os.Stat(file); err == nil {
+			entries++
+			size += info.Size()
+		}
+	}
+	return entries, size
 }
 
 // isWithin checks if child is parent itself or somewhere below it
@@ -174,41 +229,4 @@ func isWithin(parent, child string) bool {
 	// ".." element does: "..data" (as Kubernetes mounts ConfigMaps) is an
 	// ordinary subdirectory.
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// load reads cache from disk
-func (c *Cache) load() error {
-	data, err := os.ReadFile(c.path)
-	if err != nil {
-		return err
-	}
-
-	// A cache only saves work: content that cannot be used is rebuilt
-	// rather than failing export, exec and even 'dirvana clean' until
-	// someone deletes the file by hand
-	var entries map[string]*Entry
-	if err := json.Unmarshal(data, &entries); err != nil {
-		c.discarded = fmt.Errorf("unreadable cache %s: %w", c.path, err)
-		return nil
-	}
-
-	// "null" decodes to a nil map and a null entry to a nil pointer: both
-	// would make a later Set or Get panic
-	for path, entry := range entries {
-		if entry != nil {
-			c.entries[path] = entry
-		}
-	}
-	return nil
-}
-
-// persist writes cache to disk. Compact: nobody reads the file but dirvana,
-// which reads it whole on every exec.
-func (c *Cache) persist() error {
-	data, err := json.Marshal(c.entries)
-	if err != nil {
-		return err
-	}
-
-	return fsutil.AtomicWrite(c.path, data, fsutil.StateFilePerm)
 }

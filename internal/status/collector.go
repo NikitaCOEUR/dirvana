@@ -43,10 +43,7 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 	collectSystemInfo(data)
 
 	// Initialize components
-	cacheObj, err := cache.New(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize cache: %w", err)
-	}
+	cacheObj, _ := cache.New(cachePath) // shown as empty when unusable
 
 	authMgr, err := auth.New(authPath)
 	if err != nil {
@@ -130,12 +127,7 @@ func collectSystemInfo(data *Data) {
 }
 
 func collectCacheInfo(data *Data, cacheObj *cache.Cache, currentDir string, loader *config.Loader, authMgr *auth.Auth) {
-	// Get cache file info from cache module
-	cacheInfo, err := cache.GetCacheInfo(data.CachePath)
-	if err == nil && cacheInfo != nil {
-		data.CacheFileSize = cacheInfo.Size
-		data.CacheTotalEntries = cacheInfo.TotalEntries
-	}
+	data.CacheTotalEntries, data.CacheFileSize = cacheObj.Usage()
 
 	// Check current directory cache status, the way export and exec judge
 	// it: comparing the leaf config alone calls every merged hierarchy stale

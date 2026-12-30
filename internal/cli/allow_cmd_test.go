@@ -3,11 +3,13 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/pkg/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -326,11 +328,90 @@ func TestAllowAndRevoke_BelowTheConfig(t *testing.T) {
 	assert.Contains(t, out, "no config in this directory")
 	assert.Contains(t, out, "dirvana allow "+env.Dir+"\n")
 
-	require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: sub}))
+	out = captureStdout(t, func() {
+		require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: sub}))
+	})
+	assert.NotContains(t, out, "still authorized", "the one above is not either")
 	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: env.Dir}))
 	out = captureStdout(t, func() {
 		require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: sub}))
 	})
 	assert.Contains(t, out, "Nothing to revoke")
 	assert.Contains(t, out, "dirvana revoke "+env.Dir+"\n")
+	out = captureStdout(t, func() {
+		require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: sub}))
+	})
+	assert.NotContains(t, out, "run: dirvana allow", "the one above is already")
+}
+
+// The command that mends it can be pasted, whatever the path holds
+func TestAllow_WarnsWithACommandToPaste(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("DIRVANA_SHELL", shell.Bash)
+	dir := filepath.Join(env.Dir, "my project")
+	env.writeConfigIn(t, dir, "aliases: {a: echo}\n")
+	require.NoError(t, os.Chmod(dir, 0o777))
+
+	out := captureStdout(t, func() {
+		require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: dir}))
+	})
+	assert.Contains(t, out, "chmod o-w '"+dir+"'\n")
+}
+
+func TestAllow_WarnsWhenAnotherUserOwnsTheConfig(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: echo}\n")
+	path := filepath.Join(env.Dir, ".dirvana.yml")
+	allow := func() string {
+		return captureStdout(t, func() {
+			require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: env.Dir}))
+		})
+	}
+	assert.NotContains(t, allow(), "Another user", "the user's own, or root's")
+
+	if os.Getuid() != 0 {
+		t.Skip("only root gives a file away")
+	}
+	require.NoError(t, os.Chown(path, 12345, -1))
+	assert.Contains(t, allow(), "Another user (id 12345) owns "+path)
+}
+
+// How to load or unload it in this shell is only told where that would do
+// something: in the directory itself
+func TestAllowAndRevoke_TipOnlyWhereTheShellIs(t *testing.T) {
+	env := newTestEnv(t)
+	other := filepath.Join(env.Root, "other")
+	env.writeConfigIn(t, other, "aliases: {a: echo}\n")
+	allow := func(dir string) string {
+		return captureStdout(t, func() { require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: dir})) })
+	}
+	revoke := func(dir string) string {
+		return captureStdout(t, func() { require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: dir})) })
+	}
+
+	assert.NotContains(t, allow(other), "💡")
+	assert.NotContains(t, revoke(other), "💡")
+
+	assert.NotContains(t, revoke(env.Dir), "💡", "nothing was authorized")
+	assert.NotContains(t, allow(env.Dir), "💡", "there is no config to load")
+	revoke(env.Dir)
+	env.writeConfig(t, "aliases: {a: echo}\n")
+	assert.Contains(t, allow(env.Dir), "💡")
+	assert.Contains(t, revoke(env.Dir), "💡")
+}
+
+func TestAllowAndRevoke_NoWarningWhenAllWentWell(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: echo}\n")
+	errOut := captureStderr(t, func() {
+		require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, CachePath: env.CachePath, PathToAllow: env.Dir}))
+		require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, CachePath: env.CachePath, PathToRevoke: env.Dir}))
+	})
+	assert.Empty(t, errOut)
+}
+
+// Empty lines must not push the start of a command out of the screen
+func TestCountEmpty(t *testing.T) {
+	assert.Equal(t, []string{"evil", "[500 empty lines]", "echo", "", "ok"},
+		countEmpty(slices.Concat([]string{"evil"}, make([]string, 500), []string{"echo", "", "ok"})))
 }

@@ -46,6 +46,40 @@ func TestCleanupLegacyHook(t *testing.T) {
 		assert.Equal(t, content, string(data))
 	})
 
+	for name, content := range map[string]string{
+		"no end":               "a=1\n" + legacyMarkerStart + "\nb=2\n",
+		"no start":             "a=1\n" + legacyMarkerEnd + "\nb=2\n",
+		"end before the start": legacyMarkerEnd + "\na=1\n" + legacyMarkerStart + "\nb=2\n",
+	} {
+		t.Run(name+" leaves file untouched", func(t *testing.T) {
+			rcFile := filepath.Join(t.TempDir(), ".bashrc")
+			require.NoError(t, os.WriteFile(rcFile, []byte(content), 0o644))
+
+			// Where the block stops is a guess: the rest is the user's
+			removed, err := cleanupLegacyHook(rcFile)
+			require.NoError(t, err)
+			assert.False(t, removed)
+
+			data, err := os.ReadFile(rcFile)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(data))
+		})
+	}
+
+	t.Run("a stray end above the block does not hide it", func(t *testing.T) {
+		rcFile := filepath.Join(t.TempDir(), ".bashrc")
+		content := legacyMarkerEnd + "\na=1\n" + legacyMarkerStart + "\nhook\n" + legacyMarkerEnd + "\nb=2\n"
+		require.NoError(t, os.WriteFile(rcFile, []byte(content), 0o644))
+
+		removed, err := cleanupLegacyHook(rcFile)
+		require.NoError(t, err)
+		assert.True(t, removed)
+
+		data, err := os.ReadFile(rcFile)
+		require.NoError(t, err)
+		assert.Equal(t, legacyMarkerEnd+"\na=1\n\nb=2\n", string(data))
+	})
+
 	t.Run("missing file is not an error", func(t *testing.T) {
 		removed, err := cleanupLegacyHook(filepath.Join(t.TempDir(), "nope"))
 		require.NoError(t, err)

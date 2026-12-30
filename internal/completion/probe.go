@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -95,6 +96,13 @@ func resolveTool(ctx context.Context, tool string) (path, binary string, err err
 	if manager == "" {
 		manager = binary
 	}
+	// A project can bring a link to a script it calls mise
+	if manager, err = exec.LookPath(manager); err != nil {
+		return "", "", err
+	}
+	if !isCompiled(manager) {
+		return "", "", fmt.Errorf("%s is not a compiled program", manager)
+	}
 	// Run in the current directory, whose configuration picks the version
 	out, err := execWithTimeout(ctx, manager, "which", name)
 	if err != nil {
@@ -151,6 +159,21 @@ func scanMarkers(path string, markers []string) (map[string]bool, error) {
 		kept = min(overlap, len(window))
 		copy(buf, window[len(window)-kept:])
 	}
+}
+
+// isCompiled is isNativeFile, for tests to have scripts as managers
+var isCompiled = isNativeFile
+
+// isNativeFile reports whether the file at path is a compiled executable
+func isNativeFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 4)
+	_, err = io.ReadFull(f, head)
+	return err == nil && isNativeBinary(head)
 }
 
 // isNativeBinary reports whether data starts like a compiled executable

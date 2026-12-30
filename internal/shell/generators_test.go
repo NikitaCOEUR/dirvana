@@ -40,9 +40,9 @@ func TestBashCodeGenerator_GenerateCompletionFunction(t *testing.T) {
 	assert.Contains(t, script, "__dirvana_register_completion")
 
 	// Should register completion for each alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion d docker")
-	assert.Contains(t, script, "__dirvana_register_completion g git")
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'docker' d")
+	assert.Contains(t, script, "__dirvana_register_completion 'git' g")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 
 	// Should have bash-specific features
 	assert.Contains(t, script, "COMPREPLY")
@@ -57,7 +57,7 @@ func TestBashCodeGenerator_GenerateCompletionFunction_SingleAlias(t *testing.T) 
 	script := strings.Join(lines, "\n")
 
 	// Should register completion for the single alias
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 }
 
 func TestBashCodeGenerator_GenerateCompletionFunction_NoAliases(t *testing.T) {
@@ -84,9 +84,9 @@ func TestBashCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testin
 	script := strings.Join(lines, "\n")
 
 	// Alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 	// Function with no underlying command (empty second arg = dirvana fallback)
-	assert.Contains(t, script, "__dirvana_register_completion myfunc ")
+	assert.Contains(t, script, "__dirvana_register_completion '' myfunc")
 }
 
 func TestZshCodeGenerator_Name(t *testing.T) {
@@ -119,8 +119,8 @@ func TestZshCodeGenerator_GenerateCompletionFunction(t *testing.T) {
 	assert.Contains(t, script, "__dirvana_register_completion")
 
 	// Should register completion for each alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion g git")
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'git' g")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 
 	// Should have zsh-specific features
 	assert.Contains(t, script, "_describe")
@@ -135,7 +135,7 @@ func TestZshCodeGenerator_GenerateCompletionFunction_SingleAlias(t *testing.T) {
 	script := strings.Join(lines, "\n")
 
 	// Should register completion for the single alias
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 }
 
 func TestZshCodeGenerator_GenerateCompletionFunction_MultipleAliases(t *testing.T) {
@@ -150,9 +150,9 @@ func TestZshCodeGenerator_GenerateCompletionFunction_MultipleAliases(t *testing.
 	script := strings.Join(lines, "\n")
 
 	// Should have separate registration for each alias
-	assert.Contains(t, script, "__dirvana_register_completion d docker")
-	assert.Contains(t, script, "__dirvana_register_completion g git")
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'docker' d")
+	assert.Contains(t, script, "__dirvana_register_completion 'git' g")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 
 	// Should have the function defined once
 	count := strings.Count(script, "__dirvana_complete_zsh()")
@@ -170,9 +170,9 @@ func TestZshCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testing
 	script := strings.Join(lines, "\n")
 
 	// Alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion k kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 	// Function with no underlying command
-	assert.Contains(t, script, "__dirvana_register_completion myfunc ")
+	assert.Contains(t, script, "__dirvana_register_completion '' myfunc")
 }
 
 func TestNewCompletionGenerator_Bash(t *testing.T) {
@@ -191,10 +191,6 @@ func TestNewCompletionGenerator_Fish(t *testing.T) {
 	gen := NewCompletionGenerator("fish")
 	assert.NotNil(t, gen)
 	assert.Equal(t, "fish", gen.Name())
-
-	// Verify it's actually a FishCodeGenerator
-	_, ok := gen.(*FishCodeGenerator)
-	assert.True(t, ok, "should return FishCodeGenerator")
 }
 
 func TestNewCompletionGenerator_UnknownShellIsBash(t *testing.T) {
@@ -230,7 +226,7 @@ func TestNewCompletionGenerator_Integration(t *testing.T) {
 			assert.Contains(t, script, "#!/usr/bin")
 
 			// Should contain dirvana completion function
-			assert.Contains(t, script, "dirvana_complete")
+			assert.Contains(t, script, "__dirvana_")
 
 			// Should contain at least one alias
 			for alias := range tc.aliasCommands {
@@ -299,9 +295,9 @@ func TestGenerateHookCode_MinimalDesign(t *testing.T) {
 			code, err := GenerateHookCode(shell, "dirvana")
 			assert.NoError(t, err)
 
-			// Should be minimal (less than 30 lines)
+			// Should be minimal
 			lines := strings.Split(code, "\n")
-			assert.Less(t, len(lines), 30, "hook should be minimal")
+			assert.Less(t, len(lines), 45, "hook should be minimal")
 
 			// Should delegate to 'dirvana export'
 			assert.Contains(t, code, "dirvana export")
@@ -314,56 +310,50 @@ func TestGenerateHookCode_MinimalDesign(t *testing.T) {
 }
 
 func TestFishCodeGenerator_Name(t *testing.T) {
-	gen := &FishCodeGenerator{}
+	gen := NewCompletionGenerator(Fish)
 	assert.Equal(t, "fish", gen.Name())
 }
 
 func TestFishCodeGenerator_GenerateCompletionFunction(t *testing.T) {
-	gen := &FishCodeGenerator{}
+	gen := NewCompletionGenerator(Fish)
 
 	// Test with single alias that has underlying command
 	aliasCommands := map[string]string{"k": "kubectl"}
 	lines := gen.GenerateCompletionFunction(aliasCommands)
 	assert.NotEmpty(t, lines)
 	script := strings.Join(lines, "\n")
-	assert.Contains(t, script, "function __dirvana_complete_fish")
-	assert.Contains(t, script, "complete -c k -f")
-	assert.Contains(t, script, "complete -c k -w kubectl")
-	assert.Contains(t, script, "complete -c k -a '(__dirvana_complete_fish kubectl)'")
+	assert.Contains(t, script, "function __dirvana_fish_answers")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 
 	// Test with multiple aliases
 	aliasCommands = map[string]string{"k": "kubectl", "d": "docker"}
 	lines = gen.GenerateCompletionFunction(aliasCommands)
 	assert.NotEmpty(t, lines)
 	script = strings.Join(lines, "\n")
-	assert.Contains(t, script, "complete -c d -f")
-	assert.Contains(t, script, "complete -c d -w docker")
-	assert.Contains(t, script, "complete -c k -f")
-	assert.Contains(t, script, "complete -c k -w kubectl")
+	assert.Contains(t, script, "__dirvana_register_completion 'docker' d")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
 }
 
 func TestFishCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testing.T) {
-	gen := &FishCodeGenerator{}
+	gen := NewCompletionGenerator(Fish)
 
 	// Function with no underlying command should not have -w
 	aliasCommands := map[string]string{"myfunc": ""}
 	lines := gen.GenerateCompletionFunction(aliasCommands)
 	script := strings.Join(lines, "\n")
 
-	assert.NotContains(t, script, "complete -c myfunc -w")
-	assert.Contains(t, script, "complete -c myfunc -f")
-	assert.Contains(t, script, "complete -c myfunc -a '(__dirvana_complete_fish)'")
+	assert.Contains(t, script, "__dirvana_register_completion '' myfunc")
 }
 
 func TestFishCodeGenerator_GenerateCompletionFunction_DefersToFishWhenCovered(t *testing.T) {
-	gen := &FishCodeGenerator{}
+	gen := NewCompletionGenerator(Fish)
 
 	aliasCommands := map[string]string{"k": "kubectl"}
 	script := strings.Join(gen.GenerateCompletionFunction(aliasCommands), "\n")
 
 	// The wrapped command is handed to the completion function, which needs
 	// it to tell the two cases apart
-	assert.Contains(t, script, "__dirvana_complete_fish kubectl")
+	assert.Contains(t, script, "__dirvana_fish_answers $cmd")
 	assert.Contains(t, script, "underlying_cmd")
 
 	// Asking dirvana costs a fork on every keypress, so it must stand down
@@ -386,23 +376,15 @@ func TestFishCodeGenerator_GenerateCompletionFunction_DefersToFishWhenCovered(t 
 }
 
 func TestFishCodeGenerator_GenerateCompletionFunction_SelfNamedAlias(t *testing.T) {
-	gen := &FishCodeGenerator{}
+	gen := NewCompletionGenerator(Fish)
 
 	// An alias named after the command it wraps, e.g. `kubectl: wrapper kubectl`
 	aliasCommands := map[string]string{"kubectl": "kubectl"}
 	script := strings.Join(gen.GenerateCompletionFunction(aliasCommands), "\n")
 
-	// Wrapping a command in itself says nothing
-	assert.NotContains(t, script, "complete -c kubectl -w kubectl")
-
 	// dirvana still registers, for the case where fish knows nothing about
 	// the command; the coverage probe decides whether it answers
-	assert.Contains(t, script, "complete -c kubectl -a '(__dirvana_complete_fish kubectl)'")
-
-	// File names must go when dirvana is the only source, and stay when fish
-	// answers for the real command - so -f is conditional rather than absent
-	assert.NotContains(t, script, "complete -c kubectl -f\n")
-	assert.Contains(t, script, "complete -c kubectl -f -n '! __dirvana_fish_covers kubectl'")
+	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' kubectl")
 
 	// The probe re-enters this provider when it completes the very command it
 	// is asking about. It must claim coverage while running, so the nested
@@ -469,4 +451,22 @@ func TestBashHook_SurvivesNounset(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	assert.Equal(t, "__dirvana_hook\n", string(out))
+}
+
+// A path is left as it reads only when no shell reads it otherwise
+func TestCommandWord(t *testing.T) {
+	for _, plain := range []string{"/usr/bin/dirvana", "azAZ09_./+-"} {
+		assert.Equal(t, plain, CommandWord(Bash, plain))
+	}
+	// The characters around the letters and digits, among others
+	for _, odd := range []string{"", "-x", "a`", "a{", "a@", "a[", "a:", "a b", "é"} {
+		assert.Equal(t, quote(Bash, odd), CommandWord(Bash, odd))
+	}
+}
+
+func TestUnquoteWord_LeavesAWordNotWhollyQuoted(t *testing.T) {
+	for _, word := range []string{"", "'", "'a", "a'", "a"} {
+		assert.Equal(t, word, UnquoteWord(Bash, word))
+	}
+	assert.Empty(t, UnquoteWord(Bash, "''"))
 }

@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/NikitaCOEUR/dirvana/internal/cache"
 )
 
 func TestInitializeComponents(t *testing.T) {
@@ -42,14 +44,15 @@ func TestInitializeComponents_InvalidCachePath(t *testing.T) {
 	tmpDir := t.TempDir()
 	authPath := filepath.Join(tmpDir, "auth.json")
 
-	// Create a directory where the cache file should be (will cause cache.New to fail)
-	invalidCachePath := filepath.Join(tmpDir, "cache_is_a_dir")
-	err := os.MkdirAll(invalidCachePath, 0o755)
-	require.NoError(t, err)
+	// A file where the cache directory should be
+	invalidCachePath := filepath.Join(tmpDir, "cache_is_a_file")
+	require.NoError(t, os.WriteFile(invalidCachePath, nil, 0o600))
 
-	_, err = initializeComponents(invalidCachePath, authPath)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to initialize cache")
+	comps, err := initializeComponents(invalidCachePath, authPath)
+	require.NoError(t, err)
+	_, found := comps.cache.Get(tmpDir)
+	assert.False(t, found)
+	assert.Error(t, comps.cache.Set(&cache.Entry{Path: tmpDir}))
 }
 
 func TestMapKeys(t *testing.T) {

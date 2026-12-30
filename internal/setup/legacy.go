@@ -25,15 +25,14 @@ func cleanupLegacyHook(rcFile string) (bool, error) {
 		return false, err
 	}
 
-	content := string(data)
-	startIdx := strings.Index(content, legacyMarkerStart)
-	endIdx := strings.Index(content, legacyMarkerEnd)
-	if startIdx == -1 || endIdx == -1 || endIdx <= startIdx {
+	before, rest, started := strings.Cut(string(data), legacyMarkerStart)
+	_, after, ended := strings.Cut(rest, legacyMarkerEnd)
+	if !started || !ended {
 		return false, nil
 	}
 
-	before := strings.TrimRight(content[:startIdx], "\n")
-	after := strings.TrimLeft(content[endIdx+len(legacyMarkerEnd):], "\n")
+	before = strings.TrimRight(before, "\n")
+	after = strings.TrimLeft(after, "\n")
 
 	var newContent string
 	switch {

@@ -80,22 +80,14 @@ func TestZsh_ColonInValueIsNotADescription(t *testing.T) {
 	assert.Equal(t, "nginx:", zshComplete(t, "k ngi", suggestions...))
 }
 
-// bashCompletionFramework is where distributions install bash-completion
-const bashCompletionFramework = "/usr/share/bash-completion/bash_completion"
-
 // bashComplete calls the completion function the way bash does for a line
 // whose words readline split as given, and returns COMPREPLY. Under set -u,
 // as the user's shell may be.
 func bashComplete(t *testing.T, words []string, suggestions ...string) []string {
 	t.Helper()
 	bash := requireShell(t, "bash")
-	if _, err := os.Stat(bashCompletionFramework); err != nil {
-		t.Skip("bash-completion is not installed")
-	}
-
 	script := `
 set -u
-source "$FRAMEWORK"
 source bash.tmpl
 dirvana() { printf '%s\n' "$DIRVANA_FAKE_SUGGESTIONS"; }
 read -ra COMP_WORDS <<< "$WORDS"
@@ -107,7 +99,6 @@ printf '%s\n' "${COMPREPLY[@]}"
 `
 	cmd := exec.CommandContext(t.Context(), bash, "--norc", "--noprofile", "-c", script)
 	cmd.Env = append(os.Environ(),
-		"FRAMEWORK="+bashCompletionFramework,
 		// Set by an interactive bash, which this is standing in for
 		"COLUMNS=80",
 		"WORDS="+strings.Join(words, " "),
@@ -135,7 +126,7 @@ func TestBash_ColonInCurrentWordIsNotInsertedTwice(t *testing.T) {
 func TestZsh_RegisterWithoutCompinit(t *testing.T) {
 	zsh := requireShell(t, "zsh")
 
-	script := "setopt no_unset; source zsh_function.tmpl; __dirvana_register_completion k kubectl; print done"
+	script := "setopt no_unset; source zsh_function.tmpl; __dirvana_register_completion kubectl k; print done"
 	out, err := exec.CommandContext(t.Context(), zsh, "-f", "-c", script).CombinedOutput()
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", string(out))
@@ -152,6 +143,8 @@ source bash.tmpl
 dirvana() { printf 'get\tGet things\ndescribe\tDescribe things\n'; }
 COMP_WORDS=(k "")
 COMP_CWORD=1
+COMP_LINE="k "
+COMP_POINT=2
 __dirvana_complete k "" k
 printf '%s\n' "${COMPREPLY[@]}"`
 	out, err := exec.CommandContext(t.Context(), bash, "--norc", "--noprofile", "-c", script).CombinedOutput()

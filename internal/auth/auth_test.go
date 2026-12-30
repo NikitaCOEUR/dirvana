@@ -31,16 +31,20 @@ func TestShellApprovalFlow(t *testing.T) {
 
 	// Should require approval (never approved)
 	require.True(t, a.RequiresShellApproval(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved(dir, shellCmds))
 
 	// Approve shell commands
 	require.NoError(t, a.ApproveShellCommands(dir, shellCmds))
 
 	// Should not require approval (already approved)
 	require.False(t, a.RequiresShellApproval(dir, shellCmds))
+	require.True(t, a.ShellCommandsApproved(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved("/another/project", shellCmds))
 
 	// Change shell commands (add new)
 	shellCmds["BUILD_TIME"] = "date +%s"
 	require.True(t, a.RequiresShellApproval(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved(dir, shellCmds))
 
 	// Approve new set
 	require.NoError(t, a.ApproveShellCommands(dir, shellCmds))
@@ -555,4 +559,22 @@ func unusableDir(t *testing.T) string {
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	return filepath.Join(file, "dir")
+}
+
+func TestAuth_RecordSeen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	a, err := New(path)
+	require.NoError(t, err)
+	project := t.TempDir()
+	seen := map[string]string{"aliases/k": "1234", "env/A": "5678"}
+
+	require.NoError(t, a.RecordSeen(project, "hash", seen), "one that was revoked meanwhile is left alone")
+	assert.Nil(t, a.GetAuth(project))
+
+	require.NoError(t, a.Allow(project))
+	require.NoError(t, a.RecordSeen(project, "hash", seen))
+	reloaded, err := New(path)
+	require.NoError(t, err)
+	assert.Equal(t, "hash", reloaded.GetAuth(project).SeenFile)
+	assert.Equal(t, seen, reloaded.GetAuth(project).Definitions())
 }

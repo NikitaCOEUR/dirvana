@@ -3,6 +3,7 @@ package completion
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -298,4 +299,20 @@ func TestListPathCandidates_KeepsTypedDirectory(t *testing.T) {
 	assert.Equal(t, want(""), listPathCandidates([]string{"su"}, os.DirEntry.IsDir))
 	assert.Equal(t, want("./"), listPathCandidates([]string{"./su"}, os.DirEntry.IsDir))
 	assert.Equal(t, want(dir+"/"), listPathCandidates([]string{dir + "/"}, os.DirEntry.IsDir))
+}
+
+func TestListPathCandidates_HiddenAndHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".config"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "code"), 0o755))
+
+	assert.Equal(t, []Suggestion{{Value: "~/code/"}}, listPathCandidates([]string{"~/"}, os.DirEntry.IsDir))
+	assert.Equal(t, []Suggestion{{Value: "~/.config/"}}, listPathCandidates([]string{"~/.c"}, os.DirEntry.IsDir))
+}
+
+func TestParseCompletionOutput_LongLine(t *testing.T) {
+	got := parseCompletionOutput([]byte("a\t"+strings.Repeat("x", 1<<17)+"\nb\n"), true)
+	require.Len(t, got, 2)
+	assert.Equal(t, "b", got[1].Value)
 }

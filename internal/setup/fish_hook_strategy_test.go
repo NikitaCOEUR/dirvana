@@ -220,11 +220,12 @@ func TestFishHookStrategy_InsertWithoutInteractiveBlock(t *testing.T) {
 	tests := []struct {
 		name     string
 		existing string
+		before   string // what the file holds in front of the block
 	}{
-		{name: "content without trailing newline", existing: "set -g fish_greeting"},
-		{name: "content with one trailing newline", existing: "set -g fish_greeting\n"},
-		{name: "content with a blank line at the end", existing: "set -g fish_greeting\n\n"},
-		{name: "empty file", existing: ""},
+		{"content without trailing newline", "set -g fish_greeting", "set -g fish_greeting\n\n"},
+		{"content with one trailing newline", "set -g fish_greeting\n", "set -g fish_greeting\n\n"},
+		{"content with a blank line at the end", "set -g fish_greeting\n\n", "set -g fish_greeting\n\n"},
+		{"empty file", "", ""},
 	}
 
 	for _, tt := range tests {
@@ -250,10 +251,8 @@ func TestFishHookStrategy_InsertWithoutInteractiveBlock(t *testing.T) {
 			assert.True(t, strings.HasSuffix(contentStr, "end\n"), "block must be closed: %q", contentStr)
 
 			// Pre-existing content is preserved and never glued to the block
-			if tt.existing != "" {
-				assert.Contains(t, contentStr, "set -g fish_greeting")
-				assert.Contains(t, contentStr, "\n\nif status is-interactive")
-			}
+			before, _, _ := strings.Cut(contentStr, "if status is-interactive")
+			assert.Equal(t, tt.before, before)
 
 			assert.True(t, strategy.IsInstalled())
 		})
@@ -457,4 +456,23 @@ func TestOpensInteractiveBlock(t *testing.T) {
 	} {
 		assert.Equal(t, want, opensInteractiveBlock(line), line)
 	}
+}
+
+// config.fish rarely starts with its interactive block: what comes before it
+// stays before it, and the hook goes inside
+func TestFishHookStrategy_InsertsIntoABlockFurtherDown(t *testing.T) {
+	testHome(t)
+	strategy, err := NewFishHookStrategy()
+	require.NoError(t, err)
+	before := "set -gx EDITOR vim\n\nfunction greet\n    echo hi\nend\nif status is-interactive\n"
+	after := "    starship init fish | source\nend\nset -g last 1\n"
+	require.NoError(t, os.MkdirAll(filepath.Dir(strategy.rcFile), 0o755))
+	require.NoError(t, os.WriteFile(strategy.rcFile, []byte(before+after), 0o644))
+
+	require.NoError(t, strategy.Install())
+
+	content, err := os.ReadFile(strategy.rcFile)
+	require.NoError(t, err)
+	hook := "    # Dirvana\n    test -f " + strategy.hookPath + "; and source " + strategy.hookPath + "\n"
+	assert.Equal(t, before+hook+after, string(content))
 }

@@ -63,7 +63,12 @@ function __dirvana_fish_covers -a cmd
   test $$answer -eq 1
 end
 
-function __dirvana_complete_fish
+# __dirvana_fish_answers asks dirvana to complete the command line. It
+# succeeds with the suggestions, "value<tab>description", in
+# __dirvana_fish_answer, or fails when it has none.
+function __dirvana_fish_answers
+  set -g __dirvana_fish_answer
+
   # Get underlying command name (passed as argument)
   set -l underlying_cmd ""
   if test (count $argv) -gt 0
@@ -74,7 +79,7 @@ function __dirvana_complete_fish
   # dirvana costs a fork plus a run of the underlying tool - around 200ms.
   # Skip it entirely when `complete -w` already has the command covered.
   if test -n "$underlying_cmd"; and __dirvana_fish_covers $underlying_cmd
-    return 0
+    return 1
   end
 
   # Get the current command line (all tokens except current word being completed)
@@ -99,25 +104,29 @@ function __dirvana_complete_fish
   # Call dirvana completion with all words from command line
   set -l bin dirvana
   set -q __dirvana_bin; and set bin $__dirvana_bin
-  set -l suggestions (env DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
+  set -g __dirvana_fish_answer (DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
+  test (count $__dirvana_fish_answer) -gt 0
+end
 
-  # Check if we got any suggestions
-  if test (count $suggestions) -eq 0
-    # Fallback to file completion
-    return 1
+# Registers the completion of aliases that run the given command, "" for none
+function __dirvana_register_completion -a cmd
+  # Fish keeps every rule it is given: one per load would pile up
+  set -l all "$argv"
+  contains -- $all $__dirvana_fish_registered_all; and return 0
+  set -g -a __dirvana_fish_registered_all $all
+  set -l names
+  for name in $argv[2..]
+    contains -- "$name $cmd" $__dirvana_fish_registered; or set -a names $name
   end
-
-  # Parse suggestions (format: value\tdescription)
-  for suggestion in $suggestions
-    # Split by tab to separate value and description
-    set -l parts (string split \t $suggestion)
-
-    if test (count $parts) -eq 2
-      # Has description
-      echo $parts[1]\t$parts[2]
-    else
-      # No description
-      echo $suggestion
-    end
+  set -q names[1]; or return 0
+  set -g -a __dirvana_fish_registered $names" $cmd"
+  # Wrapping gives an alias all that fish knows about its command. A command
+  # wrapped in an alias of its own name has that already.
+  if test -n "$cmd"
+    set -l others (string match -v -- $cmd $names)
+    set -q others[1]; and complete -c$others -w $cmd
   end
+  # The condition asks dirvana, once: with an answer, it is offered and file
+  # names are not; without one, fish goes on as for any command.
+  complete -c$names -f -n "__dirvana_fish_answers $cmd" -a '$__dirvana_fish_answer'
 end

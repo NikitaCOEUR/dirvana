@@ -26,37 +26,21 @@ func (e *EnvCompleter) Supports(ctx context.Context, tool string, _ []string) bo
 		"COMP_POINT=0",
 	)
 	output, err := execWithTimeoutAndEnv(ctx, env, tool)
-
-	// If command failed or returned nothing, doesn't support
-	if err != nil || len(output) == 0 {
+	if err != nil {
 		return false
 	}
 
-	// Check if output looks like suggestions (list of simple words).
+	// Every line must look like a suggestion, a simple word or path.
 	// Deliberately strict: tools that ignore COMP_LINE print their usage/help text, so a single help-like line
 	// must disqualify the tool entirely.
-	lines := strings.Split(string(output), "\n")
-	validLines := 0
-	invalidLines := 0
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		// Valid suggestion: should be a simple word/path (can have spaces in paths)
-		// Invalid: sentences with many words, punctuation like "Usage:", "Error:", etc.
-		words := strings.Fields(line)
+	suggestions := parseCompletionOutput(output, false)
+	for _, s := range suggestions {
 		// Help text usually has 3+ words or contains colons/special markers
-		if len(words) >= 3 || strings.Contains(line, ":") || strings.Contains(line, "Usage") {
-			invalidLines++
-		} else if len(words) > 0 {
-			validLines++
+		if len(strings.Fields(s.Value)) >= 3 || strings.Contains(s.Value, ":") || strings.Contains(s.Value, "Usage") {
+			return false
 		}
 	}
-
-	// Must have more valid lines than invalid ones
-	// This filters out help text while allowing real suggestions
-	return validLines > 0 && invalidLines == 0
+	return len(suggestions) > 0
 }
 
 // probeMarker is the variable a program speaking this protocol reads

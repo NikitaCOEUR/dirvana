@@ -211,24 +211,12 @@ func TestCollectAll_WithCache(t *testing.T) {
 	err = authMgr.Allow(tmpDir)
 	require.NoError(t, err)
 
-	// Create cache file with multiple entries
-	cacheContent := map[string]any{
-		tmpDir: map[string]any{
-			"path":      tmpDir,
-			"timestamp": "2024-01-01T00:00:00Z",
-			"hash":      "test",
-			"version":   "1.0.0",
-		},
-		"/other/path": map[string]any{
-			"path":      "/other/path",
-			"timestamp": "2024-01-01T00:00:00Z",
-			"hash":      "test",
-			"version":   "1.0.0",
-		},
-	}
-	cacheData, _ := json.Marshal(cacheContent)
-	err = os.WriteFile(cachePath, cacheData, 0o644)
+	// A cache with multiple entries
+	store, err := cache.New(cachePath)
 	require.NoError(t, err)
+	for _, dir := range []string{tmpDir, "/other/path"} {
+		require.NoError(t, store.Set(&cache.Entry{Path: dir, Version: "1.0.0"}))
+	}
 
 	// Change to temporary directory
 	originalDir, _ := os.Getwd()

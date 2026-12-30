@@ -67,7 +67,7 @@ func (l *Logger) Info() *Entry {
 
 // Str adds a string field
 func (e *Entry) Str(key, value string) *Entry {
-	e.entry = e.entry.WithField(key, value)
+	e.entry = e.entry.WithField(key, tui.EscapeLines(value))
 	return e
 }
 
@@ -80,7 +80,7 @@ func (e *Entry) Int(key string, value int) *Entry {
 // Err adds an error field
 func (e *Entry) Err(err error) *Entry {
 	if err != nil {
-		e.entry = e.entry.WithError(err)
+		e.entry = e.entry.WithField(logrus.ErrorKey, tui.EscapeLines(err.Error()))
 	}
 	return e
 }
@@ -95,5 +95,5 @@ func (e *Entry) Dur(key string, duration time.Duration) *Entry {
 
 // Msg logs the message with accumulated fields
 func (e *Entry) Msg(msg string) {
-	e.entry.Log(e.level, msg)
+	e.entry.Log(e.level, tui.EscapeLines(msg))
 }

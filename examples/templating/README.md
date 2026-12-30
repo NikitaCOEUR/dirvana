@@ -173,9 +173,9 @@ env:
 
 functions:
   at-root: cd "{{.DIRVANA_DIR}}" && "$@"
+```
 
----
-
+```yaml
 # Service: /monorepo/services/api/.dirvana.yml
 env:
   SERVICE_ROOT: "{{.DIRVANA_DIR}}"

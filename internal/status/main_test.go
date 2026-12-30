@@ -5,15 +5,19 @@ import (
 	"testing"
 )
 
-// TestMain clears the variables that move shell and dirvana config out of
-// HOME: the tests that install a hook point HOME at a scratch directory, and
-// would otherwise write into the real configuration of a developer who sets
-// them.
+// TestMain gives the tests a home of their own: the global config, the cache
+// and the authorizations of whoever runs them must not change the results,
+// nor be written to
 func TestMain(m *testing.M) {
-	for _, name := range []string{"ZDOTDIR", "XDG_CONFIG_HOME"} {
-		if err := os.Unsetenv(name); err != nil {
-			panic(err)
-		}
+	home, err := os.MkdirTemp("", "dirvana-home-")
+	if err != nil {
+		panic(err)
 	}
-	os.Exit(m.Run())
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "DIRVANA_ENABLED", "ZDOTDIR"} {
+		_ = os.Unsetenv(name)
+	}
+	_ = os.Setenv("HOME", home)
+	code := m.Run()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
 }

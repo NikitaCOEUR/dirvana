@@ -69,12 +69,12 @@ func TestExport_CleansUpWhatWasDefinedNotWhatTheFileSaysNow(t *testing.T) {
 	// them: the next export, in a subdirectory, removes them
 	env.writeConfig(t, "aliases:\n  xkeep: echo keep\n")
 	out := session.cd(t, sub)
-	assert.Contains(t, out, "unalias xold", "an alias removed from the file must still be removed from the shell")
+	assert.Contains(t, unaliased(out), "xold", "an alias removed from the file must still be removed from the shell")
 	assert.Contains(t, out, "unset AWS_PROFILE")
-	assert.NotContains(t, out, "unalias xkeep")
+	assert.NotContains(t, unaliased(out), "xkeep")
 
 	out = session.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xkeep")
 	assert.NotContains(t, out, "xold")
 	state, err := shell.ParseState(session.state)
 	require.NoError(t, err)
@@ -93,8 +93,8 @@ func TestExport_RemovingAnAliasFromTheFileUnsetsItOnTheNextExport(t *testing.T) 
 	env.writeConfig(t, "aliases:\n  xkeep: echo keep\n")
 
 	out := session.cd(t, project)
-	assert.Contains(t, out, "unalias xold")
-	assert.NotContains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xold")
+	assert.NotContains(t, unaliased(out), "xkeep")
 }
 
 func TestExport_RestoresAVariableTheProjectOverrode(t *testing.T) {
@@ -136,8 +136,7 @@ func TestExport_RestoresTheValueFromBeforeTheFirstProject(t *testing.T) {
 	// Going straight from one project to another that sets it too: the
 	// value to come back to is still the user's, not the first project's
 	out := session.cd(t, second)
-	assert.Contains(t, out, "export EDITOR='emacs'")
-	assert.NotContains(t, out, "export EDITOR='vim'")
+	assert.Greater(t, strings.Index(out, "export EDITOR='emacs'"), strings.Index(out, "export EDITOR='vim'"), "from the user's value, not the first project's")
 	t.Setenv("EDITOR", "emacs")
 
 	out = session.cd(t, third)
@@ -179,10 +178,10 @@ func TestExport_SessionsDoNotDisturbEachOther(t *testing.T) {
 	second.cd(t, sub)
 
 	out := first.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xold", "the first shell still has the alias it was given")
+	assert.Contains(t, unaliased(out), "xold", "the first shell still has the alias it was given")
 
 	out = second.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xkeep")
 	assert.NotContains(t, out, "xold", "the second shell never had that alias")
 }
 
@@ -205,7 +204,7 @@ func TestExport_SessionWithoutStateStillCleansUpThePreviousDirectory(t *testing.
 	// Unset rather than kept: left in place, the project's value would be
 	// taken for the user's own on the way back in
 	out := session.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xa")
+	assert.Contains(t, unaliased(out), "xa")
 	assert.Contains(t, out, "unset XV")
 }
 
@@ -226,6 +225,33 @@ func TestExport_SessionGivenNothingKeepsTheUsersDefinitions(t *testing.T) {
 	env.allow(t)
 
 	out := session.cd(t, env.Root)
-	assert.NotContains(t, out, "unalias k")
+	assert.NotContains(t, unaliased(out), "k")
 	assert.NotContains(t, out, "AWS_PROFILE")
+}
+
+// unaliased returns the names of the aliases that code removes
+func unaliased(code string) []string {
+	var names []string
+	for line := range strings.Lines(code) {
+		if rest, ok := strings.CutPrefix(line, "unalias "); ok {
+			list, _, _ := strings.Cut(rest, " 2>")
+			names = append(names, strings.Fields(list)...)
+		}
+	}
+	return names
+}
+
+// The entries put in front of PATH go when leaving, and what the user added
+// since stays: left behind, the project's programs would run everywhere
+func TestExport_LeavingTakesListEntriesBack(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "env: {LIST: {prepend: [bin]}}\n")
+	env.allow(t)
+	session := newShellSession(t, env)
+
+	t.Setenv("LIST", "/user")
+	assert.Contains(t, session.cd(t, env.Dir), "export LIST='"+env.Dir+"/bin:/user'\n")
+
+	t.Setenv("LIST", "/venv:"+env.Dir+"/bin:/user")
+	assert.Contains(t, session.cd(t, env.Root), "export LIST='/venv:/user'\n")
 }

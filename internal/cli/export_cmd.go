@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
@@ -156,7 +157,7 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 	// Loaded as for a full load, from the environment before dirvana, which
 	// a full load must then find as the session has it
 	_, undoLists := state.TakeBackLists(targetShell)
-	next, reset, undo := state.ResetSelfReferences()
+	next, reset, undo := state.ResetEnv()
 	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
 	undo()
 	undoLists()
@@ -173,14 +174,69 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 		return "", false
 	}
 
+	maps.DeleteFunc(shellEnv, func(name, _ string) bool {
+		return shell.RefusesVariable(targetShell, name) || shell.NeedsNumber(targetShell, name)
+	})
+
 	// Templates have their value already: only the commands start over
 	again := slices.Sorted(maps.Keys(shellEnv))
 	if len(reset) > 0 {
-		next, reset, _ = state.ResetSelfReferences(again...)
+		next, reset, _ = state.ResetEnv(again...)
 	}
 	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv()).WithShPrefixes(cfg.ShPrefixes())
-	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
+	return shell.GenerateEnvReset(next, reset, targetShell) +
 		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
+}
+
+// leaveOutRefused removes, and tells, the variables the shell keeps for itself
+// and those it would work out rather than take
+func leaveOutRefused(targetShell string, static, sh map[string]string, lists map[string][]string) {
+	leaveOut := func(names []string, refused func(name string) bool, drop func(name string)) {
+		slices.Sort(names)
+		for _, name := range names {
+			switch {
+			case shell.RefusesVariable(targetShell, name):
+				notifyUser("dirvana: variable " + tui.Escape(name) + " left out: the shell keeps it for itself\n")
+			case refused(name):
+				notifyUser("dirvana: variable " + tui.Escape(name) + " left out: the shell only takes a plain number there\n")
+			default:
+				continue
+			}
+			drop(name)
+		}
+	}
+	number := func(name string) bool { return shell.NeedsNumber(targetShell, name) }
+	leaveOut(mapKeys(static), func(name string) bool { return shell.RefusesValue(targetShell, name, static[name]) },
+		func(name string) { delete(static, name) })
+	leaveOut(mapKeys(sh), number, func(name string) { delete(sh, name) })
+	leaveOut(mapKeys(lists), number, func(name string) { delete(lists, name) })
+}
+
+// leaveOutLong removes, and tells, what would keep every program from starting
+func leaveOutLong(env map[string]string, lists map[string][]string) {
+	total := 0
+	tooMuch := func(length int) bool {
+		if length > shell.MaxValue || total+length > shell.MaxTotal {
+			return true
+		}
+		total += length
+		return false
+	}
+	tell := func(name string) {
+		notifyUser("dirvana: variable " + tui.Escape(name) + " left out: no program starts with values that long\n")
+	}
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if tooMuch(len(env[name])) {
+			tell(name)
+			delete(env, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(lists)) {
+		if tooMuch(len(strings.Join(lists[name], ":"))) {
+			tell(name)
+			delete(lists, name)
+		}
+	}
 }
 
 // Export generates and outputs shell code for the current directory
@@ -207,9 +263,6 @@ func Export(params ExportParams) error {
 	if err != nil {
 		return err
 	}
-	if err := comps.cache.Discarded(); err != nil {
-		log.Debug().Err(err).Msg("Starting over with an empty cache")
-	}
 	timer.Mark("init")
 
 	// Detect current shell early (for cleanup and shell-specific code generation)
@@ -224,6 +277,7 @@ func Export(params ExportParams) error {
 	if !prevState.Recorded() && params.PrevDir != "" {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
+	prevState = prevState.Usable(targetShell)
 
 	place := locate(currentDir, comps, log)
 
@@ -239,9 +293,9 @@ func Export(params ExportParams) error {
 	}
 
 	// Before any config is loaded: templates read the environment
-	prevState, reset, _ := prevState.ResetSelfReferences()
+	prevState, reset, _ := prevState.ResetEnv()
 	takenBack, _ := prevState.TakeBackLists(targetShell)
-	takenBack += shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
+	takenBack += shell.GenerateEnvReset(prevState, reset, targetShell)
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")
@@ -252,7 +306,7 @@ func Export(params ExportParams) error {
 		if err != nil {
 			// The hook discards stderr: a log line alone would leave the
 			// user with aliases gone and no idea why
-			notifyUser("dirvana: " + err.Error() + "\n")
+			notifyUser("dirvana: " + tui.EscapeLines(err.Error()) + "\n")
 			log.Debug().Err(err).Msg("Failed to load config hierarchy")
 		}
 	}
@@ -275,10 +329,15 @@ func Export(params ExportParams) error {
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
+	lists := mergedConfig.Lists()
+	leaveOutLong(staticEnv, lists)
+
 	if !approveShellEnv(core.ShellApprovalDir(activeChain), shellEnv, comps) {
 		shellEnv = nil
 		place.loaded = shell.Loaded{} // for the next cd to ask again
 	}
+	// Once approved: what is asked for is all that the config has
+	leaveOutRefused(targetShell, staticEnv, shellEnv, lists)
 
 	// Configure shell generator
 	if targetShell != "" {
@@ -290,7 +349,12 @@ func Export(params ExportParams) error {
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
-	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(mergedConfig.Lists())
+	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(lists)
+	if len(nextState.Value()) > shell.MaxValue {
+		notifyUser("dirvana: nothing loaded: the configuration has too many names for the shell to remember\n")
+		fmt.Print(shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		return nil
+	}
 	shellCode := shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
 		shell.GenerateLists(prevState, nextState.Lists, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())

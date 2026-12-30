@@ -10,6 +10,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -84,12 +85,16 @@ func ColorEnabledFor(f *os.File) bool {
 // Escape makes the control characters of s visible (\n, \x1b...). Text that
 // comes from a config file goes through it before reaching the terminal, where
 // an escape sequence could erase or rewrite what the user is being shown - the
-// command they are asked to approve, for one. Bidirectional controls, which
-// reorder what is displayed, are treated alike.
+// command they are asked to approve, for one. Characters that are invisible or
+// reorder what is displayed are treated alike.
 func Escape(s string) string {
 	hidden := func(r rune) bool {
-		return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
+			// Spaces that are not the one shells read as such, and letters
+			// without a drawing
+			(r != ' ' && unicode.Is(unicode.Zs, r)) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r)
 	}
+	s = shortenBlanks(s)
 	if !strings.ContainsFunc(s, hidden) {
 		return s
 	}
@@ -102,6 +107,43 @@ func Escape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// maxBlanks is the longest run of spaces shown as it is
+const maxBlanks = 60
+
+// shortenBlanks counts long runs of spaces instead of showing them: with
+// enough of them, what comes before or after is out of the screen
+func shortenBlanks(s string) string {
+	if !strings.Contains(s, strings.Repeat(" ", maxBlanks+1)) {
+		return s
+	}
+	var b strings.Builder
+	for len(s) > 0 {
+		run := len(s) - len(strings.TrimLeft(s, " "))
+		if run > maxBlanks {
+			fmt.Fprintf(&b, " [%d spaces] ", run)
+		} else {
+			b.WriteString(s[:run])
+		}
+		s = s[run:]
+		end := strings.IndexByte(s, ' ')
+		if end < 0 {
+			end = len(s)
+		}
+		b.WriteString(s[:end])
+		s = s[end:]
+	}
+	return b.String()
+}
+
+// EscapeLines is Escape for a message of several lines
+func EscapeLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = Escape(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Width returns how many terminal cells a string occupies, escape sequences

@@ -36,9 +36,11 @@ func TestValidate_InvalidConfig(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o644))
 
-	err := Validate(configPath)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "validation failed")
+	out := captureStdout(t, func() {
+		assert.ErrorContains(t, Validate(configPath), "validation failed")
+	})
+	assert.Equal(t, "Validating: "+configPath+"\n\n❌ Configuration has errors:\n"+
+		"1. [aliases/empty] Alias command is empty\n\nFound 1 error(s)\n", out)
 }
 
 func TestValidate_AutoDetect(t *testing.T) {

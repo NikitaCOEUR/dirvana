@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -135,7 +136,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	output = session.cd(t, dirB)
 
 	// Should cleanup cmd_c and keep cmd_a
-	if strings.Contains(output, "unalias cmd_c") {
+	if slices.Contains(unaliased(output), "cmd_c") {
 		t.Logf("✓ Correctly cleaning up cmd_c when leaving C")
 	} else {
 		t.Errorf("Should cleanup cmd_c when going from C to B, got:\n%s", output)
@@ -155,7 +156,7 @@ func TestExport_HierarchyWithUnauthorizedMiddle(t *testing.T) {
 	output = session.cd(t, tmpDir)
 
 	// Should cleanup cmd_a
-	if strings.Contains(output, "unalias cmd_a") {
+	if slices.Contains(unaliased(output), "cmd_a") {
 		t.Logf("✓ Correctly cleaning up cmd_a when leaving A hierarchy")
 	} else {
 		t.Errorf("Should cleanup cmd_a when leaving A hierarchy, got:\n%s", output)
@@ -265,7 +266,7 @@ aliases:
 	output = session.cd(t, dirG)
 
 	// Should cleanup A, B, C
-	if !strings.Contains(output, "unalias cmd_a") || !strings.Contains(output, "unalias cmd_b") || !strings.Contains(output, "unalias cmd_c") {
+	if !slices.Contains(unaliased(output), "cmd_a") || !slices.Contains(unaliased(output), "cmd_b") || !slices.Contains(unaliased(output), "cmd_c") {
 		t.Errorf("Should cleanup cmd_a, cmd_b, cmd_c when entering G with local_only, got:\n%s", output)
 	}
 
