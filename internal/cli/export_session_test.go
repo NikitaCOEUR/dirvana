@@ -69,12 +69,12 @@ func TestExport_CleansUpWhatWasDefinedNotWhatTheFileSaysNow(t *testing.T) {
 	// them: the next export, in a subdirectory, removes them
 	env.writeConfig(t, "aliases:\n  xkeep: echo keep\n")
 	out := session.cd(t, sub)
-	assert.Contains(t, out, "unalias xold", "an alias removed from the file must still be removed from the shell")
+	assert.Contains(t, unaliased(out), "xold", "an alias removed from the file must still be removed from the shell")
 	assert.Contains(t, out, "unset AWS_PROFILE")
-	assert.NotContains(t, out, "unalias xkeep")
+	assert.NotContains(t, unaliased(out), "xkeep")
 
 	out = session.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xkeep")
 	assert.NotContains(t, out, "xold")
 	state, err := shell.ParseState(session.state)
 	require.NoError(t, err)
@@ -93,8 +93,8 @@ func TestExport_RemovingAnAliasFromTheFileUnsetsItOnTheNextExport(t *testing.T) 
 	env.writeConfig(t, "aliases:\n  xkeep: echo keep\n")
 
 	out := session.cd(t, project)
-	assert.Contains(t, out, "unalias xold")
-	assert.NotContains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xold")
+	assert.NotContains(t, unaliased(out), "xkeep")
 }
 
 func TestExport_RestoresAVariableTheProjectOverrode(t *testing.T) {
@@ -178,10 +178,10 @@ func TestExport_SessionsDoNotDisturbEachOther(t *testing.T) {
 	second.cd(t, sub)
 
 	out := first.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xold", "the first shell still has the alias it was given")
+	assert.Contains(t, unaliased(out), "xold", "the first shell still has the alias it was given")
 
 	out = second.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xkeep")
+	assert.Contains(t, unaliased(out), "xkeep")
 	assert.NotContains(t, out, "xold", "the second shell never had that alias")
 }
 
@@ -204,7 +204,7 @@ func TestExport_SessionWithoutStateStillCleansUpThePreviousDirectory(t *testing.
 	// Unset rather than kept: left in place, the project's value would be
 	// taken for the user's own on the way back in
 	out := session.cd(t, env.Root)
-	assert.Contains(t, out, "unalias xa")
+	assert.Contains(t, unaliased(out), "xa")
 	assert.Contains(t, out, "unset XV")
 }
 
@@ -225,6 +225,18 @@ func TestExport_SessionGivenNothingKeepsTheUsersDefinitions(t *testing.T) {
 	env.allow(t)
 
 	out := session.cd(t, env.Root)
-	assert.NotContains(t, out, "unalias k")
+	assert.NotContains(t, unaliased(out), "k")
 	assert.NotContains(t, out, "AWS_PROFILE")
+}
+
+// unaliased returns the names of the aliases that code removes
+func unaliased(code string) []string {
+	var names []string
+	for line := range strings.Lines(code) {
+		if rest, ok := strings.CutPrefix(line, "unalias "); ok {
+			list, _, _ := strings.Cut(rest, " 2>")
+			names = append(names, strings.Fields(list)...)
+		}
+	}
+	return names
 }

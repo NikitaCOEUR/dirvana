@@ -53,7 +53,8 @@ func TestExport_Authorized(t *testing.T) {
 
 	assert.Contains(t, out, "ll")
 	// The wrappers call back the binary that generated them
-	assert.Contains(t, out, shell.BinaryPath()+" exec ll")
+	assert.Contains(t, out, shell.BinaryPath()+" exec ")
+	assert.Contains(t, out, "function ll {")
 }
 
 func TestExport_SecondCallServesTheSameCode(t *testing.T) {
@@ -91,7 +92,7 @@ func TestExport_CleansUpTheDirectoryBeingLeft(t *testing.T) {
 	out := session.cd(t, child)
 
 	assert.Contains(t, out, "cleanup")
-	assert.Contains(t, out, "unalias parentalias")
+	assert.Contains(t, unaliased(out), "parentalias")
 	assert.Contains(t, out, "childalias")
 }
 
@@ -131,8 +132,7 @@ func TestExport_WithFunctions(t *testing.T) {
 	})
 
 	// Function bodies never reach the user's shell
-	assert.Contains(t, out, "exec greet")
-	assert.Contains(t, out, "exec mkcd")
+	assert.Contains(t, out, "function greet mkcd {")
 	assert.NotContains(t, out, "Hello")
 	assert.NotContains(t, out, "mkdir")
 }
@@ -182,7 +182,7 @@ func TestExport_InvalidConfigStillEmitsCleanup(t *testing.T) {
 
 	out := session.cd(t, env.Dir)
 
-	assert.Contains(t, out, "unalias prevalias")
+	assert.Contains(t, unaliased(out), "prevalias")
 	assert.NotContains(t, out, "alias ll")
 }
 

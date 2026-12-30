@@ -126,7 +126,7 @@ func TestBash_ColonInCurrentWordIsNotInsertedTwice(t *testing.T) {
 func TestZsh_RegisterWithoutCompinit(t *testing.T) {
 	zsh := requireShell(t, "zsh")
 
-	script := "setopt no_unset; source zsh_function.tmpl; __dirvana_register_completion k kubectl; print done"
+	script := "setopt no_unset; source zsh_function.tmpl; __dirvana_register_completion kubectl k; print done"
 	out, err := exec.CommandContext(t.Context(), zsh, "-f", "-c", script).CombinedOutput()
 	require.NoError(t, err)
 	assert.Equal(t, "done\n", string(out))

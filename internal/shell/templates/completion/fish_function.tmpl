@@ -107,3 +107,26 @@ function __dirvana_fish_answers
   set -g __dirvana_fish_answer (env DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
   test (count $__dirvana_fish_answer) -gt 0
 end
+
+# Registers the completion of aliases that run the given command, "" for none
+function __dirvana_register_completion -a cmd
+  # Fish keeps every rule it is given: one per load would pile up
+  set -l all "$argv"
+  contains -- $all $__dirvana_fish_registered_all; and return 0
+  set -g -a __dirvana_fish_registered_all $all
+  set -l names
+  for name in $argv[2..]
+    contains -- "$name $cmd" $__dirvana_fish_registered; or set -a names $name
+  end
+  set -q names[1]; or return 0
+  set -g -a __dirvana_fish_registered $names" $cmd"
+  # Wrapping gives an alias all that fish knows about its command. A command
+  # wrapped in an alias of its own name has that already.
+  if test -n "$cmd"
+    set -l others (string match -v -- $cmd $names)
+    set -q others[1]; and complete -c$others -w $cmd
+  end
+  # The condition asks dirvana, once: with an answer, it is offered and file
+  # names are not; without one, fish goes on as for any command.
+  complete -c$names -f -n "__dirvana_fish_answers $cmd" -a '$__dirvana_fish_answer'
+end

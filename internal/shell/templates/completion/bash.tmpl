@@ -138,17 +138,14 @@ __dirvana_format_descriptions() {
   done
 }
 
+# Registers the completion of aliases. The command they run, given first, is not
+# used: native completion wrapping (complete -p / sed) is unreliable with bash
+# aliases, because completion functions run the command name in subshells where
+# aliases don't expand. Zsh and fish handle this natively.
 __dirvana_register_completion() {
-    # Guarded for the same reason as zsh: this is evaluated in the user's
-    # shell, which may run under `set -u`
-    local alias_name="${1:-}"
-    # For bash, always use dirvana's completion function.
-    # Native completion wrapping (complete -p / sed) is unreliable with bash aliases
-    # because completion functions run the command name in subshells where aliases
-    # don't expand. Zsh uses compdef alias=cmd and fish uses complete -w which
-    # handle this natively, but bash has no equivalent mechanism.
+    shift
     # nosort keeps the tool's own order; bash before 4.4 (macOS ships 3.2)
     # rejects the option and would register nothing at all
-    complete -o nosort -F __dirvana_complete "$alias_name" 2>/dev/null ||
-      complete -F __dirvana_complete "$alias_name" 2>/dev/null || true
+    complete -o nosort -F __dirvana_complete "$@" 2>/dev/null ||
+      complete -F __dirvana_complete "$@" 2>/dev/null || true
 }

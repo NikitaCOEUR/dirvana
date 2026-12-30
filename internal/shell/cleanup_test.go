@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"os"
 	"testing"
 
@@ -20,18 +21,14 @@ func TestGenerateCleanupCode(t *testing.T) {
 	t.Run("bash", func(t *testing.T) {
 		code := GenerateCleanupCode(prev, State{}, Bash)
 
-		// Zsh defines its aliases as functions: the line removes both forms
-		assert.Contains(t, code, "{ unalias ll || unset -f ll; } 2>/dev/null || true")
-		assert.Contains(t, code, "unalias gs")
-		assert.Contains(t, code, "unalias gd")
+		assert.Contains(t, code, "unalias ll gs gd 2>/dev/null || true")
 
 		// Completions are left in place: once the alias is gone, nothing
 		// reaches them
 		assert.NotContains(t, code, "complete -r")
 		assert.NotContains(t, code, "compdef -d")
 
-		assert.Contains(t, code, "unset -f mkcd 2>/dev/null || true")
-		assert.Contains(t, code, "unset -f greet")
+		assert.Contains(t, code, "unset -f mkcd greet 2>/dev/null || true")
 
 		assert.Contains(t, code, "unset PROJECT_NAME")
 		assert.Contains(t, code, "export EDITOR='vim'")
@@ -43,8 +40,7 @@ func TestGenerateCleanupCode(t *testing.T) {
 	t.Run("fish", func(t *testing.T) {
 		code := GenerateCleanupCode(prev, State{}, Fish)
 
-		assert.Contains(t, code, "functions -e ll 2>/dev/null; or true")
-		assert.Contains(t, code, "functions -e gd")
+		assert.Contains(t, code, "functions -e ll gs gd 2>/dev/null; or true")
 		assert.NotContains(t, code, "unalias")
 		assert.Contains(t, code, "functions -e mkcd")
 		assert.NotContains(t, code, "unset -f")
@@ -139,4 +135,19 @@ func TestNextState_RecordsWhereEachVariableCameFrom(t *testing.T) {
 		"DV_TEST_KEPT":  ptr("before dirvana"),
 		"DV_TEST_UNSET": nil,
 	}, next.Env)
+}
+
+func TestState_LongIsCompressed(t *testing.T) {
+	var state State
+	for i := range 5000 {
+		state.Aliases = append(state.Aliases, fmt.Sprintf("alias-number-%d", i))
+	}
+	value := state.Value()
+	assert.Less(t, len(value), MaxValue)
+	got, err := ParseState(value)
+	require.NoError(t, err)
+	assert.Equal(t, state.Aliases, got.Aliases)
+
+	_, err = ParseState(value[:len(value)/2])
+	assert.Error(t, err)
 }

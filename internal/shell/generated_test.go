@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -255,4 +256,17 @@ func TestGenerated_ZshGlobSubst(t *testing.T) {
 	stdout, stderr := runGenerated(t, Zsh, "", "setopt glob_subst\n"+code, `print -r -- "$V"`)
 	assert.Empty(t, stderr)
 	assert.Equal(t, "=nosuch \"q\" *\n", stdout)
+}
+
+func TestZsh_WrappersKnowTheirNameWhateverTheOptions(t *testing.T) {
+	code := strings.Join(NewGenerator().WithShell(Zsh).Wrappers([]string{"one", "two"}), "\n")
+	for _, options := range []string{"", "setopt ksh_arrays", "setopt no_function_argzero", "setopt no_multi_func_def", "IFS=o"} {
+		script := options + "\ndirvana() { print -r -- \"$@\"; }\n" + code + "\ntwo x\nouter() { one y; }; outer"
+		out, err := exec.Command("zsh", "-f", "-c", script).CombinedOutput()
+		if errors.Is(err, exec.ErrNotFound) {
+			t.Skip("zsh is not installed")
+		}
+		require.NoError(t, err, string(out))
+		assert.Equal(t, "exec two x\nexec one y\n", string(out), options)
+	}
 }

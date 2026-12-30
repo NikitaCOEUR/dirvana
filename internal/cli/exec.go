@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -84,15 +85,15 @@ var execve = syscall.Exec
 // config its body uses, since the shell running it has none of the user's.
 func functionScript(name, body string, dctx *core.Context) string {
 	gen := shell.NewGenerator().WithShell(shell.Detect("auto")).WithBinary(shell.BinaryPath())
-	var script strings.Builder
+	var others []string
 	for _, other := range slices.Sorted(maps.Keys(dctx.CommandMap())) {
 		// "if test -f x" means the test of the shell, whatever the config
 		// calls so for the user to type
 		if other != name && !shell.IsBuiltin(other) && strings.Contains(body, other) {
-			script.WriteString(gen.Wrapper(other) + "\n")
+			others = append(others, other)
 		}
 	}
-	return script.String() + gen.CallFunction(name, body)
+	return strings.Join(append(gen.Wrappers(others), gen.CallFunction(name, body)), "\n")
 }
 
 // depthVar counts how many definitions of a config are running inside one
@@ -211,5 +212,8 @@ func executeCommand(params ExecParams, command string, isFunction bool, log *log
 	err = execve(execPath, argv, os.Environ())
 
 	// If we reach here, syscall.Exec failed (extremely rare)
+	if errors.Is(err, syscall.E2BIG) {
+		return errors.New("failed to execute command: it is too long with its arguments, move it to a script")
+	}
 	return fmt.Errorf("failed to execute command: %w", err)
 }

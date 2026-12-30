@@ -1,9 +1,12 @@
 package shell
 
 import (
+	"bytes"
+	"compress/flate"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -22,6 +25,18 @@ const StateVar = "DIRVANA_STATE"
 // gave to one defined from its own value. Only the shell knows that value
 // when it comes from a command, hence a variable rather than the state.
 const givenPrefix = "DIRVANA_GIVEN_"
+
+// MaxValue is the length above which a variable must not be exported: Linux
+// refuses to start any program with one of 128 KiB, name included, and the
+// shell can then do nothing, not even leave the project.
+const MaxValue = 120_000
+
+// A state of more than compressFrom bytes is compressed, after a mark that
+// base64 cannot start with
+const (
+	compressFrom   = 4096
+	compressedMark = "~"
+)
 
 // State is what dirvana defined in a shell session. Env maps each variable
 // to the value it had before dirvana first set it, nil when it had none.
@@ -51,7 +66,11 @@ func ParseState(value string) (State, error) {
 	if value == "" {
 		return state, nil
 	}
-	data, err := base64.RawURLEncoding.DecodeString(value)
+	encoded, compressed := strings.CutPrefix(value, compressedMark)
+	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err == nil && compressed {
+		data, err = io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(data)), 1<<26))
+	}
 	if err != nil {
 		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
 	}
@@ -218,8 +237,9 @@ func setEnv(name string, value *string) {
 	}
 }
 
-// GenerateEnvReset generates the code doing in the session what ResetEnv, which returned these, did here, and dropping the
-// recorded values. It goes before the code defining the variables again.
+// GenerateEnvReset generates the code doing in the session what ResetEnv,
+// which returned these, did here, and dropping the recorded values. It goes
+// before the code defining the variables again.
 func GenerateEnvReset(next State, reset []string, shell string) string {
 	var out strings.Builder
 	for _, name := range reset {
@@ -240,6 +260,14 @@ func GenerateEnvReset(next State, reset []string, shell string) string {
 func (s State) Value() string {
 	// Marshalling strings, slices and maps cannot fail
 	data, _ := json.Marshal(s)
+	if len(data) > compressFrom {
+		var out bytes.Buffer
+		// Neither can fail: the level is valid, and a buffer takes everything
+		w, _ := flate.NewWriter(&out, flate.BestSpeed)
+		_, _ = w.Write(data)
+		_ = w.Close()
+		return compressedMark + base64.RawURLEncoding.EncodeToString(out.Bytes())
+	}
 	return base64.RawURLEncoding.EncodeToString(data)
 }
 
@@ -283,49 +311,41 @@ func GenerateCleanupCode(prev, next State, shell string) string {
 
 // missing returns the names of prev that are not in next
 func missing(prev, next []string) []string {
+	kept := make(map[string]bool, len(next))
+	for _, name := range next {
+		kept[name] = true
+	}
 	var out []string
 	for _, name := range prev {
-		if !slices.Contains(next, name) {
+		if !kept[name] {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-// generateAliasCleanup generates shell commands to remove aliases
-// Completions (complete -r / compdef -d) are left in place: once the alias
-// is gone, its completion is no longer reached through it. This is not about
-// cost - complete -r takes about 10µs in bash - and compdef only exists once
-// compinit has run, so removing them would need guarding as well.
+// generateAliasCleanup generates the command removing aliases: real ones in
+// bash, functions elsewhere (see Generate). A bash function the user has under
+// the same name stays. Completions are left in place: once the alias is gone,
+// its completion is no longer reached through it.
 func generateAliasCleanup(aliases []string, shell string) []string {
-	var lines []string
-	for _, alias := range aliases {
-		if shell == Fish {
-			// Fish uses 'functions -e' to remove functions/aliases
-			lines = append(lines, "functions -e "+alias+" 2>/dev/null; or true")
-		} else {
-			// Bash defines real aliases, but zsh wraps them as shell
-			// functions so completion can attach: remove whichever form
-			// exists, without tripping `set -e` shells
-			lines = append(lines, "{ unalias "+alias+" || unset -f "+alias+"; } 2>/dev/null || true")
-		}
+	if len(aliases) == 0 || shell == Fish || shell == Zsh {
+		return generateFunctionCleanup(aliases, shell)
 	}
-	return lines
+	return []string{unalias(aliases...)}
 }
 
-// generateFunctionCleanup generates shell commands to unset functions
+// generateFunctionCleanup generates the command removing functions, without
+// tripping set -e when one is gone already
 func generateFunctionCleanup(functions []string, shell string) []string {
-	var lines []string
-	for _, fn := range functions {
-		if shell == Fish {
-			// Fish uses 'functions -e' to remove functions
-			lines = append(lines, "functions -e "+fn+" 2>/dev/null; or true")
-		} else {
-			// Bash/Zsh use 'unset -f'
-			lines = append(lines, "unset -f "+fn+" 2>/dev/null || true")
-		}
+	if len(functions) == 0 {
+		return nil
 	}
-	return lines
+	names := strings.Join(functions, " ")
+	if shell == Fish {
+		return []string{"functions -e " + names + " 2>/dev/null; or true"}
+	}
+	return []string{"unset -f " + names + " 2>/dev/null || true"}
 }
 
 // generateEnvRestore gives each variable of prev that next no longer sets

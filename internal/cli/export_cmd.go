@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
@@ -183,6 +184,25 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
 
+// leaveOutLong removes, and tells, what would keep every program from starting
+func leaveOutLong(env map[string]string, lists map[string][]string) {
+	tell := func(name string) {
+		notifyUser("dirvana: variable " + tui.Escape(name) + " left out: no program starts with a value that long\n")
+	}
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if len(env[name]) > shell.MaxValue {
+			tell(name)
+			delete(env, name)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(lists)) {
+		if len(strings.Join(lists[name], ":")) > shell.MaxValue {
+			tell(name)
+			delete(lists, name)
+		}
+	}
+}
+
 // Export generates and outputs shell code for the current directory
 func Export(params ExportParams) error {
 	// Check if Dirvana is disabled via environment variable
@@ -206,9 +226,6 @@ func Export(params ExportParams) error {
 	comps, err := initializeComponents(params.CachePath, params.AuthPath)
 	if err != nil {
 		return err
-	}
-	if err := comps.cache.Discarded(); err != nil {
-		log.Debug().Err(err).Msg("Starting over with an empty cache")
 	}
 	timer.Mark("init")
 
@@ -275,6 +292,9 @@ func Export(params ExportParams) error {
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
+	lists := mergedConfig.Lists()
+	leaveOutLong(staticEnv, lists)
+
 	if !approveShellEnv(core.ShellApprovalDir(activeChain), shellEnv, comps) {
 		shellEnv = nil
 		place.loaded = shell.Loaded{} // for the next cd to ask again
@@ -290,7 +310,12 @@ func Export(params ExportParams) error {
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
-	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(mergedConfig.Lists())
+	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(lists)
+	if len(nextState.Value()) > shell.MaxValue {
+		notifyUser("dirvana: nothing loaded: the configuration has too many names for the shell to remember\n")
+		fmt.Print(shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		return nil
+	}
 	shellCode := shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
 		shell.GenerateLists(prevState, nextState.Lists, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())

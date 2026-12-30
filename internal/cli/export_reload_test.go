@@ -61,7 +61,7 @@ func TestExport_WithinTheSameConfiguration(t *testing.T) {
 		assert.Contains(t, exportFrom(t, env, sub, sub), "alias hi=", "a cd to the same place reloads")
 		assert.Contains(t, exportFrom(t, env, "", env.Dir), "alias hi=", "so does a manual export")
 		left := exportFrom(t, env, env.Dir, env.Root)
-		assert.Contains(t, left, "unalias hi")
+		assert.Contains(t, unaliased(left), "hi")
 		assert.Contains(t, left, "unset "+shell.LoadedVar)
 	})
 
@@ -115,6 +115,6 @@ func TestExport_WithinTheSameConfiguration(t *testing.T) {
 		env.writeConfig(t, "aliases: {other: echo other}\n")
 		code := exportFrom(t, env, env.Dir, sub)
 		assert.Contains(t, code, "alias other=")
-		assert.Contains(t, code, "unalias hi")
+		assert.Contains(t, unaliased(code), "hi")
 	})
 }

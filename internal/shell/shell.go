@@ -109,21 +109,20 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 
 	if useShellFunctions {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper as functions)")
+		parts = append(parts, g.Wrappers(keys)...)
 		for _, key := range keys {
-			// No complete -r here: zsh has no such builtin, so the call only
-			// went through command_not_found_handler, which distributions
-			// hook to a slow package lookup
-			parts = append(parts, g.Wrapper(key))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
 			}
 		}
 	} else {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper)")
-		for _, key := range keys {
+		if len(keys) > 0 {
 			// Clean up any existing completion before defining alias
 			// This prevents completion conflicts when reusing alias names
-			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", key))
+			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", strings.Join(keys, " ")))
+		}
+		for _, key := range keys {
 			parts = append(parts, fmt.Sprintf("alias %s=%s", key, quote(g.Shell, g.binary()+" exec "+key)))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
@@ -141,7 +140,13 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 // whole eval down with it. The name that follows the function keyword is not
 // subject to alias expansion; unalias makes the function the one that runs.
 func aliasProofFunction(name, body string) string {
-	return fmt.Sprintf("unalias %s 2>/dev/null || true\nfunction %s {\n%s\n}", name, name, body)
+	return fmt.Sprintf("%s\nfunction %s {\n%s\n}", unalias(name), name, body)
+}
+
+// unalias removes these bash or zsh aliases, those that exist. All at once:
+// each redirection opens a file.
+func unalias(names ...string) string {
+	return fmt.Sprintf("unalias %s 2>/dev/null || true", strings.Join(names, " "))
 }
 
 // baseCommand returns the command whose native completion an alias can
@@ -204,14 +209,34 @@ func (g *Generator) CallFunction(name, body string) string {
 	return aliasProofFunction(name, body) + "\n" + name + " \"$@\""
 }
 
-// Wrapper returns the code defining name as a function that has dirvana run
-// what the config calls so, in a process of its own: no text of a config is
-// ever code in the user's shell.
-func (g *Generator) Wrapper(name string) string {
-	if g.Shell == Fish {
-		return fmt.Sprintf("function %s; %s exec %s $argv; end", name, g.binary(), name)
+// Wrappers returns the code defining each name as a function that has dirvana
+// run what the config calls so, in a process of its own: no text of a config
+// is ever code in the user's shell. The aliases go first, as in
+// aliasProofFunction.
+func (g *Generator) Wrappers(names []string) []string {
+	if len(names) == 0 {
+		return nil
 	}
-	return aliasProofFunction(name, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), name))
+	var parts []string
+	if g.Shell != Fish {
+		parts = append(parts, unalias(names...))
+	}
+	bin := g.binary()
+	if g.Shell == Zsh {
+		// Zsh takes 0.1 ms to read each function, and more in a long config,
+		// but defines any number of names at once. $0 is not always the name:
+		// see the function_argzero option. The first element is [0] or [1],
+		// see ksh_arrays, but always at :0:1.
+		return append(parts, fmt.Sprintf("function %s { %s exec \"${funcstack[@]:0:1}\" \"$@\"; }", strings.Join(names, " "), bin))
+	}
+	for _, name := range names {
+		if g.Shell == Fish {
+			parts = append(parts, fmt.Sprintf("function %s; %s exec %s $argv; end", name, bin, name))
+		} else {
+			parts = append(parts, fmt.Sprintf("function %s { %s exec %s \"$@\"; }", name, bin, name))
+		}
+	}
+	return parts
 }
 
 // shellEnv returns the code setting variables from the output of commands.
@@ -289,8 +314,9 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		for _, key := range definable(g.Shell, functions) {
-			parts = append(parts, g.Wrapper(key))
+		names := definable(g.Shell, functions)
+		parts = append(parts, g.Wrappers(names)...)
+		for _, key := range names {
 			// Functions have no underlying command
 			aliasCommands[key] = ""
 		}
