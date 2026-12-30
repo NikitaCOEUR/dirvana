@@ -48,22 +48,8 @@ env:
   DB_PORT: "5432"
   DB_NAME: myproject_dev
 
-  # Dynamic values from shell commands (like Taskfile)
-  # Use 'sh' field to execute shell command at load time
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
-  GIT_COMMIT:
-    sh: git rev-parse --short HEAD
-    refresh: cd
-  PROJECT_ROOT:
-    sh: pwd
-    refresh: cd
-  CURRENT_USER:
-    sh: whoami
-  BUILD_TIME:
-    sh: date +%s
-    refresh: cd
+  # Computed values, without running any command
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 
 # Set to true to prevent merging with parent directory configs
 # When true, only this config file will be used

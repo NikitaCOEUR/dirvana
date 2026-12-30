@@ -49,9 +49,7 @@ functions:
 # Environment variables
 env:
   PROJECT_NAME: myproject
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 
 # Flags
 local_only: false      # Don't merge with parent configs
@@ -124,55 +122,57 @@ env:
   TF_LOG: info
 ```
 
-### Dynamic Values
+### Computed Values
+
+[Templates](../advanced/templates) compute a value without running anything:
 
 ```yaml
 env:
-  # Execute shell command
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
-
-  # Same value from every subdirectory of the project
   PROJECT_NAME: "{{ base .DIRVANA_DIR }}"
 
-  CURRENT_USER:
-    sh: whoami
+  # Differs in each directory: computed again on every cd
+  KUBECONFIG: '{{ env "HOME" }}/.kube/{{ .USER_WORKING_DIR | sha256sum | trunc 8 }}'
 
-  GIT_REPOSITORY:
-    sh: git remote get-url origin | sed 's/.*github.com:\(.*\)\.git/\1/'
+  # Extends the variable
+  PATH: '{{ .DIRVANA_DIR }}/bin:{{ env "PATH" }}'
 ```
 
-A command runs once, when the configuration is loaded: on entering the project, whichever of its directories you enter, and again only if the configuration that applies changes. Moving around inside the project does not run it again.
+A variable that extends its own value always starts from the one it had before Dirvana, so it does not grow as you move around the project. What you change yourself, such as by activating a virtualenv, is kept. Deactivate a virtualenv before leaving the project it was activated in: `deactivate` puts back the `PATH` it found there.
 
-Add `refresh: cd` when the value depends on the current directory, or may change while you work: that command alone then runs again on every `cd`.
+### When You Need a Command
+
+Run it where its result is used, in an alias or a function. The value is then always current, nothing runs on `cd`, and a secret does not stay in your session:
 
 ```yaml
-env:
-  # Once per load
-  GO_VERSION:
-    sh: go version | awk '{print $3}'
+aliases:
+  image: docker build --build-arg COMMIT="$(git rev-parse --short HEAD)" .
 
-  # On every cd
-  MODULE:
-    sh: basename "$PWD"
-    refresh: cd
+  # Creates the file the first time
+  k:
+    command: kubectl
+    when:
+      file: "$KUBECONFIG"
+    else: ./scripts/kubeconfig.sh > "$KUBECONFIG" && kubectl
+
+functions:
+  branch: git rev-parse --abbrev-ref HEAD
+
+  deploy: |
+    TOKEN="$(op read op://team/deploy/token)" ./scripts/deploy.sh "$@"
 ```
 
-A command that cannot be parsed is reported and leaves its variable alone; the rest of the configuration still loads.
-
-A variable can extend its own value. It always starts from the value it had before Dirvana, so it does not grow as you move around the project. What you change yourself, such as by activating a virtualenv, is kept:
-
-```yaml
-env:
-  PATH:
-    sh: echo "{{.DIRVANA_DIR}}/bin:$PATH"
-```
-
-A virtualenv activated inside the project remembers this `PATH`: deactivate it before leaving, or `deactivate` brings the project's directory back.
+### Shell Commands (`sh`)
 
 > [!WARNING]
-> **Security Note:** Dynamic environment variables require explicit user authorization to prevent execution of untrusted code.
+> Prefer a template or an alias. `sh` is the only thing Dirvana runs without you typing it, so it needs an approval of its own, asked again whenever the commands change. It is planned to go away.
+
+```yaml
+env:
+  CLUSTER:
+    sh: ./scripts/current-cluster.sh
+```
+
+The command runs when the configuration is loaded and on every `cd` while it applies. One that cannot be parsed is reported and leaves its variable alone; the rest of the configuration still loads.
 
 ### Template Variables
 

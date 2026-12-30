@@ -9,29 +9,77 @@ A virtualenv is three things:
 
 | Part | Generic form | Dirvana today |
 |---|---|---|
-| Commands of the project come first | entries in front of `PATH` | only through `sh: echo "...:$PATH"` |
+| Commands of the project come first | entries in front of `PATH` | by rewriting the whole variable |
 | Tools know where they are | variables | yes |
 | Libraries are isolated | done by the tool itself (`pyvenv.cfg`, `node_modules`, modules) | no, and it should stay so |
 
 So the missing part is the first one. Everything fragile in the current code around variables comes from it:
-a list is handled as one opaque string, computed by the shell, that dirvana has to recognize later to take
+a list is handled as one opaque string that dirvana has to recognize later to take
 its share back.
+
+## The rule
+
+**A `cd` computes values. It never runs a command.** Commands run when the user types an alias or a function.
+
+Today `env: {sh: ...}` is the only exception, and it costs a second approval, code generated in three shell
+syntaxes with its syntax errors contained, and values dirvana can only recognize afterwards.
 
 ## Decisions
 
 | Idea | Verdict | Why |
 |---|---|---|
-| 1. `prepend`: dirvana adds entries to a list variable and removes those same entries | **Do first** | Removes the cause; no command, no consent, no shell code to undo |
-| 2. `dirvana run -- cmd` | **Do second** | CI, editors and scripts get the environment without a hook |
-| 3. Dirvana runs the `sh:` commands itself | **Not now** | Loses more than it gives once 1 exists |
-| 4. Aliases and functions as executables on `PATH` | **No** | Changes what scripts run; breaks functions that act on the shell |
-| 5. A private directory per project (`DIRVANA_ENV`) | **No** | `{{.DIRVANA_DIR}}/.bin` already does it |
-| 6. A `venv:` key | **No** | Two lines with 1, and dirvana stays free of any language |
+| 1. Remove `sh:` | **Yes, in steps** | Every use in our documentation has a replacement that works today |
+| 2. `prepend`: dirvana adds entries to a list variable and removes those same entries | **Yes** | A template already extends `PATH`, but as one opaque string |
+| 3. `dirvana run -- cmd` | **Yes, later** | CI, editors and scripts get the environment without a hook |
+| 4. Restrict which commands `sh:` accepts | **No** | `git`, `make` or `npm` run whatever their own config says: a list would only look safe |
+| 5. Dirvana runs the `sh:` commands itself | **No** | Hides errors, and Ctrl-C can leave the previous project loaded |
+| 6. Aliases and functions as executables on `PATH` | **No** | Changes what scripts run; breaks functions that act on the shell |
+| 7. A private directory per project (`DIRVANA_ENV`) | **No** | `{{.DIRVANA_DIR}}/.bin` already does it |
+| 8. A `venv:` key | **No** | Two lines do it, and dirvana stays free of any language |
 
-3, 4 and 5 were part of the first sketch of this design. Trying them is what ruled them out; see
-[Rejected](#rejected-and-why).
+## 1. Removing `sh:`
 
-## 1. `prepend`
+### What the documentation used it for
+
+The examples held 29 in YAML, and **not one of the variables was read** by an alias or a function of its file.
+
+| Use | Replacement | Tried |
+|---|---|---|
+| `pwd`, project name | `{{ .DIRVANA_DIR }}`, `{{ base .DIRVANA_DIR }}` | yes |
+| Name or hash of the current directory | `{{ .USER_WORKING_DIR \| sha256sum \| trunc 8 }}` | yes |
+| `whoami` | `{{ env "USER" }}` | yes |
+| Extending `PATH` | `{{ .DIRVANA_DIR }}/bin:{{ env "PATH" }}` | yes, with a virtualenv too |
+| Git branch or commit, date, user id | in the alias that needs it; stale after `git checkout` otherwise | yes |
+| Content of a file such as `VERSION` | in the alias that needs it | yes |
+| Version of a tool | ask the tool | - |
+| Generating a file, such as a kubeconfig per directory | alias with `when: {file: ...}` and `else:` | yes |
+| A secret | in the function that needs it, so it does not stay in the session | yes |
+
+### What is lost
+
+A value that comes from a command **and** that programs started by hand must find in their environment: a token
+read by an editor, for instance. That program has to be started through an alias. This is the case to look for
+in real configurations before the last step below.
+
+### What it does not solve
+
+`dirvana allow` stays. An unknown repository can still define an alias named `ls`, or put its own directory in
+front of `PATH`. Only the second approval goes.
+
+Templates must hold to the rule too. They cannot run commands, but Sprig's `getHostByName` does a network
+lookup: it should be taken out of the functions templates can call.
+
+### Steps
+
+1. **Done in PR #47**: the documentation and examples do without it, and say why. Values computed from the
+   directory follow it on every `cd`, which the first version of that PR broke.
+2. `dirvana validate` and `dirvana status` point at each `sh:` and name the replacement.
+3. A major version refuses it. The approval, its prompt and `--auto-approve-shell`, the containment of its syntax
+   errors and the recomputing on `cd` are deleted.
+
+No option is added to `sh:` in the meantime: `refresh: cd` was removed before being released.
+
+## 2. `prepend`
 
 ```yaml
 env:
@@ -45,7 +93,7 @@ env:
   file that holds it. `:` in an entry is an error, and so is an empty one: an empty entry of `PATH` means the
   current directory, whatever it is.
 - **`~`** is an error that suggests `{{ env "HOME" }}`: nothing else in `env` expands it.
-- **`prepend` excludes `value`, `sh` and `refresh`** in the same definition.
+- **`prepend` excludes `value` and `sh`** in the same definition.
 - **Merging** is where this differs from every other key: entries add up, child first, duplicates dropped.
   A child's `value` or `sh` replaces the variable, the parent's entries included. A child's `prepend` over a
   parent's `value` or `sh` goes in front of that value; the variable then counts as replaced, and leaving
@@ -88,7 +136,7 @@ env:
   PATH: {prepend: [.venv/bin]}
 ```
 
-Tried with today's `sh:` form of the same thing: the right interpreter in the project, in a child project and in
+Tried with today's template form of the same thing: the right interpreter in the project, in a child project and in
 aliases; everything gone on leaving; a virtualenv activated before entering found again.
 
 ### Traps
@@ -107,23 +155,21 @@ aliases; everything gone on leaving; a virtualenv activated before entering foun
 
 ### What it lets us delete
 
-`DIRVANA_GIVEN_*`, the self-reference detection and `withoutGiven` only serve
-`sh: echo "...:$PATH"`. They cannot go at once, since existing configs use it:
+`DIRVANA_GIVEN_*`, the self-reference detection and `withoutGiven` only serve definitions that read their own
+variable. `dirvana validate` suggests `prepend` for them, and the major version that drops `sh:` can refuse
+them too.
 
-1. Ship `prepend`; `dirvana validate` suggests it for an `sh:` or template that extends its own variable.
-2. A later major version refuses the old form and removes that code.
-
-## 2. `dirvana run -- cmd [args]`
+## 3. `dirvana run -- cmd [args]`
 
 Runs a command with the environment of the current directory, without a hook: CI jobs, editors, cron.
 
-- **Not authorized, or `sh:` not approved: fail**, with a message and a status other than 0. Never prompt and
+- **Not authorized, or, while `sh:` exists, not approved: fail**, with a message and a status other than 0. Never prompt and
   never run with half an environment, which a CI job would not notice.
 - **Aliases are not looked up**: `dirvana exec NAME` does that. `run` finds `cmd` in the `PATH` it has just built.
 - **Inside a loaded session**, start from the environment before dirvana, so that nothing is applied twice.
 - Replace the process, so that signals and the exit status are the command's own.
 
-It does not depend on idea 3. Running the code `export` generates in a shell that then replaces itself is enough;
+It does not need dirvana to run commands itself. Running the code `export` generates in a shell that then replaces itself is enough;
 tried, the exit status comes through:
 
 ```sh
@@ -145,8 +191,7 @@ The attraction: dirvana would know every value and could send plain assignments.
   parallel takes 4 ms, but breaks commands that read a variable set by another, which works today in
   alphabetical order.
 
-With `prepend`, the one case that needed the values is gone. Worth another look only if `run` or an editor
-integration needs the values without a shell.
+Without `sh:` there is nothing left to run.
 
 ### Aliases and functions as executables
 
@@ -193,11 +238,11 @@ Recommended: 2, as a separate change.
 
 ## Order
 
-1. PR #47: load on change. Not released before 2, so that the two changes to `env` are announced together.
-2. `prepend`, with the recipes for Python, Node and Go, and the Python example fixed: its `activate` alias runs
-   in a child process and activates nothing.
-3. `dirvana run`.
-4. The authorization notice, once decided.
+1. PR #47: load on change, documentation without `sh:`.
+2. Point at `sh:` in `validate` and `status`; take `getHostByName` out.
+3. `prepend`.
+4. `dirvana run`, and the authorization notice once decided.
+5. Major version without `sh:`, once real configurations have moved.
 
 ## Tests that decide whether `prepend` is right
 

@@ -22,7 +22,8 @@ aliases:
 
   # Build shortcuts
   build:
-    command: go build -o bin/app ./cmd/app
+    # The commit is read when building, so it is always the current one
+    command: go build -ldflags "-X main.commit=$(git rev-parse --short HEAD)" -o bin/app ./cmd/app
     completion: false
 
   buildpkgs:
@@ -110,23 +111,5 @@ env:
   # Logging
   LOG_LEVEL: debug
   LOG_FORMAT: json
-
-  # Dynamic values
-  GO_VERSION:
-    sh: go version | awk '{print $3}'
-
-  GIT_COMMIT:
-    sh: git rev-parse --short HEAD
-    refresh: cd
-
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
-
-  BUILD_TIME:
-    sh: date -u +%Y-%m-%dT%H:%M:%SZ
-
-  MODULE_NAME:
-    sh: go list -m
 
 local_only: false

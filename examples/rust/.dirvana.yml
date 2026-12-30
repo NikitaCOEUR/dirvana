@@ -118,21 +118,4 @@ env:
   # Logging
   RUST_LOG_STYLE: always
 
-  # Dynamic values
-  RUST_VERSION:
-    sh: rustc --version | awk '{print $2}'
-
-  CARGO_VERSION:
-    sh: cargo --version | awk '{print $2}'
-
-  GIT_HASH:
-    sh: git rev-parse --short HEAD
-    refresh: cd
-
-  BUILD_DATE:
-    sh: date -u +%Y-%m-%d
-
-  TARGET_TRIPLE:
-    sh: rustc -vV | grep host | awk '{print $2}'
-
 local_only: false

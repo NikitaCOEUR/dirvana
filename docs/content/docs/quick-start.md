@@ -57,10 +57,8 @@ env:
   PROJECT_NAME: myproject
   LOG_LEVEL: debug
 
-  # Dynamic values
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
+  # Computed values
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 ```
 
 ---

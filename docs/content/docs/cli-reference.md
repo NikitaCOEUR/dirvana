@@ -38,7 +38,7 @@ Authorizes a directory (default: current directory) so its config loads automati
 
 If the effective configuration (inherited configs included) contains
 `env: {sh: ...}` commands — which run automatically when the configuration
-loads, or on every `cd` with `refresh: cd` — they are
+loads and on every `cd` — they are
 shown and consented to in the same interaction. You will only be prompted
 again when those commands change, or after an update that changes how
 approvals are recorded. `--auto-approve-shell` skips the prompt
@@ -90,9 +90,9 @@ it in the `DIRVANA_STATE` environment variable, so an alias removed from a
 config file is still removed from the shell, and two shells never undo each
 other's definitions.
 This is what the shell hook evaluates on every directory change. While the same
-configuration applies, it only computes the variables with `refresh: cd` again.
-Everything is loaded when the configuration changes, and undone when you leave
-the last directory it applies to.
+configuration applies, it only runs the `env: {sh: ...}` commands again.
+Everything is loaded when the configuration changes or its templates give
+something else, and undone when you leave the last directory it applies to.
 
 You rarely call it directly, except to reload everything, for instance after
 changing a variable that a template reads:

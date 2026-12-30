@@ -113,9 +113,7 @@ functions:
 
 env:
   LOG_LEVEL: debug
-  GIT_BRANCH:
-    sh: git branch --show-current
-    refresh: cd
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 ```
 
 ### JSON
@@ -174,21 +172,16 @@ aliases:
     completion: false
 ```
 
-### Dynamic Environment Variables
+### Environment Variables
 
 ```yaml
 env:
   # Static value
   PROJECT_NAME: myproject
 
-  # Execute shell command
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-    refresh: cd
-
-  # Compose commands
-  VERSION:
-    sh: cat VERSION || echo "0.1.0"
+  # Computed, without running any command
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
+  PROJECT_ID: "{{ .DIRVANA_DIR | sha256sum | trunc 8 }}"
 ```
 
 ### Configuration Flags

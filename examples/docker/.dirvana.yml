@@ -28,7 +28,8 @@ aliases:
     completion: docker
 
   # Build shortcuts
-  dbuild: docker compose build
+  # The user is read when building, for images that create a matching one
+  dbuild: docker compose build --build-arg UID="$(id -u)" --build-arg GID="$(id -g)"
   drebuild: docker compose build --no-cache
 
 functions:
@@ -108,18 +109,5 @@ env:
   # Nginx
   NGINX_HOST: localhost
   NGINX_PORT: "80"
-
-  # Dynamic values
-  DOCKER_VERSION:
-    sh: docker --version | awk '{print $3}' | tr -d ','
-
-  COMPOSE_VERSION:
-    sh: docker compose version --short
-
-  HOST_USER_ID:
-    sh: id -u
-
-  HOST_GROUP_ID:
-    sh: id -g
 
 local_only: false
