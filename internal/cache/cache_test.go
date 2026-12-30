@@ -1,9 +1,9 @@
 package cache
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -428,13 +428,17 @@ func TestCache_SetPrunesEntriesNoLongerWorthKeeping(t *testing.T) {
 }
 
 func TestCache_TwoShellsWritingAtOnceLoseNothing(t *testing.T) {
+	projects := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "contexts")
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
 			c, err := New(dir)
 			if assert.NoError(t, err) {
-				assert.NoError(t, c.Set(&Entry{Path: fmt.Sprintf("/project/%d", i), Timestamp: time.Now()}))
+				// One that exists: the first to write drops those of the others
+				project := filepath.Join(projects, strconv.Itoa(i))
+				assert.NoError(t, os.Mkdir(project, 0o755))
+				assert.NoError(t, c.Set(&Entry{Path: project, Timestamp: time.Now()}))
 			}
 		})
 	}
