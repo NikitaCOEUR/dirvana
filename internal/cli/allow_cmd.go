@@ -82,7 +82,7 @@ func Allow(params AllowParams) error {
 }
 
 // handleShellApproval settles the consent for the env sh: commands that
-// will run automatically on every cd. The commands are taken from the
+// will run automatically, without being typed. The commands are taken from the
 // MERGED hierarchy (inherited ones included), because that is exactly what
 // the export gate hashes and checks.
 func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log *logger.Logger) error {

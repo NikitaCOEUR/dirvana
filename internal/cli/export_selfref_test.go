@@ -86,10 +86,14 @@ func TestExport_SelfReferencingEnvDoesNotGrow(t *testing.T) {
 			}
 			cd(project, set)
 			cd(sub, "")
-			assert.Contains(t, os.Getenv("MYPATH"), "/venv:")
+			for i, dir := range []string{project, sub, project} {
+				assert.Equal(t, "/proj:/venv:/user", os.Getenv("MYPATH"), "cd %d", i)
+				cd(dir, "")
+			}
 
+			// Nor when leaving: only what dirvana added goes
 			cd(env.Root, "")
-			assert.Equal(t, "/user", os.Getenv("MYPATH"))
+			assert.Equal(t, "/venv:/user", os.Getenv("MYPATH"))
 			for _, name := range []string{"TPL", "PLAIN", "DIRVANA_GIVEN_MYPATH", "DIRVANA_GIVEN_TPL"} {
 				_, set := os.LookupEnv(name)
 				assert.False(t, set, fmt.Sprintf("%s is gone", name))

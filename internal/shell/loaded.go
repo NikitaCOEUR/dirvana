@@ -2,7 +2,6 @@ package shell
 
 import (
 	"os"
-	"slices"
 	"strings"
 )
 
@@ -49,15 +48,4 @@ func GenerateUnloaded(shell string) string {
 		return ""
 	}
 	return unsetLine(shell, LoadedVar) + "\n"
-}
-
-// Only is the state reduced to the given variables
-func (s State) Only(envVars []string) State {
-	only := State{Env: make(map[string]*string), recorded: s.recorded}
-	for name, origin := range s.Env {
-		if slices.Contains(envVars, name) {
-			only.Env[name] = origin
-		}
-	}
-	return only
 }

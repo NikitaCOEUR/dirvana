@@ -161,7 +161,7 @@ env:
 
 A command that cannot be parsed is reported and leaves its variable alone; the rest of the configuration still loads.
 
-A variable can extend its own value. It always starts from the value it had before Dirvana, so it does not grow as you move around the project:
+A variable can extend its own value. It always starts from the value it had before Dirvana, so it does not grow as you move around the project. What you change yourself, such as by activating a virtualenv, is kept:
 
 ```yaml
 env:

@@ -151,8 +151,7 @@ func refreshSession(currentDir string, session shell.Loaded, state shell.State, 
 
 	// Put back before the config is loaded, as for a full load, but only
 	// the variables that will be defined again
-	state = state.Only(session.Refresh)
-	reset := state.ResetSelfReferences()
+	next, reset, undo := state.ResetSelfReferences(session.Refresh...)
 	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
 	approved := err == nil && cfg != nil
 	if approved {
@@ -162,12 +161,13 @@ func refreshSession(currentDir string, session shell.Loaded, state shell.State, 
 	}
 	if !approved {
 		// The full load starts from what the session really has
-		shell.UndoReset(reset)
+		undo()
 		return "", false
 	}
 
 	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv())
-	return shell.GenerateSelfReferenceReset(state, reset, targetShell) + comps.shell.GenerateShellEnv(cfg.RefreshedEnv()), true
+	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
+		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(cfg.RefreshedEnv()), true
 }
 
 // Export generates and outputs shell code for the current directory
@@ -226,7 +226,8 @@ func Export(params ExportParams) error {
 	}
 
 	// Before any config is loaded: templates read the environment
-	selfReset := shell.GenerateSelfReferenceReset(prevState, prevState.ResetSelfReferences(), targetShell)
+	prevState, reset, _ := prevState.ResetSelfReferences()
+	selfReset := shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")

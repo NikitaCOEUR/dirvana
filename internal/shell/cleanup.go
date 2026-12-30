@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -73,10 +74,8 @@ func NextState(prev State, aliases, functions, envVars []string) State {
 	for _, name := range envVars {
 		if origin, ok := prev.Env[name]; ok {
 			next.Env[name] = origin
-		} else if value, ok := os.LookupEnv(name); ok {
-			next.Env[name] = &value
 		} else {
-			next.Env[name] = nil
+			next.Env[name] = lookupEnv(name)
 		}
 	}
 	return next
@@ -104,53 +103,82 @@ func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
 }
 
-// ResetSelfReferences puts the self-referencing variables of the session
-// back, in this process, to the value they had before dirvana, and returns
-// their names. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied
-// to its own result, it would grow each time. A variable changed since
-// dirvana set it (an activated virtualenv) is left alone, so as not to undo
-// the change.
-func (s State) ResetSelfReferences() []string {
-	var reset []string
+// ResetSelfReferences takes back, in this process, what dirvana added to the
+// self-referencing variables of the session: all of them, or only those
+// given. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied to
+// its own result, it would grow each time.
+//
+// What the user changed since is kept, and is from then on the value to go
+// back to: with an activated virtualenv, /venv:/x:/usr/bin becomes
+// /venv:/usr/bin. Returned are the state saying so, the names of the
+// variables, and what puts them back as they were in this process.
+func (s State) ResetSelfReferences(only ...string) (next State, reset []string, undo func()) {
+	next = s
+	next.Env = maps.Clone(s.Env)
+	before := make(map[string]*string)
 	for _, name := range sortedKeys(s.Env) {
 		given, ok := os.LookupEnv(givenPrefix + name)
-		if !ok || os.Getenv(name) != given {
+		if !ok || (len(only) > 0 && !slices.Contains(only, name)) {
 			continue
 		}
-		if origin := s.Env[name]; origin != nil {
-			_ = os.Setenv(name, *origin)
-		} else {
-			_ = os.Unsetenv(name)
-		}
 		reset = append(reset, name)
+		before[name] = lookupEnv(name)
+		if current := before[name]; current == nil || *current != given {
+			next.Env[name] = withoutGiven(current, given, s.Env[name])
+		}
+		setEnv(name, next.Env[name])
 	}
-	return reset
+	return next, reset, func() {
+		for name, value := range before {
+			setEnv(name, value)
+		}
+	}
 }
 
-// UndoReset gives the variables ResetSelfReferences returned the value the
-// session still has
-func UndoReset(names []string) {
-	for _, name := range names {
-		_ = os.Setenv(name, os.Getenv(givenPrefix+name))
+// withoutGiven returns the value the user left a variable at, with the part
+// dirvana gave it back to origin. A value no longer holding that part is
+// entirely the user's.
+func withoutGiven(current *string, given string, origin *string) *string {
+	if current == nil || given == "" {
+		return current
+	}
+	was := ""
+	if origin != nil {
+		was = *origin
+	}
+	value := strings.Replace(*current, given, was, 1)
+	return &value
+}
+
+// lookupEnv returns a variable of this process, nil when it is not set
+func lookupEnv(name string) *string {
+	if value, ok := os.LookupEnv(name); ok {
+		return &value
+	}
+	return nil
+}
+
+// setEnv sets a variable of this process, or unsets it for nil
+func setEnv(name string, value *string) {
+	if value != nil {
+		_ = os.Setenv(name, *value)
+	} else {
+		_ = os.Unsetenv(name)
 	}
 }
 
 // GenerateSelfReferenceReset generates the code doing in the session what
-// ResetSelfReferences did here for reset, and dropping the recorded values.
-// It goes before the code defining the variables again.
-func GenerateSelfReferenceReset(prev State, reset []string, shell string) string {
+// ResetSelfReferences, which returned these, did here, and dropping the
+// recorded values. It goes before the code defining the variables again.
+func GenerateSelfReferenceReset(next State, reset []string, shell string) string {
 	var out strings.Builder
 	for _, name := range reset {
-		if origin := prev.Env[name]; origin != nil {
+		if origin := next.Env[name]; origin != nil {
 			out.WriteString(exportLine(shell, name, *origin) + "\n")
 		} else {
 			out.WriteString(unsetLine(shell, name) + "\n")
 		}
-	}
-	for _, name := range sortedKeys(prev.Env) {
-		if _, ok := os.LookupEnv(givenPrefix + name); ok {
-			out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
-		}
+		out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
 	}
 	return out.String()
 }
