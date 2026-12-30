@@ -252,12 +252,17 @@ func configSection(data *Data) Section {
 	}
 
 	s.Summary = countLabel(len(s.Rows), "file")
-	if data.HasAnyConfig && !data.Authorized {
-		s.Rows = append(s.Rows, Row{
-			Value:  fmt.Sprintf("run 'dirvana allow %s' to load them", shorten(data.CurrentDir)),
-			Tone:   ToneWarn,
-			Detail: true,
-		})
+	// Each by its own directory: allowing the current one, below, loads nothing
+	for _, cfg := range data.LocalConfigs {
+		if cfg.Authorized {
+			continue
+		}
+		dir := filepath.Dir(cfg.Path)
+		argument := shellpkg.CommandWord(data.Shell, dir)
+		if argument == dir {
+			argument = shorten(dir) // quoted, the ~ would not be expanded
+		}
+		s.Rows = append(s.Rows, Row{Value: "to load it, run: dirvana allow " + argument, Tone: ToneWarn, Detail: true})
 	}
 	return s
 }

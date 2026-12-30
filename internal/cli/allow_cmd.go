@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
@@ -78,12 +80,17 @@ func Allow(params AllowParams) error {
 
 	// If we're in the authorized directory, suggest loading the environment
 	currentDir, err := os.Getwd()
-	if err == nil && currentDir == params.PathToAllow {
+	if err == nil && currentDir == params.PathToAllow && config.HasLocalConfig(currentDir) {
 		fmt.Println("\n💡 Tip: Run 'eval \"$(dirvana export)\"' to load the environment in your current shell")
 		fmt.Println("\tOr run 'cd ..' then 'cd -' to reload the environment")
 	}
 
 	return nil
+}
+
+// dirArgument writes a directory so that it can be pasted after a command
+func dirArgument(dir string) string {
+	return tui.Escape(shell.CommandWord(detectTargetShell(), dir))
 }
 
 // warnOthersCanWrite tells when another user of the machine could change the
@@ -115,7 +122,7 @@ func warnOthersCanWrite(dir string) {
 func handleShellApproval(path string, authMgr *auth.Auth, autoApprove bool, log *logger.Logger) error {
 	shellEnv, err := mergedShellEnv(path, authMgr)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return err // names the file
 	}
 
 	if len(shellEnv) == 0 {
@@ -187,6 +194,11 @@ func Revoke(params RevokeParams) error {
 		return fmt.Errorf("failed to initialize auth: %w", err)
 	}
 
+	wasAllowed, err := authMgr.IsAllowed(params.PathToRevoke)
+	if err != nil {
+		return fmt.Errorf("failed to check authorization: %w", err)
+	}
+
 	if err := authMgr.Revoke(params.PathToRevoke); err != nil {
 		return fmt.Errorf("failed to revoke: %w", err)
 	}
@@ -203,10 +215,20 @@ func Revoke(params RevokeParams) error {
 		}
 	}
 
-	fmt.Printf("Revoked: %s\n", params.PathToRevoke)
+	if wasAllowed {
+		fmt.Printf("Revoked: %s\n", params.PathToRevoke)
+	} else {
+		fmt.Printf("Nothing to revoke: %s was not authorized\n", params.PathToRevoke)
+	}
+	// What applies there may come from above, and still does
+	for _, path := range config.FindConfigFiles(filepath.Dir(params.PathToRevoke)) {
+		if allowed, err := authMgr.IsAllowed(filepath.Dir(path)); err == nil && allowed {
+			fmt.Printf("  %s is still authorized. To revoke it: dirvana revoke %s\n", tui.Escape(path), dirArgument(filepath.Dir(path)))
+		}
+	}
 
 	// Show cleanup tip if we're in the revoked directory
-	if currentDir == params.PathToRevoke {
+	if wasAllowed && currentDir == params.PathToRevoke {
 		fmt.Println("\n💡 Tip: Run 'cd ..' then 'cd -' to unload the Dirvana environment")
 		fmt.Println("   Or run: 'eval \"$(dirvana export)\"' to reload the environment if you have parent configs")
 	}

@@ -25,11 +25,13 @@ const maxChangesTold = 10
 // runsCode has the variables through which the shell, the programs or the
 // dynamic linker run what the variable names
 var runsCode = []string{
-	"BASH_ENV", "BROWSER", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_CONFIG",
-	"GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_EDITOR", "GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SSH",
-	"GIT_SSH_COMMAND", "IFS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSOPEN", "MANPAGER", "NODE_OPTIONS",
-	"PAGER", "PATH", "PERL5OPT", "PROMPT", "PROMPT_COMMAND", "PS0", "PS1", "PS4", "PYTHONSTARTUP", "RUBYOPT",
-	"VISUAL", "ZDOTDIR",
+	"BASH_ENV", "BROWSER", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_ASKPASS",
+	"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_EDITOR", "GIT_EXEC_PATH",
+	"GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "IFS",
+	"JAVA_TOOL_OPTIONS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSCLOSE", "LESSOPEN", "MANPAGER",
+	"NODE_OPTIONS", "NODE_PATH", "PAGER", "PATH", "PERL5LIB", "PERL5OPT", "PROMPT", "PROMPT_COMMAND", "PS0", "PS1",
+	"PS2", "PS4", "PYTHONPATH", "PYTHONSTARTUP", "RPROMPT", "RUBYLIB", "RUBYOPT", "RUSTC_WRAPPER", "SSH_ASKPASS",
+	"SUDO_EDITOR", "VISUAL", "ZDOTDIR",
 }
 
 // replacesCommand reports whether name is a command without dirvana
@@ -46,6 +48,12 @@ func replacesCommand(name string) bool {
 func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 	path := config.FindConfigInDir(dir)
 	if path == "" {
+		fmt.Println("⚠️  There is no config in this directory")
+		for _, above := range config.FindConfigFiles(dir) {
+			if allowed, err := authMgr.IsAllowed(filepath.Dir(above)); err == nil && !allowed {
+				fmt.Printf("   For %s, run: dirvana allow %s\n", tui.Escape(above), dirArgument(filepath.Dir(above)))
+			}
+		}
 		recordSeen(dir, noConfig, nil, authMgr, log)
 		return
 	}
@@ -166,7 +174,7 @@ func changeNotice(path string, changes []string) string {
 	if more := len(changes) - len(shown); more > 0 {
 		fmt.Fprintf(&b, "  and %d more\n", more)
 	}
-	b.WriteString("  Not expected? Run: dirvana revoke " + tui.Escape(filepath.Dir(path)) + "\n")
+	b.WriteString("  Not expected? Run: dirvana revoke " + dirArgument(filepath.Dir(path)) + "\n")
 	return b.String()
 }
 

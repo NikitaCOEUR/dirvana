@@ -25,6 +25,12 @@ const (
 func AtomicWrite(filename string, data []byte, perm os.FileMode) error {
 	if resolved, err := filepath.EvalSymlinks(filename); err == nil {
 		filename = resolved
+	} else if target, err := os.Readlink(filename); err == nil {
+		// To a file that does not exist yet: it is the one to create
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(filename), target)
+		}
+		filename = target
 	}
 	dir := filepath.Dir(filename)
 	tmpFile, err := os.CreateTemp(dir, ".dirvana-tmp-*")

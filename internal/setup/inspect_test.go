@@ -237,3 +237,22 @@ func TestInspectHook_QuotedBinaryPath(t *testing.T) {
 		})
 	}
 }
+
+// A drop-in file the RC file stopped loading is not an installed hook
+func TestInspectHook_DropInNoLongerLoaded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	rcFile := filepath.Join(home, ".bashrc")
+	require.NoError(t, os.WriteFile(rcFile, []byte(testBashrcDropInContent), 0o644))
+	_, err := InstallHook("bash")
+	require.NoError(t, err)
+
+	state, err := InspectHook("bash")
+	require.NoError(t, err)
+	require.True(t, state.Installed)
+
+	require.NoError(t, os.WriteFile(rcFile, []byte("# nothing\n"), 0o644))
+	state, err = InspectHook("bash")
+	require.NoError(t, err)
+	assert.False(t, state.Installed)
+}

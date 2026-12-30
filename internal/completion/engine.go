@@ -199,8 +199,8 @@ func (e *Engine) probeMarkers() []string {
 	return markers
 }
 
-// HasCachedDetection returns true if we have a valid cached detection for this tool
-// This can be used to skip expensive checks like LookPath
+// HasCachedDetection reports whether the completer of this tool is known,
+// which also says that the tool exists
 func (e *Engine) HasCachedDetection(tool string) bool {
 	return e.detectionCache.Get(tool) != ""
 }

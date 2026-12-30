@@ -118,3 +118,20 @@ func TestAtomicWrite_Permissions(t *testing.T) {
 		})
 	}
 }
+
+// A .bashrc linked to a file that is not there yet stays a link
+func TestAtomicWrite_DanglingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "dotfiles"), 0o755))
+	link := filepath.Join(dir, ".bashrc")
+	require.NoError(t, os.Symlink(filepath.Join("dotfiles", "bashrc"), link))
+
+	require.NoError(t, AtomicWrite(link, []byte("x"), 0o644))
+
+	target, err := os.Readlink(link)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("dotfiles", "bashrc"), target)
+	data, err := os.ReadFile(filepath.Join(dir, "dotfiles", "bashrc"))
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
+}

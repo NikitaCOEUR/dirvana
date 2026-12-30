@@ -445,3 +445,16 @@ end
 		})
 	}
 }
+
+func TestOpensInteractiveBlock(t *testing.T) {
+	for line, want := range map[string]bool{
+		"if status is-interactive":                      true,
+		"if  status --is-interactive; # mine":           true,
+		"if status is-interactive; and test -z \"$X\"":  false,
+		"if status is-interactive; set -g x 1; end":     false,
+		"if status is-interactive-job-control":          false,
+		"if status is-interactive; and status is-login": false,
+	} {
+		assert.Equal(t, want, opensInteractiveBlock(line), line)
+	}
+}

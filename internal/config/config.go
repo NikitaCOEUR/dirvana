@@ -136,7 +136,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 
 	cfg, _, err := parse(path, data)
 	if err != nil {
-		cfg, err = nil, fmt.Errorf("failed to load config: %w", err)
+		cfg, err = nil, fmt.Errorf("failed to load config %s: %w", path, err)
 	}
 
 	// Cache the parsed config with write lock. An error too: export asks
