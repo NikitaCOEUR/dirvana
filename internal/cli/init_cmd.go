@@ -25,6 +25,10 @@ func Init(global bool) error {
 		if err != nil {
 			return fmt.Errorf("failed to get current directory: %w", err)
 		}
+		// Under any of its names: a .dirvana.yml would silently win over it
+		if existing := config.FindConfigInDir(currentDir); existing != "" {
+			return fmt.Errorf("config file already exists: %s", existing)
+		}
 		configPath = filepath.Join(currentDir, ".dirvana.yml")
 	}
 
@@ -40,15 +44,15 @@ func Init(global bool) error {
 	if global {
 		fmt.Printf("Created global config: %s\n", configPath)
 		fmt.Println("\nNext steps:")
-		fmt.Println("  1. Edit the config file to suit your needs")
-		fmt.Println("  2. Run 'dirvana edit --global' to edit the global config")
-		fmt.Println("  3. The global config applies in every authorized project, under its own config")
+		fmt.Println("  1. Once and for all, if not done yet: 'dirvana setup' installs the shell hook")
+		fmt.Println("  2. 'dirvana edit --global' opens the config")
+		fmt.Println("\nIt applies in every authorized project, under the project's own config.")
 	} else {
 		fmt.Printf("Created sample config: %s\n", configPath)
 		fmt.Println("\nNext steps:")
-		fmt.Println("  1. Edit the config file to suit your needs")
-		fmt.Println("  2. Run 'dirvana allow' to authorize this directory")
-		fmt.Println("  3. Run 'dirvana setup' to install the shell hook")
+		fmt.Println("  1. Once and for all, if not done yet: 'dirvana setup' installs the shell hook")
+		fmt.Println("  2. 'dirvana edit' opens the config")
+		fmt.Println("  3. 'dirvana allow' authorizes this directory")
 	}
 
 	return nil

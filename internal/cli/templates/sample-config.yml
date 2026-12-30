@@ -1,38 +1,45 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/NikitaCOEUR/dirvana/main/schema/dirvana.schema.json
-# Dirvana configuration file
-# Documentation: https://github.com/NikitaCOEUR/dirvana
+## Dirvana configuration - https://nikitacoeur.github.io/dirvana/
+## Nothing is active yet: remove the "# " in front of what you want to use.
 
-# Shell aliases
+## Commands under a shorter name. Tab completes them as the command they run.
 aliases:
-  # Simple string aliases (auto-detects completion)
   # g: git
 
-  # Advanced format with completion control
+  ## Completed as another command than the one it runs
   # tf:
-  #  command: task terraform --
-  #  completion: terraform  # Inherits terraform's auto-completion
+  #   command: task terraform --
+  #   completion: terraform
 
-# Shell functions - reusable command sequences with parameters
+  ## Checked each time you type it; "else" runs when the condition is not met
+  # dev:
+  #   command: npm run dev
+  #   when:
+  #     dir: node_modules
+  #   else: npm install && npm run dev
+
+## Small scripts, with arguments. They run outside of your shell: a cd or an
+## export in one of them does not change it.
 functions:
-  # Simple greeting function
   # greet: |
-  #   echo "Hello, $1!"
+  #   echo "Hello, ${1:-you}!"
 
-# Environment variables
+## Variables, put back as they were when you leave
 env:
-  # Static values
   # PROJECT_NAME: myproject
 
-  # Computed values
+  ## The directory of this file
   # PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 
-  # Directories of the project whose commands come first
+  ## The directory you are in: here, a different file for each one
+  # KUBECONFIG: '{{ env "HOME" }}/.kube/{{ .USER_WORKING_DIR | sha256sum | trunc 8 }}'
+
+  ## Directories of the project whose commands come first
   # PATH:
   #   prepend: [bin]
 
-# Configuration flags
-# Set to true to ignore parent configs (only use this directory's config)
-# local_only: false
+## Ignore the configs of the directories above
+# local_only: true
 
-# Set to true to ignore global config (~/.config/dirvana/global.yml)
-# ignore_global: false
+## Ignore your global config (~/.config/dirvana/global.yml)
+# ignore_global: true
