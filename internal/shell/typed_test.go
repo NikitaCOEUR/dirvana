@@ -23,6 +23,8 @@ func TestTyped(t *testing.T) {
 		{Bash, `x`, "x", "other", "other"},
 		{Zsh, `"my f`, "my f", "my file", "my file"},
 		{Fish, `'it\'s`, "it's", "it's me", "it's me"},
+		{Bash, `"a\\b`, `a\b`, `a\bc`, `a\\bc`},
+		{Fish, `'a\\b`, `a\b`, `a\bc`, `a\bc`},
 		{Zsh, `'a\'`, `a\`, `a\b`, `a\b`},
 	} {
 		typed := ParseTyped(tt.shell, tt.raw)
