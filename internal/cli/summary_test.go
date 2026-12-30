@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -116,4 +117,50 @@ func TestExec_TellsWhatChanged(t *testing.T) {
 	env.ageCache(t)
 	_ = Exec(env.execParams("a"))
 	assert.Contains(t, told(), "~ aliases/a")
+}
+
+func TestAllow_WithoutConfigThenOne(t *testing.T) {
+	env := newTestEnv(t)
+	assert.NotContains(t, env.allowShown(t), "aliases")
+	env.writeConfig(t, "aliases: {a: echo a}\n")
+	told := watchTerminal(t)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Contains(t, told(), "+ aliases/a", "what came after was never seen")
+}
+
+func TestAllow_ShowsTheFallbackOfAnAlias(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {ls: {command: echo a, when: {var: X}, else: echo b}}\n")
+	assert.Contains(t, env.allowShown(t), "ls will run: echo a, or else echo b\n")
+}
+
+// However many changes there are, those that matter are shown
+func TestChangeNotice_KeepsWhatTakesACommand(t *testing.T) {
+	changes := []string{"- aliases/ls"}
+	for i := range 12 {
+		changes = append(changes, fmt.Sprintf("+ aliases/none-%02d", i))
+	}
+	notice := changeNotice("/p/.dirvana.yml", append(changes, "~ functions/cd"))
+	assert.Contains(t, notice, "~ functions/cd  ⚠️  takes the place of a command\n")
+	assert.NotContains(t, notice, "- aliases/ls  ⚠️")
+	assert.Contains(t, notice, "and 4 more\n")
+	assert.Contains(t, notice, "dirvana revoke /p\n")
+}
+
+func TestExport_PrependThroughTheSession(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("DIRVANA_SHELL", "bash")
+	t.Setenv("LIST", "/user")
+	env.writeConfig(t, "env: {LIST: {prepend: [bin]}}\n")
+	env.allow(t)
+	out := captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Contains(t, out, "export LIST='"+env.Dir+"/bin:/user'")
+}
+
+func TestValidate_PrintsAdvice(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "env: {A: {sh: whoami}}\n")
+	out := captureStdout(t, func() { require.NoError(t, Validate("")) })
+	assert.Contains(t, out, "💡 [env/A] sh is going away")
+	assert.Contains(t, out, "is valid")
 }

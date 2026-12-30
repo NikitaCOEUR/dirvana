@@ -98,3 +98,12 @@ func TestDefinitions(t *testing.T) {
 	assert.Equal(t, []string{"- aliases/a", "~ aliases/b", "+ env/N", "- local_only"}, Changes(before, after))
 	assert.Empty(t, Changes(before, before))
 }
+
+func TestDefinitions_UnreadableFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".dirvana.yml")
+	_, err := Definitions(path)
+	assert.Error(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("a: ["), 0o600))
+	_, err = Definitions(path)
+	assert.Error(t, err)
+}
