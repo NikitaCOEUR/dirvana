@@ -78,12 +78,13 @@ func TestGetConfigDetails_WithShellEnvApproved(t *testing.T) {
 	require.NoError(t, err)
 
 	cfg := &config.Config{
-		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test"}},
+		Env: map[string]config.EnvVar{"SHELL_VAR": {Sh: "echo test", RefreshOnCd: true}},
 	}
 
 	details := GetConfigDetails(cfg, authMgr, tmpDir)
 	require.Contains(t, details.EnvShell, "SHELL_VAR")
 	assert.True(t, details.EnvShell["SHELL_VAR"].Approved)
+	assert.True(t, details.EnvShell["SHELL_VAR"].RefreshOnCd)
 	assert.Equal(t, "echo test", details.EnvShell["SHELL_VAR"].Command)
 }
 

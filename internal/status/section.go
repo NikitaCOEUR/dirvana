@@ -312,6 +312,9 @@ func envSection(data *Data) Section {
 		if !v.Approved {
 			row.Note, row.Tone = "not approved", ToneWarn
 		}
+		if v.RefreshOnCd {
+			row.Note += ", run on every cd"
+		}
 		s.Rows = append(s.Rows, row)
 	}
 

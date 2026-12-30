@@ -255,7 +255,7 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 		// It then runs in a subshell of its own: whatever status it ends
 		// with, even through exit, its output is the value.
 		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
-		parts = append(parts, fmt.Sprintf("if __dirvana_value=\"$(eval %s || exit 1; (__dirvana_sh) || :)\"; then", code),
+		parts = append(parts, fmt.Sprintf("if __dirvana_value=$(eval %s || exit 1; (__dirvana_sh) || :); then", code),
 			fmt.Sprintf("export %s=\"$__dirvana_value\"", name))
 		if given != "" {
 			parts = append(parts, given)

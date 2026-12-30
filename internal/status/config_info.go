@@ -100,6 +100,8 @@ type DetailsInfo struct {
 type EnvShellInfo struct {
 	Command  string
 	Approved bool
+	// RefreshOnCd says the command runs on every cd, not once per load
+	RefreshOnCd bool
 }
 
 // GetConfigDetails extracts detailed information from a merged configuration.
@@ -133,8 +135,9 @@ func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, approvalDir str
 
 	for name, cmd := range shellEnv {
 		details.EnvShell[name] = EnvShellInfo{
-			Command:  cmd,
-			Approved: shellApproved,
+			Command:     cmd,
+			Approved:    shellApproved,
+			RefreshOnCd: merged.Env[name].RefreshOnCd,
 		}
 	}
 
