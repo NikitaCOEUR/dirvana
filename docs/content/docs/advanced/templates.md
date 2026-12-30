@@ -199,6 +199,8 @@ See the [Sprig documentation](http://masterminds.github.io/sprig/) for all avail
 - **Regex**: `regexMatch`, `regexFind`, `regexReplaceAll`
 - And many more!
 
+Templates are expanded on `cd`, so Dirvana limits them: no network (`getHostByName` is refused), results of up to 1 MB, and two seconds to read a whole config file. A config with a template beyond that is not loaded, and the reason is shown.
+
 ---
 
 ## Templates for Other Tools

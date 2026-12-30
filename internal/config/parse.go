@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -22,9 +23,39 @@ type syntaxError struct {
 func (e *syntaxError) Error() string { return fmt.Sprintf("Invalid %s syntax: %v", e.format, e.err) }
 func (e *syntaxError) Unwrap() error { return e.err }
 
+// parseTimeout bounds what a config file can hold a cd for: a few lines of
+// YAML aliases or of template loops are enough to take minutes. Real files
+// take milliseconds.
+const parseTimeout = 2 * time.Second
+
+var errTooSlow = fmt.Errorf("refused: reading it takes more than %s", parseTimeout)
+
 // parse reads the content of a config file into a Config, along with the
 // problems found in it. Those come even with an error, when there are any.
 func parse(path string, data []byte) (*Config, []ValidationError, error) {
+	type result struct {
+		cfg      *Config
+		problems []ValidationError
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		cfg, problems, err := parseContent(path, data)
+		done <- result{cfg, problems, err}
+	}()
+
+	timeout := time.NewTimer(parseTimeout)
+	defer timeout.Stop()
+	select {
+	case r := <-done:
+		return r.cfg, r.problems, r.err
+	case <-timeout.C:
+		// Nothing can stop the parser, but this process ends soon
+		return nil, nil, errTooSlow
+	}
+}
+
+func parseContent(path string, data []byte) (*Config, []ValidationError, error) {
 	var raw map[string]any
 	var err error
 	var format string

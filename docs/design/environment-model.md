@@ -66,8 +66,8 @@ in real configurations before the last step below.
 `dirvana allow` stays. An unknown repository can still define an alias named `ls`, or put its own directory in
 front of `PATH`. Only the second approval goes.
 
-Templates must hold to the rule too. They cannot run commands, but Sprig's `getHostByName` does a network
-lookup: it should be taken out of the functions templates can call.
+Templates hold to the rule too. They cannot run commands, and since PR #47 neither use the network
+(`getHostByName` is refused) nor hold a `cd` for long.
 
 ### Steps
 
@@ -265,7 +265,7 @@ Recommended: 2, as a separate change.
 ## Order
 
 1. PR #47: load on change, documentation without `sh:`.
-2. Point at `sh:` in `validate` and `status`; take `getHostByName` out.
+2. Point at `sh:` in `validate` and `status`.
 3. `prepend`.
 4. `dirvana run`, and the authorization notice once decided.
 5. Major version without `sh:`, and with functions run as aliases are if that is confirmed, once real

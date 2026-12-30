@@ -183,7 +183,7 @@ func TestExec_Conditions(t *testing.T) {
   cond:
     command: echo "condition-met"
     when:
-      var: DIRVANA_TEST_UNSET_VAR
+      var: DV_TEST_UNSET_VAR
 `)
 		env.allow(t)
 
@@ -193,7 +193,7 @@ func TestExec_Conditions(t *testing.T) {
 		// The condition guards the command: it must not run anyway
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "condition not met for alias 'cond'")
-		assert.Contains(t, err.Error(), "DIRVANA_TEST_UNSET_VAR", "the error must say which condition failed")
+		assert.Contains(t, err.Error(), "DV_TEST_UNSET_VAR", "the error must say which condition failed")
 		assert.False(t, call.called)
 	})
 

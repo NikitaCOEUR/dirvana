@@ -122,21 +122,21 @@ func TestParseState_EmptyAndInvalid(t *testing.T) {
 }
 
 func TestNextState_RecordsWhereEachVariableCameFrom(t *testing.T) {
-	t.Setenv("DIRVANA_TEST_SET", "user value")
-	t.Setenv("DIRVANA_TEST_KEPT", "dirvana's value")
-	t.Setenv("DIRVANA_TEST_UNSET", "")
-	require.NoError(t, os.Unsetenv("DIRVANA_TEST_UNSET"))
+	t.Setenv("DV_TEST_SET", "user value")
+	t.Setenv("DV_TEST_KEPT", "dirvana's value")
+	t.Setenv("DV_TEST_UNSET", "")
+	require.NoError(t, os.Unsetenv("DV_TEST_UNSET"))
 
-	prev := State{Env: map[string]*string{"DIRVANA_TEST_KEPT": ptr("before dirvana")}}
+	prev := State{Env: map[string]*string{"DV_TEST_KEPT": ptr("before dirvana")}}
 	next := NextState(prev, []string{"b", "a"}, nil,
-		[]string{"DIRVANA_TEST_SET", "DIRVANA_TEST_KEPT", "DIRVANA_TEST_UNSET"})
+		[]string{"DV_TEST_SET", "DV_TEST_KEPT", "DV_TEST_UNSET"})
 
 	assert.Equal(t, []string{"a", "b"}, next.Aliases, "the same definitions give the same state")
 	assert.Equal(t, map[string]*string{
-		"DIRVANA_TEST_SET": ptr("user value"),
+		"DV_TEST_SET": ptr("user value"),
 		// The process sees dirvana's own value: the original one is the
 		// value recorded when dirvana first set it
-		"DIRVANA_TEST_KEPT":  ptr("before dirvana"),
-		"DIRVANA_TEST_UNSET": nil,
+		"DV_TEST_KEPT":  ptr("before dirvana"),
+		"DV_TEST_UNSET": nil,
 	}, next.Env)
 }

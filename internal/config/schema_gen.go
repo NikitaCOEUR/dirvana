@@ -166,12 +166,15 @@ func main() {
 
 	// Customize SchemaConfig to use patternProperties for aliases, functions, and env
 	if schemaConfig, ok := schema.Definitions["SchemaConfig"]; ok {
+		notReserved := &jsonschema.Schema{Not: &jsonschema.Schema{Pattern: config.ReservedPattern}}
+
 		// Convert aliases from additionalProperties to patternProperties
 		if aliases, ok := schemaConfig.Properties.Get("aliases"); ok {
 			aliases.PatternProperties = map[string]*jsonschema.Schema{
 				config.NamePattern: aliases.AdditionalProperties,
 			}
 			aliases.AdditionalProperties = jsonschema.FalseSchema
+			aliases.PropertyNames = notReserved
 		}
 
 		// Convert functions from additionalProperties to patternProperties
@@ -180,6 +183,7 @@ func main() {
 				config.NamePattern: functions.AdditionalProperties,
 			}
 			functions.AdditionalProperties = jsonschema.FalseSchema
+			functions.PropertyNames = notReserved
 		}
 
 		// Convert env from additionalProperties to patternProperties
@@ -188,6 +192,7 @@ func main() {
 				config.EnvNamePattern: env.AdditionalProperties,
 			}
 			env.AdditionalProperties = jsonschema.FalseSchema
+			env.PropertyNames = notReserved
 		}
 	}
 

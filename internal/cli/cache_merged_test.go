@@ -146,14 +146,14 @@ functions:
 func TestExport_RefreshesASnapshotWhoseTemplatesExpandedDifferently(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	env := newTestEnv(t)
-	env.writeConfig(t, "aliases:\n  e: echo val={{ env \"DIRVANA_TEST_FOO\" }}\n")
+	env.writeConfig(t, "aliases:\n  e: echo val={{ env \"DV_TEST_FOO\" }}\n")
 	env.allow(t)
 	project, err := os.Getwd()
 	require.NoError(t, err)
 
-	t.Setenv("DIRVANA_TEST_FOO", "1")
+	t.Setenv("DV_TEST_FOO", "1")
 	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
-	t.Setenv("DIRVANA_TEST_FOO", "2")
+	t.Setenv("DV_TEST_FOO", "2")
 	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
 
 	assert.Equal(t, "echo val=2", cachedEntry(t, env.CachePath, project).MergedAliases["e"].Command)

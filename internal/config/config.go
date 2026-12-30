@@ -49,6 +49,7 @@ const (
 
 // cachedConfig stores a parsed config with its modification time and hash
 type cachedConfig struct {
+	err     error // why it could not be loaded
 	config  *Config
 	modTime time.Time
 	size    int64
@@ -122,8 +123,8 @@ func (l *Loader) Load(path string) (*Config, error) {
 	l.mu.RLock()
 	cached := l.parsedCache[path]
 	l.mu.RUnlock()
-	if cached != nil && cached.config != nil && cached.describes(fileInfo) {
-		return cached.config, nil
+	if cached != nil && (cached.config != nil || cached.err != nil) && cached.describes(fileInfo) {
+		return cached.config, cached.err
 	}
 
 	// File was modified or not cached, need to load it
@@ -135,20 +136,22 @@ func (l *Loader) Load(path string) (*Config, error) {
 
 	cfg, _, err := parse(path, data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
+		cfg, err = nil, fmt.Errorf("failed to load config: %w", err)
 	}
 
-	// Cache the parsed config with write lock
+	// Cache the parsed config with write lock. An error too: export asks
+	// several times, and each would wait for a file that is too slow.
 	l.mu.Lock()
 	l.parsedCache[path] = &cachedConfig{
 		config:  cfg,
+		err:     err,
 		modTime: fileInfo.ModTime(),
 		size:    fileInfo.Size(),
 		hash:    hashContent(data),
 	}
 	l.mu.Unlock()
 
-	return cfg, nil
+	return cfg, err
 }
 
 // Hash computes SHA-256 hash of a config file

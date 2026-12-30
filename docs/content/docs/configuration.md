@@ -139,6 +139,8 @@ env:
 
 A variable that extends its own value always starts from the one it had before Dirvana, so it does not grow as you move around the project. What you change yourself, such as by activating a virtualenv, is kept. Deactivate a virtualenv before leaving the project it was activated in: `deactivate` puts back the `PATH` it found there.
 
+Names starting with `DIRVANA_` or `__dirvana` are reserved: Dirvana ignores them in a config, and `dirvana validate` reports them.
+
 ### When You Need a Command
 
 Run it where its result is used, in an alias or a function. The value is then always current, nothing runs on `cd`, and a secret does not stay in your session:

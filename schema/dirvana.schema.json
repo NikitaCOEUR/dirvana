@@ -149,6 +149,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Shell aliases - shortcuts for common commands"
         },
@@ -159,6 +164,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Shell functions - reusable command sequences"
         },
@@ -169,6 +179,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Environment variables (static or dynamic via shell commands)"
         },

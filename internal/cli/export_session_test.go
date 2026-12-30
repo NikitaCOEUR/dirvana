@@ -146,19 +146,19 @@ func TestExport_RestoresTheValueFromBeforeTheFirstProject(t *testing.T) {
 
 func TestExport_UnsetsAVariableThatDidNotExistBefore(t *testing.T) {
 	env := newTestEnv(t)
-	t.Setenv("DIRVANA_TEST_NEW_VAR", "")
-	require.NoError(t, os.Unsetenv("DIRVANA_TEST_NEW_VAR"))
-	env.writeConfig(t, "env:\n  DIRVANA_TEST_NEW_VAR: project\n")
+	t.Setenv("DV_TEST_NEW_VAR", "")
+	require.NoError(t, os.Unsetenv("DV_TEST_NEW_VAR"))
+	env.writeConfig(t, "env:\n  DV_TEST_NEW_VAR: project\n")
 	env.allow(t)
 	project, err := os.Getwd()
 	require.NoError(t, err)
 
 	session := newShellSession(t, env)
 	session.cd(t, project)
-	t.Setenv("DIRVANA_TEST_NEW_VAR", "project")
+	t.Setenv("DV_TEST_NEW_VAR", "project")
 
 	out := session.cd(t, env.Root)
-	assert.Contains(t, out, "unset DIRVANA_TEST_NEW_VAR")
+	assert.Contains(t, out, "unset DV_TEST_NEW_VAR")
 }
 
 func TestExport_SessionsDoNotDisturbEachOther(t *testing.T) {
