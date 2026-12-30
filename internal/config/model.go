@@ -1,6 +1,11 @@
 package config
 
-import "maps"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+)
 
 // Config is a dirvana configuration as the rest of dirvana uses it: every
 // value has its final type, templates are expanded, and what no shell could
@@ -11,6 +16,9 @@ type Config struct {
 	Env          map[string]EnvVar
 	LocalOnly    bool
 	IgnoreGlobal bool
+	// Templated says a template was expanded: the same files can give
+	// something else from another directory or with another environment
+	Templated bool
 }
 
 // AliasConfig is an alias. The persistent cache stores it as is.
@@ -29,9 +37,6 @@ type AliasConfig struct {
 type EnvVar struct {
 	Value string
 	Sh    string
-	// RefreshOnCd has Sh run again on every cd, not only when the
-	// configuration is loaded
-	RefreshOnCd bool
 	// SelfReferencing says the definition reads the variable itself, such as
 	// a PATH that puts a directory in front of $PATH
 	SelfReferencing bool
@@ -60,16 +65,12 @@ func (c *Config) GetEnvVars() (static, shell map[string]string) {
 	return static, shell
 }
 
-// RefreshedEnv returns the variables to compute again on every cd: name to
-// shell command
-func (c *Config) RefreshedEnv() map[string]string {
-	refreshed := make(map[string]string)
-	for name, v := range c.Env {
-		if v.Sh != "" && v.RefreshOnCd {
-			refreshed[name] = v.Sh
-		}
-	}
-	return refreshed
+// Digest identifies everything the configuration defines, templates expanded
+func (c *Config) Digest() string {
+	// Marshalling strings, booleans and maps cannot fail; map keys come sorted
+	data, _ := json.Marshal([]any{c.Aliases, c.Functions, c.Env})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16])
 }
 
 // SelfReferencingEnv returns the variables defined from their own value
@@ -94,6 +95,7 @@ func Merge(parent, child *Config) *Config {
 	merged := newConfig()
 	merged.LocalOnly = child.LocalOnly
 	merged.IgnoreGlobal = child.IgnoreGlobal
+	merged.Templated = parent.Templated || child.Templated
 
 	// Parent first, child overrides
 	maps.Copy(merged.Aliases, parent.Aliases)

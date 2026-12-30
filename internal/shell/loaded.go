@@ -16,29 +16,30 @@ type Loaded struct {
 	// Fingerprint changes with anything that would change the generated
 	// code: the directories, their config files, dirvana itself
 	Fingerprint string
-	// Refresh names the variables to compute again on every cd. Only names:
-	// their commands come from the config, which has to be authorized.
-	Refresh []string
+	// Digest is what the configuration came to (config.Config.Digest), when
+	// the same files can give something else on another cd: they hold
+	// templates or commands. Empty when they cannot.
+	Digest string
 }
 
 // SessionLoaded reads what the session was given, the zero value when unknown
 func SessionLoaded() Loaded {
-	fields := strings.Split(os.Getenv(LoadedVar), ":")
-	loaded := Loaded{Fingerprint: fields[0]}
-	if len(fields) > 1 {
-		loaded.Refresh = fields[1:]
-	}
-	return loaded
+	fingerprint, digest, _ := strings.Cut(os.Getenv(LoadedVar), ":")
+	return Loaded{Fingerprint: fingerprint, Digest: digest}
 }
 
-// Has reports whether l is known to be what other identifies
+// Has reports whether l is known to come from the files other identifies
 func (l Loaded) Has(other Loaded) bool {
 	return other.Fingerprint != "" && l.Fingerprint == other.Fingerprint
 }
 
 // GenerateLoaded generates the code recording l, to run last
 func GenerateLoaded(l Loaded, shell string) string {
-	return exportLine(shell, LoadedVar, strings.Join(append([]string{l.Fingerprint}, l.Refresh...), ":")) + "\n"
+	value := l.Fingerprint
+	if l.Digest != "" {
+		value += ":" + l.Digest
+	}
+	return exportLine(shell, LoadedVar, value) + "\n"
 }
 
 // GenerateUnloaded generates the code dropping the record, to run first, or

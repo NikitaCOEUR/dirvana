@@ -43,9 +43,8 @@ func TestSession_LoadsOnlyWhenTheConfigurationChanges(t *testing.T) {
 functions: {fn: echo fn}
 env:
   WHERE: "{{.DIRVANA_DIR}}"
-  ONCE: {sh: "echo once >> $LOG; pwd"}
-  EACH: {sh: "echo each >> $LOG; pwd", refresh: cd}
-  GROW: {sh: "echo $PWD:$GROW", refresh: cd}
+  EACH: {sh: "echo each >> $LOG; pwd"}
+  GROW: {sh: "echo $PWD:$GROW"}
   FIXED: {sh: "echo /bin:$FIXED"}
 `
 	for sh, steps := range hookSteps {
@@ -65,7 +64,8 @@ env:
 			write("home/x", "")
 			write("a/.dirvana.yml", config)
 			write("a/sub/deep/x", "")
-			write("a/child/.dirvana.yml", "aliases: {childonly: echo c}\nenv: {CHILD: yes}\n")
+			write("a/child/.dirvana.yml", "aliases: {childonly: echo c}\nenv: {CHILD: yes, HERE: '{{.USER_WORKING_DIR | base}}'}\n")
+			write("a/child/in/x", "")
 			write("a/denied/.dirvana.yml", "aliases: {no: echo no}\n")
 			write("twin/.dirvana.yml", config) // same content, other project
 
@@ -80,12 +80,12 @@ env:
 				require.NoError(t, err, string(out))
 			}
 
-			show := `s() { echo "$1 where=${WHERE:-} once=${ONCE:-} each=${EACH:-} grow=${GROW:-} fixed=${FIXED:-} child=${CHILD:-} ran=$(cat "$LOG" 2>/dev/null | tr '\n' ' ')"; rm -f "$LOG"; }
+			show := `s() { echo "$1 where=${WHERE:-} here=${HERE:-} each=${EACH:-} grow=${GROW:-} fixed=${FIXED:-} child=${CHILD:-} ran=$(cat "$LOG" 2>/dev/null | tr '\n' ' ')"; rm -f "$LOG"; }
 has() { for n in hi fn childonly no; do type $n >/dev/null 2>&1 && echo "has $n"; done; }
 `
 			truncate, edit := `eval 'unset -f fn'`, `echo 'env: {WHERE: edited}' > "$ROOT/a/.dirvana.yml"`
 			if sh == "fish" {
-				show = `function s; set -l ran (cat $LOG 2>/dev/null); set -q ran[1]; and set -a ran ""; echo "$argv[1] where=$WHERE once=$ONCE each=$EACH grow=$GROW fixed=$FIXED child=$CHILD ran=$ran"; rm -f $LOG; end
+				show = `function s; set -l ran (cat $LOG 2>/dev/null); set -q ran[1]; and set -a ran ""; echo "$argv[1] where=$WHERE here=$HERE each=$EACH grow=$GROW fixed=$FIXED child=$CHILD ran=$ran"; rm -f $LOG; end
 function has; for n in hi fn childonly no; type -q $n; and echo "has $n"; end; end
 `
 				truncate = `functions -e fn`
@@ -97,6 +97,7 @@ function has; for n in hi fn childonly no; type -q $n; and echo "has $n"; end; e
 				`go "$ROOT/a/sub/deep"`, "s deep",
 				`go "$ROOT/a/denied"`, "s denied", "has",
 				`go "$ROOT/a/child"`, "s child", "has",
+				`go "$ROOT/a/child/in"`, "s inner",
 				`go "$ROOT/a"`, "s back", "has",
 				`go "$ROOT/twin"`, "s twin",
 				`go "$ROOT"`, "s left", "has",
@@ -118,34 +119,35 @@ function has; for n in hi fn childonly no; type -q $n; and echo "has $n"; end; e
 			got, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(got))
 
-			want := `load where=/a once=/a each=/a grow=/a:g fixed=/bin:f child= ran=each once
+			want := `load where=/a here= each=/a grow=/a:g fixed=/bin:f child= ran=each
 has hi
 has fn
-sub where=/a once=/a each=/a/sub grow=/a/sub:g fixed=/bin:f child= ran=each
+sub where=/a here= each=/a/sub grow=/a/sub:g fixed=/bin:f child= ran=each
 has hi
-deep where=/a once=/a each=/a/sub/deep grow=/a/sub/deep:g fixed=/bin:f child= ran=each
-denied where=/a once=/a each=/a/denied grow=/a/denied:g fixed=/bin:f child= ran=each
+deep where=/a here= each=/a/sub/deep grow=/a/sub/deep:g fixed=/bin:f child= ran=each
+denied where=/a here= each=/a/denied grow=/a/denied:g fixed=/bin:f child= ran=each
 has hi
-child where=/a once=/a/child each=/a/child grow=/a/child:g fixed=/bin:f child=yes ran=each once
+child where=/a here=child each=/a/child grow=/a/child:g fixed=/bin:f child=yes ran=each
 has hi
 has fn
 has childonly
-back where=/a once=/a each=/a grow=/a:g fixed=/bin:f child= ran=each once
+inner where=/a here=in each=/a/child/in grow=/a/child/in:g fixed=/bin:f child=yes ran=each
+back where=/a here= each=/a grow=/a:g fixed=/bin:f child= ran=each
 has hi
 has fn
-twin where=/twin once=/twin each=/twin grow=/twin:g fixed=/bin:f child= ran=each once
-left where=mine once= each= grow=g fixed=f child= ran=
-again where=/a once=/a/sub each=/a/sub grow=/a/sub:g fixed=/bin:f child= ran=each once
-withheld where=/a once= each= grow=g fixed=f child= ran=
+twin where=/twin here= each=/twin grow=/twin:g fixed=/bin:f child= ran=each
+left where=mine here= each= grow=g fixed=f child= ran=
+again where=/a here= each=/a/sub grow=/a/sub:g fixed=/bin:f child= ran=each
+withheld where=/a here= each= grow=g fixed=f child= ran=
 has hi
 has fn
-edited where=edited once= each= grow=g fixed=f child= ran=
-out where=mine once= each= grow=g fixed=f child= ran=
+edited where=edited here= each= grow=g fixed=f child= ran=
+out where=mine here= each= grow=g fixed=f child= ran=
 `
 			var lines []string
 			for _, line := range strings.Split(strings.ReplaceAll(string(got), root, ""), "\n") {
 				// What dirvana says goes to stderr when there is no terminal
-				if regexp.MustCompile(`^(s|has|load|sub|deep|denied|child|back|twin|left|again|withheld|edited|out) `).MatchString(line) {
+				if regexp.MustCompile(`^(s|has|load|sub|deep|denied|child|inner|back|twin|left|again|withheld|edited|out) `).MatchString(line) {
 					lines = append(lines, strings.TrimRight(line, " "))
 				}
 			}

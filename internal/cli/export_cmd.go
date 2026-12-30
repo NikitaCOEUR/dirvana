@@ -131,7 +131,7 @@ func moveWithin(prevDir string, to location, state shell.State, targetShell stri
 	if len(to.configDirs) == 0 || !session.Has(to.loaded) || !state.Recorded() || prevDir == "" || prevDir == to.dir {
 		return "", false
 	}
-	code, ok := refreshSession(to.dir, session, state, targetShell, comps)
+	code, ok := recompute(to.dir, session, state, targetShell, comps)
 	if !ok {
 		return "", false
 	}
@@ -141,33 +141,41 @@ func moveWithin(prevDir string, to location, state shell.State, targetShell stri
 	return code, true
 }
 
-// refreshSession generates the code computing the variables with refresh: cd
-// again, and nothing else. It reports false when they need a consent they do
-// not have, or can no longer be read.
-func refreshSession(currentDir string, session shell.Loaded, state shell.State, targetShell string, comps *components) (string, bool) {
-	if len(session.Refresh) == 0 {
+// recompute generates the code for a cd that changed no config file: it runs
+// the env commands again, whose result may depend on the directory. It
+// reports false when that is not enough: the templates now give something
+// else, or the commands need a consent they do not have.
+func recompute(currentDir string, session shell.Loaded, state shell.State, targetShell string, comps *components) (string, bool) {
+	if session.Digest == "" {
 		return "", true
 	}
 
-	// Put back before the config is loaded, as for a full load, but only
-	// the variables that will be defined again
-	next, reset, undo := state.ResetSelfReferences(session.Refresh...)
+	// Loaded as for a full load, from the environment before dirvana, which
+	// a full load must then find as the session has it
+	next, reset, undo := state.ResetSelfReferences()
 	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
-	approved := err == nil && cfg != nil
-	if approved {
-		_, shellEnv := cfg.GetEnvVars()
-		approvalDir := core.ShellApprovalDir(core.ActiveConfigChain(currentDir, comps.auth, comps.config))
-		approved = !comps.auth.RequiresShellApproval(approvalDir, shellEnv)
-	}
-	if !approved {
-		// The full load starts from what the session really has
-		undo()
+	undo()
+	if err != nil || cfg == nil || cfg.Digest() != session.Digest {
 		return "", false
 	}
 
+	_, shellEnv := cfg.GetEnvVars()
+	if len(shellEnv) == 0 {
+		return "", true
+	}
+	approvalDir := core.ShellApprovalDir(core.ActiveConfigChain(currentDir, comps.auth, comps.config))
+	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
+		return "", false
+	}
+
+	// Templates have their value already: only the commands start over
+	again := slices.Sorted(maps.Keys(shellEnv))
+	if len(reset) > 0 {
+		next, reset, _ = state.ResetSelfReferences(again...)
+	}
 	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv())
 	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
-		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(cfg.RefreshedEnv()), true
+		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
 
 // Export generates and outputs shell code for the current directory
@@ -282,7 +290,9 @@ func Export(params ExportParams) error {
 	shellCode := shell.GenerateUnloaded(targetShell) + selfReset + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
 	if loaded := place.loaded; loaded.Fingerprint != "" {
-		loaded.Refresh = slices.Sorted(maps.Keys(mergedConfig.RefreshedEnv()))
+		if mergedConfig.Templated || len(shellEnv) > 0 {
+			loaded.Digest = mergedConfig.Digest()
+		}
 		shellCode += shell.GenerateLoaded(loaded, targetShell)
 	}
 	timer.Mark("generate_shell")

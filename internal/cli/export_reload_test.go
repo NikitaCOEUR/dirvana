@@ -33,7 +33,7 @@ func exportFrom(t *testing.T, env *testEnv, prev, dir string) string {
 }
 
 func TestExport_WithinTheSameConfiguration(t *testing.T) {
-	const refreshed = "env:\n  ONCE: {sh: echo once}\n  EACH: {sh: 'echo each', refresh: cd}\n"
+	const commands = "aliases: {hi: echo hi}\nenv:\n  EACH: {sh: pwd}\n  ROOT: '{{ .DIRVANA_DIR }}'\n"
 	setup := func(t *testing.T, content string) (env *testEnv, sub string) {
 		env = newTestEnv(t)
 		t.Setenv("DIRVANA_SHELL", shell.Bash)
@@ -46,7 +46,7 @@ func TestExport_WithinTheSameConfiguration(t *testing.T) {
 		return env, sub
 	}
 
-	t.Run("nothing to refresh", func(t *testing.T) {
+	t.Run("nothing to compute again", func(t *testing.T) {
 		env, sub := setup(t, "aliases: {hi: echo hi}\n")
 		assert.Contains(t, exportFrom(t, env, "", env.Dir), "alias hi=")
 		assert.Empty(t, exportFrom(t, env, env.Dir, sub))
@@ -65,16 +65,40 @@ func TestExport_WithinTheSameConfiguration(t *testing.T) {
 		assert.Contains(t, left, "unset "+shell.LoadedVar)
 	})
 
-	t.Run("refresh", func(t *testing.T) {
-		env, sub := setup(t, refreshed)
-		assert.Contains(t, exportFrom(t, env, "", env.Dir), "export ONCE=")
+	t.Run("commands", func(t *testing.T) {
+		env, sub := setup(t, commands)
+		assert.Contains(t, exportFrom(t, env, "", env.Dir), "alias hi=")
 		code := exportFrom(t, env, env.Dir, sub)
 		assert.Contains(t, code, "export EACH=")
-		assert.NotContains(t, code, "ONCE")
+		assert.NotContains(t, code, "ROOT")
+		assert.NotContains(t, code, "alias")
+	})
+
+	t.Run("templates giving the same", func(t *testing.T) {
+		env, sub := setup(t, "env: {ROOT: '{{ .DIRVANA_DIR }}'}\n")
+		exportFrom(t, env, "", env.Dir)
+		assert.Empty(t, exportFrom(t, env, env.Dir, sub))
+	})
+
+	t.Run("templates giving something else", func(t *testing.T) {
+		env, sub := setup(t, "aliases: {back: 'cd {{ .USER_WORKING_DIR }}'}\nenv: {WHERE: '{{ .USER_WORKING_DIR }}', HOW: '{{ env \"MOOD\" }}'}\n")
+		t.Setenv("MOOD", "good")
+		exportFrom(t, env, "", env.Dir)
+		assert.Contains(t, exportFrom(t, env, env.Dir, sub), "export WHERE='"+sub+"'")
+		store, err := cache.New(env.CachePath)
+		require.NoError(t, err)
+		entry, _ := store.Get(sub)
+		require.NotNil(t, entry)
+		assert.Equal(t, "cd "+sub, entry.MergedAliases["back"].Command)
+
+		again := filepath.Join(env.Dir, "again")
+		require.NoError(t, os.Mkdir(again, 0o755))
+		t.Setenv("MOOD", "bad")
+		assert.Contains(t, exportFrom(t, env, sub, again), "export HOW='bad'")
 	})
 
 	t.Run("consent withdrawn", func(t *testing.T) {
-		env, sub := setup(t, refreshed)
+		env, sub := setup(t, commands)
 		exportFrom(t, env, "", env.Dir)
 		require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, CachePath: env.CachePath, PathToRevoke: env.Dir, LogLevel: "error"}))
 		env.allow(t)

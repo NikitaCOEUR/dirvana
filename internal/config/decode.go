@@ -79,7 +79,25 @@ func (d *decoder) decode(raw map[string]any) (*Config, error) {
 
 	cfg.LocalOnly = d.flag(raw, "local_only")
 	cfg.IgnoreGlobal = d.flag(raw, "ignore_global")
+	cfg.Templated = holdsTemplate(raw)
 	return cfg, d.broken
+}
+
+// holdsTemplate reports whether a string anywhere in value may be a template
+func holdsTemplate(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, "{{")
+	case []any:
+		return slices.ContainsFunc(v, holdsTemplate)
+	case map[string]any:
+		for _, item := range v {
+			if holdsTemplate(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (d *decoder) problem(field, format string, args ...any) {
@@ -317,13 +335,6 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 		return v, ok
 	}
 
-	if refresh, present := m["refresh"]; present {
-		if v.RefreshOnCd = refresh == "cd"; !v.RefreshOnCd {
-			d.problem(at+"/refresh", "Must be cd, to run the command again on every cd; leave it out otherwise")
-		} else if _, hasSh := m["sh"]; !hasSh {
-			d.problem(at+"/refresh", "Only applies to a sh command")
-		}
-	}
 	if sh, present := m["sh"]; present {
 		s, ok := sh.(string)
 		switch {
