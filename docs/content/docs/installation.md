@@ -17,7 +17,7 @@ You need bash, zsh or fish on Linux, macOS or WSL. The bash that macOS ships, 3.
 Pick your platform: `Linux` or `Darwin` (macOS), then `x86_64` or `arm64` (Apple Silicon). The latest version is on the [releases page](https://github.com/NikitaCOEUR/dirvana/releases).
 
 ```bash
-VERSION=0.12.0
+VERSION=0.13.0
 PLATFORM=Linux_x86_64
 curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
   sudo tar -xz -C /usr/local/bin dirvana
@@ -37,7 +37,7 @@ In your [aqua](https://aquaproj.github.io/) config, with the version you want:
 
 ```yaml
 packages:
-  - name: NikitaCOEUR/dirvana@v0.12.0
+  - name: NikitaCOEUR/dirvana@v0.13.0
 ```
 
 ```bash

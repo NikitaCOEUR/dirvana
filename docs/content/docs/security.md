@@ -31,7 +31,9 @@ Read the lines marked ⚠️. They are the ones that act without you calling the
 
 ## After you allow
 
-The permission is for the directory, whatever its config becomes. When the config changes, by a `git pull` for instance, dirvana loads it and tells you once:
+The permission is for this directory's config, whatever it becomes. That config also applies in the directories below, but a config found in one of them needs its own `dirvana allow`.
+
+When the config changes, by a `git pull` for instance, dirvana loads it and tells you once:
 
 ```console
 dirvana: /home/you/shop/.dirvana.yml changed since you last saw it:
@@ -53,7 +55,7 @@ Templates cannot reach the network, and reading a file is limited to two seconds
 ## Details that matter
 
 - **Symlinks.** The permission goes to the real directory. Point the link elsewhere, and the new target needs its own.
-- **Subdirectories.** Allowing a directory does not allow a config deeper inside it.
+- **Subdirectories.** Allowing `~/code` does not allow the projects you clone into it, nor does allowing a project allow a config a `git pull` adds deeper inside.
 - **Shared machines.** `dirvana allow` warns when another user could change the file.
 - **The global config** is yours and needs no permission.
 - **Completion.** To complete a command, dirvana may run it, but only a compiled program that contains the marks of a completion protocol. [How completion is found](../advanced/completion#where-suggestions-come-from).
