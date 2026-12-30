@@ -1,8 +1,6 @@
 package setup
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,11 +89,7 @@ end
 	}
 
 	// Insert source line inside is-interactive block
-	newContent, err := s.insertIntoInteractiveBlock(content, sourceLine)
-	if err != nil {
-		return fmt.Errorf("failed to insert hook: %w", err)
-	}
-
+	newContent := s.insertIntoInteractiveBlock(content, sourceLine)
 	if err := atomicWrite(s.rcFile, []byte(newContent)); err != nil {
 		return fmt.Errorf("failed to update config file: %w", err)
 	}
@@ -104,48 +98,30 @@ end
 	return nil
 }
 
-// insertIntoInteractiveBlock inserts the source line inside the `if status is-interactive` block
-func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string) (string, error) {
-	var result bytes.Buffer
-	scanner := bufio.NewScanner(strings.NewReader(content))
+// insertIntoInteractiveBlock inserts the source line inside the `if status
+// is-interactive` block, leaving every line of the file as it is
+func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string) string {
+	hook := "    " + DirvanaComment + "\n" + sourceLine + "\n"
+	if content != "" && !strings.HasSuffix(content, "\n") {
+		content += "\n"
+	}
 
-	insertedHook := false
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-		result.WriteString(line + "\n")
-
-		// Right after the opening line, and nowhere else: the block's first
-		// "end" may close a nested if or function, and an else branch may sit
-		// before its own
-		if !insertedHook && opensInteractiveBlock(trimmed) {
-			result.WriteString("    " + DirvanaComment + "\n")
-			result.WriteString(sourceLine + "\n")
-			insertedHook = true
+	// Right after the opening line, and nowhere else: the block's first
+	// "end" may close a nested if or function, and an else branch may sit
+	// before its own
+	at := 0
+	for line := range strings.Lines(content) {
+		at += len(line)
+		if opensInteractiveBlock(strings.TrimSpace(line)) {
+			return content[:at] + hook + content[at:]
 		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("failed to scan file: %w", err)
+	// No such block: one more at the end
+	if content != "" && !strings.HasSuffix(content, "\n\n") {
+		content += "\n"
 	}
-
-	// If no is-interactive block found, create one at the end
-	if !insertedHook {
-		if !strings.HasSuffix(result.String(), "\n\n") {
-			if !strings.HasSuffix(result.String(), "\n") {
-				result.WriteString("\n")
-			}
-			result.WriteString("\n")
-		}
-		result.WriteString("if status is-interactive\n")
-		result.WriteString("    # Commands to run in interactive sessions can go here\n")
-		result.WriteString("    " + DirvanaComment + "\n")
-		result.WriteString(sourceLine + "\n")
-		result.WriteString("end\n")
-	}
-
-	return result.String(), nil
+	return content + "if status is-interactive\n    # Commands to run in interactive sessions can go here\n" + hook + "end\n"
 }
 
 // opensInteractiveBlock reports whether a line opens a block run by every
