@@ -280,3 +280,7 @@ func indexOf(s, substr string) int {
 	}
 	return -1
 }
+
+func TestGenerator_NothingForNoName(t *testing.T) {
+	assert.Empty(t, NewGenerator().Wrappers(nil))
+}

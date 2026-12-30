@@ -556,3 +556,21 @@ func unusableDir(t *testing.T) string {
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	return filepath.Join(file, "dir")
 }
+
+func TestAuth_RecordSeen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	a, err := New(path)
+	require.NoError(t, err)
+	project := t.TempDir()
+	seen := map[string]string{"aliases/k": "1234", "env/A": "5678"}
+
+	require.NoError(t, a.RecordSeen(project, "hash", seen), "one that was revoked meanwhile is left alone")
+	assert.Nil(t, a.GetAuth(project))
+
+	require.NoError(t, a.Allow(project))
+	require.NoError(t, a.RecordSeen(project, "hash", seen))
+	reloaded, err := New(path)
+	require.NoError(t, err)
+	assert.Equal(t, "hash", reloaded.GetAuth(project).SeenFile)
+	assert.Equal(t, seen, reloaded.GetAuth(project).Definitions())
+}
