@@ -5,7 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // Definitions identifies each thing a config file defines, as it is written:
@@ -43,16 +46,63 @@ func Definitions(path string) (map[string]string, error) {
 			if name != "" {
 				at += "/" + name
 			}
-			encoded, err := json.Marshal(definition)
-			if err != nil {
-				// What JSON cannot hold, such as .nan
-				encoded = []byte(fmt.Sprintf("%v", definition))
-			}
-			sum := sha256.Sum256(encoded)
+			sum := sha256.Sum256(spell(definition))
 			definitions[at] = hex.EncodeToString(sum[:8])
 		}
 	}
 	return definitions, nil
+}
+
+// spell writes a value so that two that load differently never read the same.
+// JSON does it for most, and what was recorded by earlier versions is in JSON.
+// But it writes the date 1979-05-27, which is refused, as the string
+// "1979-05-27", which is loaded, 1.0 as 1, and cannot hold .nan.
+func spell(value any) []byte {
+	if jsonTellsApart(value) {
+		if encoded, err := json.Marshal(value); err == nil {
+			return encoded
+		}
+	}
+	return []byte(spellTyped(value))
+}
+
+func jsonTellsApart(value any) bool {
+	switch v := value.(type) {
+	case nil, string, bool, int, int64, uint64, json.Number:
+		return true
+	case []any:
+		return !slices.ContainsFunc(v, func(item any) bool { return !jsonTellsApart(item) })
+	case map[string]any:
+		for _, item := range v {
+			if !jsonTellsApart(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// spellTyped writes the type of each value along, which is not JSON
+func spellTyped(value any) string {
+	var out strings.Builder
+	switch v := value.(type) {
+	case []any:
+		out.WriteString("list(")
+		for _, item := range v {
+			out.WriteString(spellTyped(item) + ",")
+		}
+		out.WriteString(")")
+	case map[string]any:
+		out.WriteString("mapping(")
+		for _, key := range slices.Sorted(maps.Keys(v)) {
+			out.WriteString(strconv.Quote(key) + ":" + spellTyped(v[key]) + ",")
+		}
+		out.WriteString(")")
+	default:
+		fmt.Fprintf(&out, "%T(%#v)", v, v)
+	}
+	return out.String()
 }
 
 // Changes compares two results of Definitions: "+ aliases/k" is new,

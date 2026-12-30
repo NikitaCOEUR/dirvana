@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -45,7 +46,7 @@ var (
 // decoder turns the parsed form of a config file into a Config
 type decoder struct {
 	vars map[string]string // template variables
-	// jsonNumbers says every number comes as a float64, as in JSON
+	// jsonNumbers says 8080.0 and 8080 are the same number, as in JSON
 	jsonNumbers bool
 	problems    []ValidationError
 	// broken is the first problem that makes the file unusable as a whole
@@ -444,12 +445,12 @@ func mentions(text, name string) bool {
 // decimal number: the parser already turned 1.20 into 1.2, so the spelling
 // the user meant is gone (in YAML it is read back from the file, see
 // keepEnvLiterals). JSON has one number type, so an integral JSON number is
-// an integer the user wrote, not a decimal.
+// an integer, however it is written.
 func (d *decoder) scalar(at string, value any) (string, bool) {
 	switch x := value.(type) {
 	case string:
 		return x, true
-	case bool, int, int64, uint64:
+	case bool, int, int64, uint64, json.Number:
 		return fmt.Sprint(x), true
 	case float64:
 		if d.jsonNumbers && x == math.Trunc(x) && !math.IsInf(x, 0) {
@@ -471,7 +472,7 @@ func kindOf(v any) string {
 		return "a string"
 	case bool:
 		return "a boolean"
-	case int, int64, uint64, float64:
+	case int, int64, uint64, float64, json.Number:
 		return "a number"
 	case []any:
 		return "a list"

@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // StateVar names the environment variable in which a shell session keeps
@@ -46,6 +47,9 @@ type State struct {
 	Env       map[string]*string `json:"env,omitempty"`
 	// Lists has the entries put in front of variables such as PATH
 	Lists map[string][]string `json:"lists,omitempty"`
+	// Bytes says each character of the strings stands for a byte. Only the
+	// recorded form has it, for a variable that is not UTF-8.
+	Bytes bool `json:"bytes,omitempty"`
 	// recorded says the session carried a state at all. Every export
 	// leaves one, empty or not, so only a session whose hook ran an older
 	// dirvana - or that lost its environment - has none.
@@ -76,6 +80,10 @@ func ParseState(value string) (State, error) {
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
 		return State{}, fmt.Errorf("invalid %s: %w", StateVar, err)
+	}
+	if state.Bytes {
+		state.Bytes = false
+		state = state.mapStrings(runesToBytes)
 	}
 	state.recorded = true
 	return state, nil
@@ -258,6 +266,17 @@ func GenerateEnvReset(next State, reset []string, shell string) string {
 // Value is the state as StateVar holds it: a single word of plain
 // characters, which ParseState reads back
 func (s State) Value() string {
+	// JSON would replace the bytes that are not UTF-8, and leaving the project
+	// would give the user another value than the one they had
+	valid := true
+	s.mapStrings(func(text string) string {
+		valid = valid && utf8.ValidString(text)
+		return text
+	})
+	if !valid {
+		s = s.mapStrings(bytesToRunes)
+		s.Bytes = true
+	}
 	// Marshalling strings, slices and maps cannot fail
 	data, _ := json.Marshal(s)
 	if len(data) > compressFrom {
@@ -269,6 +288,49 @@ func (s State) Value() string {
 		return compressedMark + base64.RawURLEncoding.EncodeToString(out.Bytes())
 	}
 	return base64.RawURLEncoding.EncodeToString(data)
+}
+
+// mapStrings returns s with f applied to each string it holds
+func (s State) mapStrings(f func(string) string) State {
+	each := func(texts []string) []string {
+		texts = slices.Clone(texts)
+		for i := range texts {
+			texts[i] = f(texts[i])
+		}
+		return texts
+	}
+	s.Aliases, s.Functions = each(s.Aliases), each(s.Functions)
+	env, lists := s.Env, s.Lists
+	s.Env, s.Lists = maps.Clone(env), maps.Clone(lists)
+	clear(s.Env)
+	clear(s.Lists)
+	for name, value := range env {
+		if value != nil {
+			mapped := f(*value)
+			value = &mapped
+		}
+		s.Env[f(name)] = value
+	}
+	for name, entries := range lists {
+		s.Lists[f(name)] = each(entries)
+	}
+	return s
+}
+
+func bytesToRunes(text string) string {
+	runes := make([]rune, len(text))
+	for i := range len(text) {
+		runes[i] = rune(text[i])
+	}
+	return string(runes)
+}
+
+func runesToBytes(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		out.WriteByte(byte(r & 0xff))
+	}
+	return out.String()
 }
 
 // sortedNames copies names in a stable order, so the same definitions

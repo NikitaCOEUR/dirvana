@@ -3,12 +3,14 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -75,6 +77,11 @@ func unmarshal(path string, data []byte) (raw map[string]any, format string, mor
 	// The mark some Windows editors start a file with is not part of the
 	// first key
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
+	// Bytes of another encoding would not survive the cache and the session
+	// state, which are JSON, and two of them would read as the same change
+	if !utf8.Valid(data) {
+		return nil, "", false, &syntaxError{format: "config", err: errors.New("the file is not in UTF-8")}
+	}
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
 		format = "YAML"
@@ -82,7 +89,8 @@ func unmarshal(path string, data []byte) (raw map[string]any, format string, mor
 	case ".toml":
 		format, err = "TOML", toml.Unmarshal(data, &raw)
 	case ".json":
-		format, err = "JSON", json.Unmarshal(data, &raw)
+		format = "JSON"
+		raw, err = unmarshalJSON(data)
 	default:
 		return nil, "", false, fmt.Errorf("unsupported config format: %s", ext)
 	}
@@ -90,6 +98,50 @@ func unmarshal(path string, data []byte) (raw map[string]any, format string, mor
 		return nil, "", false, &syntaxError{format: format, err: err}
 	}
 	return raw, format, moreDocuments, nil
+}
+
+// unmarshalJSON keeps the integers as written: as float64, the only number of
+// JSON by default, 9007199254740993 becomes 9007199254740992
+func unmarshalJSON(data []byte) (raw map[string]any, err error) {
+	// Refuses what follows the first value, which a decoder leaves unread
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	raw = nil
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, err
+	}
+	for key, value := range raw {
+		raw[key] = plainNumbers(value)
+	}
+	return raw, nil
+}
+
+// plainNumbers gives the numbers of a JSON value the types of the other
+// formats, but for the integers too long for them
+func plainNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n
+		}
+		if !strings.ContainsAny(v.String(), ".eE") {
+			return v
+		}
+		f, _ := v.Float64() // json.Unmarshal read it already
+		return f
+	case []any:
+		for i := range v {
+			v[i] = plainNumbers(v[i])
+		}
+	case map[string]any:
+		for key := range v {
+			v[key] = plainNumbers(v[key])
+		}
+	}
+	return value
 }
 
 // unmarshalYAML reads the first document of a YAML file that holds anything,
