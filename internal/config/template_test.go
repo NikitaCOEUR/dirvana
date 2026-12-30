@@ -282,6 +282,7 @@ func TestExpandTemplate_Limits(t *testing.T) {
 		`{{ getHostByName "localhost" }}`,
 		`{{ until 2000000000 }}`,
 		`{{ untilStep 0 2000000000 1 }}`,
+		`{{ randBytes 1500000000 }}`,
 		`{{ seq 2000000000 }}`,
 		`{{ repeat 2000000000 "x" }}`,
 		`{{ repeat 1000000 "long" }}`,

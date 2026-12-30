@@ -91,6 +91,13 @@ func limitFuncs(funcs template.FuncMap) {
 			return indent(n, s), nil
 		}
 	}
+	randBytes := funcs["randBytes"].(func(int) (string, error))
+	funcs["randBytes"] = func(n int) (string, error) {
+		if err := count(n); err != nil {
+			return "", err
+		}
+		return randBytes(n)
+	}
 	for _, name := range []string{"randAlphaNum", "randAlpha", "randAscii", "randNumeric"} {
 		random := funcs[name].(func(int) string)
 		funcs[name] = func(n int) (string, error) {
