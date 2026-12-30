@@ -52,7 +52,7 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 		fmt.Println("⚠️  There is no config in this directory")
 		for _, above := range config.FindConfigFiles(dir) {
 			if allowed, err := authMgr.IsAllowed(filepath.Dir(above)); err == nil && !allowed {
-				fmt.Printf("   For %s, run: dirvana allow %s\n", tui.Escape(above), dirArgument(filepath.Dir(above)))
+				fmt.Printf("   For %s, run: dirvana allow %s\n", tui.Escape(above), pathArgument(filepath.Dir(above)))
 			}
 		}
 		recordSeen(dir, noConfig, nil, authMgr, log)
@@ -189,7 +189,7 @@ func changeNotice(path string, changes []string) string {
 	if more := len(changes) - len(shown); more > 0 {
 		fmt.Fprintf(&b, "  and %d more\n", more)
 	}
-	b.WriteString("  Not expected? Run: dirvana revoke " + dirArgument(filepath.Dir(path)) + "\n")
+	b.WriteString("  Not expected? Run: dirvana revoke " + pathArgument(filepath.Dir(path)) + "\n")
 	return b.String()
 }
 

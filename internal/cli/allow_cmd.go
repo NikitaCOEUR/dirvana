@@ -88,9 +88,9 @@ func Allow(params AllowParams) error {
 	return nil
 }
 
-// dirArgument writes a directory so that it can be pasted after a command
-func dirArgument(dir string) string {
-	return tui.Escape(shell.CommandWord(detectTargetShell(), dir))
+// pathArgument writes a path so that it can be pasted after a command
+func pathArgument(path string) string {
+	return tui.Escape(shell.CommandWord(detectTargetShell(), path))
 }
 
 // warnOthersCanWrite tells when another user of the machine could change the
@@ -107,7 +107,7 @@ func warnOthersCanWrite(dir string) {
 		}
 		// Not for the group: with a umask of 002, it is the user alone
 		if info.Mode().Perm()&0o002 != 0 {
-			fmt.Printf("⚠️  Any user of this machine can change %s, and so what runs in your shell\n   Run: chmod o-w %s\n", tui.Escape(p), tui.Escape(p))
+			fmt.Printf("⚠️  Any user of this machine can change %s, and so what runs in your shell\n   Run: chmod o-w %s\n", tui.Escape(p), pathArgument(p))
 		}
 		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid != 0 && int(stat.Uid) != os.Getuid() {
 			fmt.Printf("⚠️  Another user (id %d) owns %s, and can change what runs in your shell\n", stat.Uid, tui.Escape(p))
@@ -223,7 +223,7 @@ func Revoke(params RevokeParams) error {
 	// What applies there may come from above, and still does
 	for _, path := range config.FindConfigFiles(filepath.Dir(params.PathToRevoke)) {
 		if allowed, err := authMgr.IsAllowed(filepath.Dir(path)); err == nil && allowed {
-			fmt.Printf("  %s is still authorized. To revoke it: dirvana revoke %s\n", tui.Escape(path), dirArgument(filepath.Dir(path)))
+			fmt.Printf("  %s is still authorized. To revoke it: dirvana revoke %s\n", tui.Escape(path), pathArgument(filepath.Dir(path)))
 		}
 	}
 

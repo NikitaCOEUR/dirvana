@@ -149,28 +149,17 @@ func matchHook(shellName, installed string) (binaryPath string, matches bool) {
 		return "", false
 	}
 
-	prefix, rest, found := strings.Cut(pattern, hookBinarySentinel)
-	if !found {
-		return "", installed == pattern
-	}
-	if !strings.HasPrefix(installed, prefix) {
+	prefix, rest, _ := strings.Cut(pattern, hookBinarySentinel)
+	after, ok := strings.CutPrefix(installed, prefix)
+	if !ok {
 		return "", false
 	}
 
 	// The path runs until the literal text the template puts after it
-	separator := rest
-	if i := strings.Index(rest, hookBinarySentinel); i >= 0 {
-		separator = rest[:i]
-	}
-
-	after := installed[len(prefix):]
-	candidate := after
-	if separator != "" {
-		end := strings.Index(after, separator)
-		if end < 0 {
-			return "", false
-		}
-		candidate = after[:end]
+	separator, _, _ := strings.Cut(rest, hookBinarySentinel)
+	candidate, _, ok := strings.Cut(after, separator)
+	if !ok {
+		return "", false
 	}
 
 	// A path the template had to quote reads back without its quotes.
