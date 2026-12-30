@@ -4,11 +4,16 @@ __dirvana_hook() {
 
   # Minimal hook: all logic is in 'dirvana export' for auto-updates
   # Capture output and fail silently if dirvana doesn't work
-  local __dirvana_code
-  __dirvana_code=$({{.BinaryPath}} export --prev "${DIRVANA_PREV_DIR:-}" 2>/dev/null) || return 0
-
-  [[ -n "$__dirvana_code" ]] && eval "$__dirvana_code"
+  local __dirvana_code __dirvana_prev="${DIRVANA_PREV_DIR:-}"
+  # Recorded first: after Ctrl-C on a command that hangs, the next prompt
+  # would otherwise run it again, and the shell never come back
   typeset -g DIRVANA_PREV_DIR="$PWD"
+  if ! __dirvana_code=$({{.BinaryPath}} export --prev "$__dirvana_prev" 2>/dev/null); then
+    DIRVANA_PREV_DIR="$__dirvana_prev"
+    return 0
+  fi
+  [[ -n "$__dirvana_code" ]] && eval "$__dirvana_code"
+  return 0
 }
 
 # Export DIRVANA_SHELL for reliable shell detection
@@ -16,6 +21,15 @@ export DIRVANA_SHELL=zsh
 
 autoload -U add-zsh-hook
 add-zsh-hook chpwd __dirvana_hook
+
+# A cd made without a terminal on stdin, as in a key binding or a function
+# with its input redirected, waits for the next prompt
+__dirvana_catch_up() {
+  if [[ "$PWD" != "${DIRVANA_PREV_DIR:-}" ]]; then
+    __dirvana_hook
+  fi
+}
+add-zsh-hook precmd __dirvana_catch_up
 
 # Run on startup
 __dirvana_hook

@@ -65,6 +65,15 @@ func (g *Generator) recordGiven(name string) []string {
 	return []string{fmt.Sprintf("export %s%s=\"$%s\"", givenPrefix, name, name)}
 }
 
+// tellReadOnly returns the line saying that a variable is skipped (see
+// unlessReadOnly), which the other shells do by themselves
+func (g *Generator) tellReadOnly(name string) []string {
+	if g.Shell != Zsh {
+		return nil
+	}
+	return []string{fmt.Sprintf("[[ ${(t)%[1]s-} != *readonly* ]] || echo 'dirvana: variable %[1]s not set: it is read-only' >&2", name)}
+}
+
 // binary returns the dirvana to call, as one command word of the target shell
 func (g *Generator) binary() string {
 	if g.Binary == "" {
@@ -279,7 +288,8 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 			// may be too long is worth a subshell to count its bytes
 			fmt.Sprintf("if [[ ${#__dirvana_value} -gt %d && $(LC_ALL=C; echo ${#__dirvana_value}) -gt %d ]]; then", MaxValue/4, MaxValue),
 			tooLong, "else",
-			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
+			fmt.Sprintf("%sexport %s=%s\"$__dirvana_value\"", unlessReadOnly(g.Shell, name), name, g.shPrefix(name)))
+		parts = append(parts, g.tellReadOnly(name)...)
 		if given != "" {
 			parts = append(parts, given)
 		}
@@ -334,6 +344,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	if len(staticEnv) > 0 {
 		parts = append(parts, "\n# Environment Variables")
 		for _, key := range sortedKeys(staticEnv) {
+			parts = append(parts, g.tellReadOnly(key)...)
 			parts = append(parts, exportLine(g.Shell, key, staticEnv[key]))
 			parts = append(parts, g.recordGiven(key)...)
 		}

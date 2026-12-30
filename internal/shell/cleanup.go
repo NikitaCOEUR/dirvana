@@ -432,7 +432,7 @@ func exportLine(shell, name, value string) string {
 	if shell == Fish {
 		return "set -gx " + name + " " + quote(Fish, value)
 	}
-	return "export " + name + "=" + quote(shell, value)
+	return unlessReadOnly(shell, name) + "export " + name + "=" + quote(shell, value)
 }
 
 // unsetLine removes a variable
@@ -440,5 +440,16 @@ func unsetLine(shell, name string) string {
 	if shell == Fish {
 		return "set -e " + name
 	}
-	return "unset " + name
+	return unlessReadOnly(shell, name) + "unset " + name
+}
+
+// unlessReadOnly returns what makes the rest of the line skip a variable zsh
+// or the user made read-only. Zsh stops the whole generated code at an
+// attempt to change one: the session would lose the rest of its project, and
+// could no longer leave it. Bash and fish only say so and go on.
+func unlessReadOnly(shell, name string) string {
+	if shell != Zsh || strings.HasPrefix(name, "DIRVANA_") {
+		return ""
+	}
+	return "[[ ${(t)" + name + "-} = *readonly* ]] || "
 }

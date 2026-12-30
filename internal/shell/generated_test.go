@@ -270,3 +270,30 @@ func TestZsh_WrappersKnowTheirNameWhateverTheOptions(t *testing.T) {
 		assert.Equal(t, "exec two x\nexec one y\n", string(out), options)
 	}
 }
+
+// Sourcing the hook succeeds, or a new shell shows a failure and set -e ends
+// it, and leaves nothing in the environment that calls the hook
+func TestHook_BashSourced(t *testing.T) {
+	code, err := GenerateHookCode(Bash, "dirvana")
+	require.NoError(t, err)
+	stdout, stderr := runGenerated(t, Bash, "", "set -e\nunset DIRVANA_STATE\nexport PROMPT_COMMAND=mine\n"+code,
+		`echo "$? $PROMPT_COMMAND"; bash --norc -c 'echo "${PROMPT_COMMAND-none}"'`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "0 __dirvana_hook;mine\nnone\n", stdout)
+}
+
+// Zsh stops the code at a change to a read-only variable: the rest must load
+// all the same, and unload later
+func TestGenerated_ZshReadOnlyVariable(t *testing.T) {
+	given := State{Env: map[string]*string{"LAST": nil, "PPID": nil, "RO": nil}, recorded: true}
+	env := map[string]string{"LAST": "x", "PPID": "1", "RO": "2"}
+	load := NewGenerator().WithShell(Zsh).Generate(nil, nil, env, map[string]string{"RO": "echo 3", "SH": "echo s"}, nil)
+	leave := GenerateCleanupCode(given, State{}, Zsh)
+	for _, option := range []string{"err_exit", "no_unset", "ksh_arrays"} {
+		stdout, stderr := runGenerated(t, Zsh, "", "setopt "+option+"\nRO=user; typeset -r RO\n"+load,
+			`echo "$LAST $RO $SH"`+"\n"+leave+`echo "${LAST-gone} $RO"`)
+		assert.Equal(t, "x user s\ngone user\n", stdout, option)
+		assert.Contains(t, stderr, "variable PPID not set: it is read-only", option)
+		assert.NotContains(t, stderr, "read-only variable", option)
+	}
+}

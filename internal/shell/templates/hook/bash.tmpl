@@ -5,11 +5,15 @@ __dirvana_hook() {
   [[ ! -t 0 ]] && return "$__dirvana_status"
   # Only run if directory changed; all logic is in 'dirvana export'
   if [[ "$PWD" != "${DIRVANA_PREV_DIR:-}" ]]; then
-    local __dirvana_code
-    __dirvana_code=$({{.BinaryPath}} export --prev "${DIRVANA_PREV_DIR:-}" 2>/dev/null) || return "$__dirvana_status"
-
-    [[ -n "$__dirvana_code" ]] && eval "$__dirvana_code"
+    local __dirvana_code __dirvana_prev="${DIRVANA_PREV_DIR:-}"
+    # Recorded first: after Ctrl-C on a command that hangs, the next prompt
+    # would otherwise run it again, and the shell never come back
     DIRVANA_PREV_DIR="$PWD"
+    if ! __dirvana_code=$({{.BinaryPath}} export --prev "$__dirvana_prev" 2>/dev/null); then
+      DIRVANA_PREV_DIR="$__dirvana_prev"
+      return "$__dirvana_status"
+    fi
+    [[ -n "$__dirvana_code" ]] && eval "$__dirvana_code"
   fi
   return "$__dirvana_status"
 }
@@ -22,7 +26,14 @@ if [[ -z "${PROMPT_COMMAND:-}" ]]; then
 elif [[ ! "${PROMPT_COMMAND}" =~ __dirvana_hook ]]; then
   PROMPT_COMMAND="__dirvana_hook;${PROMPT_COMMAND}"
 fi
+# A user's own may be exported. Functions are not: a bash started without this
+# file would complain at each prompt that it does not know the hook.
+export -n PROMPT_COMMAND
 
-# Run on startup; ~/.bashrc sourced again may have redefined things: load all
-[[ -n "${DIRVANA_STATE:-}" ]] && DIRVANA_PREV_DIR=
+# Run on startup; ~/.bashrc sourced again may have redefined things: load all.
+# The hook hands on the status it finds, which must not be that of a test: a
+# new shell would show a failure, or end at once with set -e.
+if [[ -n "${DIRVANA_STATE:-}" ]]; then
+  DIRVANA_PREV_DIR=
+fi
 __dirvana_hook

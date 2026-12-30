@@ -295,9 +295,9 @@ func TestGenerateHookCode_MinimalDesign(t *testing.T) {
 			code, err := GenerateHookCode(shell, "dirvana")
 			assert.NoError(t, err)
 
-			// Should be minimal (less than 30 lines)
+			// Should be minimal
 			lines := strings.Split(code, "\n")
-			assert.Less(t, len(lines), 30, "hook should be minimal")
+			assert.Less(t, len(lines), 45, "hook should be minimal")
 
 			// Should delegate to 'dirvana export'
 			assert.Contains(t, code, "dirvana export")
