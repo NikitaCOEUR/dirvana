@@ -1,221 +1,74 @@
 ---
-title: "Template Variables"
+title: "Templates"
+description: "Values worked out from where you are, without running a command."
 weight: 42
 ---
 
-# Template Variables
+# Templates
 
-Use Go templates with [Sprig functions](http://masterminds.github.io/sprig/) for dynamic path references and string manipulation.
-
----
-
-## Available Variables
-
-### `{{.DIRVANA_DIR}}`
-
-Directory containing the `.dirvana.yml` file where the variable is defined.
+Values worked out from where you are, without running a command.
 
 ```yaml
 env:
-  PROJECT_ROOT: "{{.DIRVANA_DIR}}"
-  BUILD_DIR: "{{.DIRVANA_DIR}}/build"
+  PROJECT_NAME: "{{ base .DIRVANA_DIR }}"
 ```
 
-### `{{.USER_WORKING_DIR}}`
+Templates are [Go templates](https://pkg.go.dev/text/template) with the [Sprig functions](https://masterminds.github.io/sprig/). They work in variables, `prepend` entries, aliases, conditions and functions.
 
-Directory where you invoked the command.
+## The two directories
+
+| | |
+|---|---|
+| `{{ .DIRVANA_DIR }}` | The directory of the file the template is written in. |
+| `{{ .USER_WORKING_DIR }}` | The directory you are in. It changes on every `cd`. |
+
+A child project that inherits a value from its parent gets the parent's directory in it:
+
+```yaml {filename="~/shop/.dirvana.yml"}
+env:
+  SHOP_ROOT: "{{ .DIRVANA_DIR }}"   # ~/shop, in ~/shop/api too
+```
+
+## Useful functions
+
+In `~/work/my-shop`:
+
+| Template | Gives |
+|---|---|
+| `{{ base .DIRVANA_DIR }}` | `my-shop` |
+| `{{ dir .DIRVANA_DIR }}` | `/home/you/work` |
+| `{{ base .DIRVANA_DIR \| upper }}` | `MY-SHOP` |
+| `{{ base .DIRVANA_DIR \| replace "-" "_" }}` | `my_shop` |
+| `{{ .DIRVANA_DIR \| sha256sum \| trunc 8 }}` | eight characters unique to this project |
+| `{{ env "HOME" }}` | your home directory |
+
+YAML needs quotes around a value that starts with `{{`. Use single ones when the template has double quotes inside:
 
 ```yaml
 env:
-  CURRENT_DIR: "{{.USER_WORKING_DIR}}"
+  KUBECONFIG: '{{ env "HOME" }}/.kube/{{ base .DIRVANA_DIR }}'
 ```
 
----
-
-## Hierarchical Configs
-
-Each `.dirvana.yml` file gets its own `DIRVANA_DIR`:
-
-```yaml
-# Parent: /project/.dirvana.yml
-env:
-  PROJECT_ROOT: "{{.DIRVANA_DIR}}"  # /project
-
-# Child: /project/backend/.dirvana.yml
-env:
-  BACKEND_ROOT: "{{.DIRVANA_DIR}}"  # /project/backend
-  # Inherits PROJECT_ROOT=/project from parent
-```
-
----
-
-## Sprig Functions
-
-Sprig provides 100+ functions for string manipulation:
-
-### Path Manipulation
-
-```yaml
-env:
-  # Extract directory name
-  PROJECT_NAME: "{{.DIRVANA_DIR | base}}"              # myproject
-
-  # Get parent directory
-  PARENT_DIR: "{{.DIRVANA_DIR | dir}}"                 # /home/user/projects
-```
-
-### String Transformation
-
-```yaml
-env:
-  # Uppercase
-  PROJECT_UPPER: "{{.DIRVANA_DIR | base | upper}}"     # MYPROJECT
-
-  # Lowercase
-  PROJECT_LOWER: "{{.DIRVANA_DIR | base | lower}}"     # myproject
-
-  # Replace
-  PROJECT_CLEAN: "{{.DIRVANA_DIR | base | replace \"-\" \"_\"}}"
-```
-
-### Hash Functions
-
-```yaml
-env:
-  # Generate unique project ID
-  PROJECT_ID: "{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-
-  # Cache key
-  CACHE_KEY: "build-{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-```
-
----
-
-## Use Cases
-
-### Monorepos
-
-Each service has its own `DIRVANA_DIR`:
-
-```yaml
-# /monorepo/service-a/.dirvana.yml
-env:
-  SERVICE_ROOT: "{{.DIRVANA_DIR}}"
-  SERVICE_NAME: "{{.DIRVANA_DIR | base}}"
-  BUILD_DIR: "{{.DIRVANA_DIR}}/dist"
-
-aliases:
-  build: "cd {{.DIRVANA_DIR}} && make build"
-```
-
-### Build Paths
-
-Reference build directories relative to project root:
-
-```yaml
-env:
-  PROJECT_ROOT: "{{.DIRVANA_DIR}}"
-  BUILD_DIR: "{{.DIRVANA_DIR}}/build"
-  CONFIG_FILE: "{{.DIRVANA_DIR}}/config.yml"
-
-aliases:
-  # Always build from project root
-  build: "cd {{.DIRVANA_DIR}} && make build"
-```
-
-### Unique Identifiers
-
-Generate cache keys or Docker tags:
-
-```yaml
-env:
-  # Unique ID based on project path
-  PROJECT_ID: "{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-
-  # Docker tag
-  DOCKER_TAG: "{{.DIRVANA_DIR | base}}-{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-```
-
-### Dynamic Configs
-
-Create project-specific configuration paths:
-
-```yaml
-env:
-  # Generate unique kubeconfig per project
-  KUBECONFIG: "/tmp/kubeconfig-{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-
-  # Generate unique talosconfig
-  TALOSCONFIG: "/tmp/talosconfig-{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-```
-
----
-
-## Templates in Aliases
+## Always from the root
 
 ```yaml
 aliases:
-  # Always build from project root
-  build: "cd {{.DIRVANA_DIR}} && make build"
-
-  # Multi-line with templates
-  info: |
-    echo "Project: {{.DIRVANA_DIR | base}}"
-    echo "Location: {{.DIRVANA_DIR}}"
-    echo "Current dir: {{.USER_WORKING_DIR}}"
-
-  # Use in conditionals
-  deploy:
-    when:
-      file: "{{.DIRVANA_DIR}}/deploy.sh"
-    command: "{{.DIRVANA_DIR}}/deploy.sh --id={{.DIRVANA_DIR | sha256sum | trunc 8}}"
+  build: cd "{{ .DIRVANA_DIR }}" && make build
 ```
 
----
+The alias runs in a process of its own, so you stay where you are.
 
-## Templates in Functions
+## Templates meant for other tools
 
-```yaml
-functions:
-  # Run any command from the project root
-  at-root: cd "{{.DIRVANA_DIR}}" && "$@"
-
-  # Show project info
-  project-info: |
-    echo "Project: {{.DIRVANA_DIR | base}}"
-    echo "Path: {{.DIRVANA_DIR}}"
-```
-
----
-
-## Available Sprig Functions
-
-See the [Sprig documentation](http://masterminds.github.io/sprig/) for all available functions:
-
-- **String functions**: `trim`, `upper`, `lower`, `replace`, `split`, `join`
-- **Path functions**: `base`, `dir`, `clean`, `ext`
-- **Hash functions**: `sha256sum`, `sha1sum`, `md5sum`
-- **Encoding**: `b64enc`, `b64dec`
-- **Regex**: `regexMatch`, `regexFind`, `regexReplaceAll`
-- And many more!
-
-Templates are expanded on `cd`, so Dirvana limits them: no network (`getHostByName` is refused), results of up to 1 MB, and two seconds to read a whole config file. A config with a template beyond that is not loaded, and the reason is shown.
-
----
-
-## Templates for Other Tools
-
-A string that refers to a key Dirvana does not define is left exactly as written, so Go templates meant for other tools pass through:
+A string that uses a key dirvana does not define is left exactly as written:
 
 ```yaml
 aliases:
   dps: docker ps --format "{{.Names}}"
-  kpods: kubectl get pods -o go-template="{{range .items}}{{.metadata.name}}{{end}}"
 ```
 
-The same applies to a string whose template does not parse. Dirvana only expands a string when every key it uses is one of the variables above.
+The same goes for a string that is not a valid template.
 
----
+## Limits
 
-> [!NOTE]
-> See `examples/templating/` in the repository for comprehensive examples.
+Templates are worked out on a `cd`, so they cannot reach the network (`getHostByName` is refused), and give at most 1 MB. A file that takes more than two seconds to read is not loaded, and dirvana says why.

@@ -1,21 +1,20 @@
 ---
-title: "Development"
+title: "Contributing"
+description: "Build dirvana, test it, and send a change."
 weight: 50
 ---
 
-# Development Guide
+# Contributing
 
-Contributing to Dirvana.
+Build it, test it, and send a change.
 
----
 
 ## Prerequisites
 
-- **Go** 1.21 or later
+- **Go**, at the version in `go.mod` or later
 - **Task** - Build automation ([install](https://taskfile.dev/))
 - **aqua** (optional) - Dependency management ([install](https://aquaproj.github.io/))
 
----
 
 ## Building
 
@@ -31,11 +30,13 @@ Binary will be in `bin/dirvana`. Multi-platform release builds are
 handled by GoReleaser (`goreleaser release --snapshot --clean` for a
 local dry run).
 
----
 
 ## Testing
 
 ```bash
+# List everything
+task --list
+
 # Run unit tests
 task test
 
@@ -57,29 +58,17 @@ task test-integration-fish
 task test-all
 ```
 
----
 
-## Integration Tests
+## Integration tests
 
-Integration tests validate Dirvana in real shell environments using Docker:
-
-- **Bash** - Tests aliases, functions, env vars
-- **Zsh** - Tests hooks and features
-- **Fish** - Tests hooks and features
-
-Each test:
-1. Builds a Docker image with the shell
-2. Installs Dirvana and sets up hooks
-3. Creates test configuration
-4. Validates all features work
+They run dirvana in a real bash, zsh and fish, each in a Docker image: setup, hook, aliases, functions, variables, and leaving a directory.
 
 A separate expect-based completion suite (`task test-completion`) exercises
 interactive TAB completion in Docker for bash, zsh and fish; it runs weekly
 in CI, and on demand from the Actions tab.
 
----
 
-## Project Structure
+## Project structure
 
 ```
 dirvana/
@@ -110,19 +99,9 @@ dirvana/
 └── Taskfile.yml          # Build automation
 ```
 
----
 
-## Available Tasks
 
-Run `task --list` to see all available tasks:
-
-```bash
-task --list
-```
-
----
-
-## Code Quality
+## Code quality
 
 ```bash
 # Format code
@@ -131,13 +110,12 @@ task fmt
 # Run linter
 task lint
 
-# Ensure coverage stays at 90%+
+# Coverage: CI compares it with the main branch
 task test-coverage
 ```
 
----
 
-## Release Process
+## Release process
 
 This project uses [GoReleaser](https://goreleaser.com/) for automated releases with semantic versioning.
 
@@ -168,21 +146,25 @@ All commits must follow [Conventional Commits](https://www.conventionalcommits.o
    - Builds binaries for all platforms
    - Creates GitHub release with changelog
 
----
 
-## Contributing
+## Documentation
 
-Contributions are welcome! Please ensure:
+The site is in `docs/`, built with Hugo: see [its README](https://github.com/NikitaCOEUR/dirvana/tree/main/docs). A test validates every config shown in it, so an example that stops working fails the build.
+
+The reasons behind the design are in [`docs/design/`](https://github.com/NikitaCOEUR/dirvana/tree/main/docs/design).
+
+## Before a pull request
+
+Please make sure that:
 
 - All commits follow [Conventional Commits](https://www.conventionalcommits.org/)
 - All tests pass: `task test`
 - Code is formatted: `task fmt`
 - Linter passes: `task lint`
-- Coverage remains at 90%+
+- New code comes with tests
 
----
 
-## Pull Request Process
+## Pull request process
 
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feat/my-feature`
@@ -191,14 +173,12 @@ Contributions are welcome! Please ensure:
 5. Commit with conventional commits
 6. Push and create a pull request
 
----
 
-## Getting Help
+## Getting help
 
 - [GitHub Issues](https://github.com/NikitaCOEUR/dirvana/issues) - Bug reports and feature requests
 - [GitHub Discussions](https://github.com/NikitaCOEUR/dirvana/discussions) - Questions and discussions
 
----
 
 ## License
 

@@ -1,118 +1,93 @@
 ---
 title: "Installation"
+description: "Install dirvana and hook it to bash, zsh or fish."
 weight: 10
 ---
 
-# Installation Guide
+# Installation
 
-## Prerequisites
+One binary, and one line in your shell's rc file.
 
-Dirvana works with:
-- **Bash** (4.0+)
-- **Zsh** (5.0+)
-- **Fish** (3.0+)
-- **Linux**, **macOS**, or **WSL**
+You need bash, zsh or fish on Linux, macOS or WSL. The bash that macOS ships, 3.2, loads your environment too, but completion is only tested with bash 4 and later.
 
----
+## Get the binary
 
-## Method 1: Using Aqua (Recommended)
-
-If you use [aqua](https://aquaproj.github.io/), add this to your `aqua.yaml`:
-
-```yaml
-registries:
-- type: standard
-  ref: v4.223.0 # renovate: depName=aquaproj/aqua-registry
-
-packages:
-  - name: NikitaCOEUR/dirvana@vX.Y.Z  # replace X.Y.Z with the desired version
-```
-
-Then run:
+{{< tabs "install" >}}
+{{< tab "Download" >}}
+Pick your platform: `Linux` or `Darwin` (macOS), then `x86_64` or `arm64` (Apple Silicon). The latest version is on the [releases page](https://github.com/NikitaCOEUR/dirvana/releases).
 
 ```bash
-aqua install --link-only
+VERSION=0.12.0
+PLATFORM=Linux_x86_64
+curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
+  sudo tar -xz -C /usr/local/bin dirvana
 ```
-
----
-
-## Method 2: Using go install
-
-If you have Go installed (1.21+):
+{{< /tab >}}
+{{< tab "Go" >}}
+With Go 1.21 or later, which fetches a newer toolchain by itself when dirvana needs it.
 
 ```bash
 go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest
 ```
 
----
+The binary goes to `$(go env GOPATH)/bin`, which must be in your `PATH`.
+{{< /tab >}}
+{{< tab "aqua" >}}
+In your [aqua](https://aquaproj.github.io/) config, with the version you want:
 
-## Method 3: Download Binary
-
-```bash
-# See https://github.com/NikitaCOEUR/dirvana/releases for the latest version
-VERSION=0.12.0
-# Linux or Darwin (macOS), x86_64 or arm64 (Apple Silicon)
-PLATFORM=Linux_x86_64
-curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
-  sudo tar -xz -C /usr/local/bin dirvana
+```yaml
+packages:
+  - name: NikitaCOEUR/dirvana@v0.12.0
 ```
 
----
+```bash
+aqua install --link-only
+```
+{{< /tab >}}
+{{< /tabs >}}
 
-## Setup Shell Hook
-
-> [!IMPORTANT]
-> **This step is required for automatic environment loading!**
-
-Run the setup command:
+## Hook it to your shell
 
 ```bash
 dirvana setup
 ```
 
-This will:
-- Detect your shell (Bash, Zsh, or Fish)
-- Add a hook to your `~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`
-- Enable automatic configuration loading on directory changes
-- Enable completion for the aliases dirvana defines
+It finds which shell you use, writes the hook to `~/.config/dirvana/` and adds one line to your rc file to load it. Name the shell to choose it yourself: `dirvana setup zsh`.
 
-**Reload your shell:**
+Then open a new terminal, or load the rc file again:
+
+{{< tabs "reload" >}}
+{{< tab "bash" >}}
+```bash
+source ~/.bashrc
+```
+{{< /tab >}}
+{{< tab "zsh" >}}
+```zsh
+source ~/.zshrc
+```
+{{< /tab >}}
+{{< tab "fish" >}}
+```fish
+source ~/.config/fish/config.fish
+```
+{{< /tab >}}
+{{< /tabs >}}
+
+Prefer to edit the rc file yourself? `dirvana hook --shell zsh` prints the hook.
+
+## Check
 
 ```bash
-source ~/.bashrc                      # For Bash
-source ~/.zshrc                       # For Zsh
-source ~/.config/fish/config.fish     # For Fish
+dirvana status
 ```
 
-Or simply restart your terminal.
+It says which shell was found and whether the hook is in place. If something stands in the way, it tells you what to run.
 
----
+## Update, or leave
 
-## Verify Installation
+After an update, `dirvana status` tells you if the hook changed. Run `dirvana setup` again if so.
 
-Check that Dirvana is installed correctly:
+To leave, `dirvana setup --uninstall` takes its line out of your rc file. Then delete the binary, along with `~/.config/dirvana`, `~/.cache/dirvana` and `~/.local/share/dirvana`.
 
-```bash
-dirvana --version
-```
-
-You should see the version information.
-
----
-
-## Shell Completion
-
-`dirvana setup` sets up completion for the aliases dirvana defines. To complete
-the `dirvana` command itself, alias it like any other tool, for instance in the
-global config (`dirvana edit --global`):
-
-```yaml
-aliases:
-  dirvana: dirvana
-```
-
----
-
-## Next Steps
-
-{{< button relref="/docs/quick-start" >}}Quick Start →{{< /button >}}
+Next: [your first project](../quick-start).

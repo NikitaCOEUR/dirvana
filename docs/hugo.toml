@@ -12,8 +12,13 @@ enableGitInfo = true
 [markup.goldmark.renderer]
   unsafe = true
 
+[markup.highlight]
+  # Colours come from assets/styles/custom.css
+  noClasses = false
+
 [markup.tableOfContents]
-  startLevel = 1
+  startLevel = 2
+  endLevel = 3
 
 # Multi-lingual mode config
 [languages]
@@ -35,9 +40,9 @@ enableGitInfo = true
   weight = 20
 
 [params]
-  # (Optional, default light) Sets color theme: light, dark or auto.
-  # Theme 'auto' switches between dark and light modes based on browser/os preferences
-  BookTheme = 'auto'
+  # The theme of assets/styles/custom.css: the name must end with 'dark' for
+  # the browser to draw its own parts accordingly
+  BookTheme = 'dirvana-dark'
 
   # (Optional, default true) Controls table of contents visibility on right side of pages.
   # Start and end levels can be controlled with markup.tableOfContents setting.
@@ -46,7 +51,7 @@ enableGitInfo = true
 
   # (Optional, default none) Set the path to a logo for the book. If the logo is
   # /static/logo.png then the path would be logo.png
-  BookLogo = 'DirvanaLogo.png'
+  BookLogo = 'favicon.svg'
 
   # (Optional, default none) Set leaf bundle to render as side menu
   # When not specified file structure and weights will be used
@@ -61,17 +66,9 @@ enableGitInfo = true
   # Used for 'Last Modified' and 'Edit this page' links.
   BookRepo = 'https://github.com/NikitaCOEUR/dirvana'
 
-  # (Optional, default 'commit') Specifies commit portion of the link to the page's last modified
-  # commit hash for 'doc' page type.
-  # Requires 'BookRepo' param.
-  # Value used to construct a URL consisting of BookRepo/BookCommitPath/<commit-hash>
-  # Github uses 'commit', Bitbucket uses 'commits'
-  BookCommitPath = 'commit'
-
-  # Enable "Edit this page" links for 'doc' page type.
-  # Disabled by default. Uncomment to enable. Requires 'BookRepo' param.
-  # Edit path must point to root directory of repo.
-  BookEditPath = 'edit/main/docs'
+  # Links at the bottom of each page
+  BookLastChangeLink = 'https://github.com/NikitaCOEUR/dirvana/commit/{{ .GitInfo.Hash }}'
+  BookEditLink = 'https://github.com/NikitaCOEUR/dirvana/edit/main/docs/{{ .Path }}'
 
   # Configure the date format used on the pages
   # - In git information

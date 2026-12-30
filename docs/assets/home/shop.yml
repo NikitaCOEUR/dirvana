@@ -1,0 +1,11 @@
+aliases:
+  up: docker compose up -d
+  k: kubectl --context shop
+
+functions:
+  logs: docker compose logs -f "${1:-web}"
+
+env:
+  COMPOSE_PROJECT_NAME: shop
+  PATH:
+    prepend: [bin]

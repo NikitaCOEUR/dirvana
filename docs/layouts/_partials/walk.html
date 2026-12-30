@@ -1,0 +1,31 @@
+<div class="walk" id="walk" data-gopher="{{ "gopher.webp" | relURL }}">
+  <div class="quest" id="quest" aria-live="polite"><noscript>This terminal needs JavaScript.</noscript></div>
+  <div class="doors" role="group" aria-label="Directories">
+    {{- range slice (slice "~" "no config") (slice "~/shop" "never opened") (slice "~/shop/api" "inside shop") (slice "~/blog" "a Node site") }}
+    <button type="button" data-place="{{ index . 0 }}">
+      <svg class="door" viewBox="0 0 120 108" aria-hidden="true">
+        <path class="folder" d="M4 22a8 8 0 0 1 8-8h26l10 10h60a8 8 0 0 1 8 8v66a8 8 0 0 1-8 8H12a8 8 0 0 1-8-8z"/>
+        <path class="frame" d="M34 106V64c0-12 17-14 26-32 9 18 26 20 26 32v42z"/>
+        <path class="opening" d="M42 106V67c0-9 12-10 18-22 6 12 18 13 18 22v39z"/>
+        <path class="leaf left" d="M42 106V67c0-9 12-10 18-22v61z"/>
+        <path class="leaf right" d="M78 106V67c0-9-12-10-18-22v61z"/>
+      </svg>
+      <span class="door-path">{{ index . 0 }}</span>
+      <span class="door-what">{{ index . 1 }}</span>
+    </button>
+    {{- end }}
+  </div>
+  <div class="stage">
+    <div class="term" id="term">
+      <div class="term-out" id="term-out" role="log" aria-label="Terminal output"></div>
+      <form class="term-in" id="term-form">
+        <label for="term-line" id="term-prompt">~ $</label>
+        <input id="term-line" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="type here, or try help">
+      </form>
+    </div>
+    <div class="held">
+      <h3 id="held-title">Your shell, as it was</h3>
+      <ul id="held"></ul>
+    </div>
+  </div>
+</div>

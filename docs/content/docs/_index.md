@@ -1,25 +1,32 @@
 ---
 title: "Documentation"
+description: "Where to start with dirvana, and where everything is."
 weight: 1
 bookCollapseSection: false
 ---
 
-# Documentation
+# Where to?
 
-Welcome to the Dirvana documentation!
+Dirvana loads a project's aliases, functions, variables and completions when you enter its directory, and unloads them when you leave.
 
-## Getting Started
+**Set out**
 
-- [Installation](installation) - Install Dirvana on your system
-- [Quick Start](quick-start) - Get up and running in 5 minutes
-- [Configuration](configuration) - Complete configuration reference
+- [Try it here](try): a toy terminal, nothing to install
+- [Installation](installation): put it on your machine and hook it to your shell
+- [Quick start](quick-start): a first project, in five minutes
+- [Recipes](recipes): Python, Node, Go, Kubernetes, Docker, Terraform, secrets, monorepos
 
-## Advanced Topics
+**Go deeper**
 
-- [Conditional Aliases](advanced/conditional-aliases) - Execute commands based on runtime conditions
-- [Template Variables](advanced/templates) - Go templates with Sprig functions
-- [Auto-Completion](advanced/completion) - Custom completion registry
+- [Configuration](configuration): everything a `.dirvana.yml` can hold
+- [Conditional aliases](advanced/conditional-aliases): a guard or a fallback in front of a command
+- [Templates](advanced/templates): values worked out from where you are
+- [Completion](advanced/completion): how <kbd>Tab</kbd> keeps working, and what to do when it does not
+- [Commands](cli-reference): every `dirvana` subcommand
 
-## Development
+**Understand**
 
-- [Contributing](development) - Development guide and contributing
+- [How it works](how-it-works): what happens on a `cd`, on a command, and on the way out
+- [Security](security): what `dirvana allow` protects you from, and what it cannot
+- [Troubleshooting](troubleshooting): something is missing, or something stayed
+- [Contributing](development): build it, test it, change it

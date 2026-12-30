@@ -1,0 +1,17 @@
+<meta name="theme-color" content="#424a5b">
+{{- $css := slice }}
+{{- $js := slice }}
+{{- if .IsHome }}
+{{- $css = $css | append (resources.Get "home/home.css") }}
+{{- $js = $js | append (resources.Get "home/home.js") }}
+{{- end }}
+{{- if or .IsHome (.HasShortcode "try") }}
+{{- $css = $css | append (resources.Get "walk/walk.css") }}
+{{- $js = $js | append (resources.Get "walk/walk.js") }}
+{{- end }}
+{{- range $css }}{{ with . | resources.Minify | resources.Fingerprint }}
+<link rel="stylesheet" href="{{ .RelPermalink }}">
+{{- end }}{{ end }}
+{{- range $js }}{{ with . | resources.Minify | resources.Fingerprint }}
+<script defer src="{{ .RelPermalink }}"></script>
+{{- end }}{{ end }}

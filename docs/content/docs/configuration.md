@@ -1,140 +1,103 @@
 ---
 title: "Configuration"
+description: "Everything a .dirvana.yml can hold: aliases, functions, variables, prepend, and how files merge."
 weight: 30
 ---
 
-# Configuration Reference
+# Configuration
 
-Complete reference for Dirvana configuration files.
-
----
-
-## Configuration Files
-
-Dirvana supports two types of configuration files:
-
-1. **Global config**: `~/.config/dirvana/global.yml` - Applied to all projects
-2. **Local configs**: `.dirvana.yml` in project directories - Project-specific settings
-
-> [!NOTE]
-> Configuration files are merged in this order: **global → root → parent → current directory** (child configs override parent values).
-
-### Supported formats
-
-Local configs can be written in YAML, TOML or JSON. The first file found in
-this order wins: `.dirvana.yml`, `.dirvana.yaml`, `.dirvana.toml`, `.dirvana.json`.
-All examples in this documentation use YAML; see
-[`examples/`](https://github.com/NikitaCOEUR/dirvana/tree/main/examples) in the
-repository for the equivalent TOML and JSON files.
-
----
-
-## Basic Structure
+Everything a `.dirvana.yml` can hold, and how several of them add up.
 
 ```yaml
 # yaml-language-server: $schema=https://raw.githubusercontent.com/NikitaCOEUR/dirvana/main/schema/dirvana.schema.json
 
-# Aliases
 aliases:
-  ll: ls -lah
+  t: go test ./...
   k:
-    command: kubectl
+    command: kubecolor
     completion: kubectl
 
-# Functions
 functions:
-  backup: |
-    tar -czf "$1.tar.gz" "$1"
+  backup: tar -czf "$1.tar.gz" "$1"
 
-# Environment variables
 env:
-  PROJECT_NAME: myproject
+  LOG_LEVEL: debug
   PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
+  PATH:
+    prepend: [bin]
 
-# Flags
-local_only: false      # Don't merge with parent configs
-ignore_global: false   # Don't merge with global config
+local_only: false
+ignore_global: false
 ```
 
----
+The first line gives editors that speak the YAML language server completion and checks. With another setup, `dirvana schema` prints the JSON Schema.
+
+## Files
+
+A project has a `.dirvana.yml`, `.dirvana.yaml`, `.dirvana.toml` or `.dirvana.json`. When a directory has several, the first in this order is read.
+
+Yours is `~/.config/dirvana/global.yml`. It adds to every project you have allowed, and needs no `dirvana allow` itself. Outside a project it does nothing: what you want everywhere belongs in your rc file.
+
+### How files merge
+
+From the top down: the global file, then each directory's from the root to where you are. Where two define the same name, the deeper one wins, except `prepend`, whose entries add up.
+
+| Key | Effect |
+|---|---|
+| `local_only: true` | The parent directories' files do not count. The global one still does. |
+| `ignore_global: true` | The global file does not count. |
 
 ## Aliases
 
-### Simple Aliases
+What you type after the alias goes at the end of its command.
 
 ```yaml
 aliases:
-  ll: ls -lah
   gs: git status
   build: go build -o bin/app ./cmd
 ```
 
-### Aliases with Auto-Completion
+The long form has more to say:
 
-```yaml
-aliases:
-  k:
-    command: kubectl
-    completion: kubectl  # Inherits kubectl completion!
-
-  g:
-    command: git
-    completion: git
-
-  tf:
-    command: terraform
-    completion: terraform
-```
-
----
+| Field | |
+|---|---|
+| `command` | What runs. |
+| `completion` | The command whose completion to use, when it is not the one that runs. `false` turns completion off. |
+| `when`, `else` | A condition, and what runs when it does not hold. See [Conditional aliases](../advanced/conditional-aliases). |
 
 ## Functions
 
-Define commands that place their arguments themselves, with `$1` or `$@` (`$argv` in fish). An alias always gets them at its end.
+Use one when the arguments go anywhere but at the end: `$1`, `$2`, `$@` (`$argv` in fish).
 
 ```yaml
 functions:
-  # Greeting function
-  greet: |
-    echo "Hello, $1!"
-
-  # Complex function
   backup: |
-    timestamp=$(date +%Y%m%d_%H%M%S)
-    tar -czf "backup_${timestamp}.tar.gz" "$1"
-    echo "Backup created!"
+    stamp=$(date +%Y%m%d_%H%M%S)
+    tar -czf "$1-$stamp.tar.gz" "$1"
 ```
 
-A function runs in a process of its own, as an alias does: a `cd` or an `export` in it does not change your shell. Define those that must, such as `mkcd`, in your shell's rc file; `dirvana validate` points at them. A function can call the other functions and aliases of the configuration, not those of your rc file. To run the program that a function or alias is named after, write `command NAME`.
+- It is written for your shell. `$1` and `if … fi` do not work in fish.
+- It can call the other functions and aliases of the config, not those of your rc file.
+- To run the program a function is named after, write `command NAME`.
 
----
+> [!IMPORTANT]
+> A function runs in a process of its own, as an alias does. A `cd` or an `export` in it does not reach your shell. One that must, such as `mkcd`, belongs in your rc file. `dirvana validate` points at those.
 
-## Environment Variables
-
-### Static Values
+## Variables
 
 ```yaml
 env:
-  PROJECT_NAME: myproject
   LOG_LEVEL: debug
-  TF_LOG: info
-```
-
-### Computed Values
-
-[Templates](../advanced/templates) compute a value without running anything:
-
-```yaml
-env:
   PROJECT_NAME: "{{ base .DIRVANA_DIR }}"
-
-  # Differs in each directory: computed again on every cd
-  KUBECONFIG: '{{ env "HOME" }}/.kube/{{ .USER_WORKING_DIR | sha256sum | trunc 8 }}'
 ```
+
+A value is a plain string, or a [template](../advanced/templates) worked out from where you are, without running anything. When you leave, the variable gets back the value it had.
+
+Names starting with `DIRVANA_` or `__dirvana` are reserved, and ignored.
 
 ### Adding to `PATH`
 
-`prepend` puts entries in front of a list, and takes back those same entries when you leave, whatever else changed in the variable meanwhile:
+`prepend` puts entries in front of a list, and takes back those same entries when you leave, whatever else changed in it meanwhile.
 
 ```yaml
 env:
@@ -142,52 +105,26 @@ env:
     prepend: [bin, node_modules/.bin]
 ```
 
-- A relative entry starts from the directory of the configuration file. Templates work, `~` does not: write `{{ env "HOME" }}`.
-- The entries of a child project go in front of its parent's, instead of replacing them. A plain value or `sh` still replaces the variable.
-- A directory that does not exist is added anyway, for the day it does. `dirvana status` shows it as missing.
-- It works for any variable whose entries are separated by `:`, such as `PKG_CONFIG_PATH`. Avoid it for one that means something when unset, such as `MANPATH`: setting it hides the system's own list.
+- A relative entry starts from the directory of the file. `~` is not expanded: write `{{ env "HOME" }}`.
+- A child project's entries go in front of its parent's. A plain value replaces the whole variable.
+- A directory that does not exist yet is added anyway. `dirvana status` shows it as missing.
+- It works for any list separated by `:`, such as `PKG_CONFIG_PATH`. Avoid it for one that means something when unset, such as `MANPATH`: setting it hides the system's own list.
 
-This is all a virtualenv needs, with nothing to activate:
+### When a value needs a command
 
-```yaml
-env:
-  VIRTUAL_ENV: "{{ .DIRVANA_DIR }}/.venv"
-  PATH:
-    prepend: [.venv/bin]
-```
-
-If you do activate one by hand inside a project, deactivate it before leaving: `deactivate` puts back the `PATH` it found there.
-
-### Reserved Names
-
-Names starting with `DIRVANA_` or `__dirvana` are reserved: Dirvana ignores them in a config, and `dirvana validate` reports them.
-
-### When You Need a Command
-
-Run it where its result is used, in an alias or a function. The value is then always current, nothing runs on `cd`, and a secret does not stay in your session:
+Run the command where its result is used, in an alias or a function. The value is then always current, and a `cd` runs nothing:
 
 ```yaml
 aliases:
   image: docker build --build-arg COMMIT="$(git rev-parse --short HEAD)" .
-
-  # Creates the file the first time
-  k:
-    command: kubectl
-    when:
-      file: "$KUBECONFIG"
-    else: ./scripts/kubeconfig.sh > "$KUBECONFIG" && kubectl
-
-functions:
-  branch: git rev-parse --abbrev-ref HEAD
-
-  deploy: |
-    TOKEN="$(op read op://team/deploy/token)" ./scripts/deploy.sh "$@"
 ```
 
-### Shell Commands (`sh`)
+The [recipes](../recipes) do it for kubeconfigs and secrets.
+
+### `sh`, on its way out
 
 > [!WARNING]
-> Prefer a template, `prepend` or an alias: `dirvana validate` and `dirvana status` say which for each command. `sh` is the only thing Dirvana runs without you typing it, so it needs an approval of its own, asked again whenever the commands change. It is planned to go away.
+> A future major version will remove `sh`. `dirvana validate` and `dirvana status` tell you what to write instead of each one.
 
 ```yaml
 env:
@@ -195,123 +132,18 @@ env:
     sh: ./scripts/current-cluster.sh
 ```
 
-The command runs when the configuration is loaded and on every `cd` while it applies. One that cannot be parsed is reported and leaves its variable alone; the rest of the configuration still loads.
+The command runs when the config loads, and again on every `cd` while it applies. It is the only thing dirvana runs without you typing it, so it needs an approval of its own, asked again when the commands change.
 
-### Template Variables
+A command with a syntax error is reported and leaves its variable alone. The rest of the config still loads.
 
-```yaml
-env:
-  # Directory where .dirvana.yml is located
-  PROJECT_ROOT: "{{.DIRVANA_DIR}}"
+## Checking a file
 
-  # Extract directory name
-  PROJECT_NAME: "{{.DIRVANA_DIR | base}}"
-
-  # Build paths
-  BUILD_DIR: "{{.DIRVANA_DIR}}/build"
-
-  # Generate unique ID
-  PROJECT_ID: "{{.DIRVANA_DIR | sha256sum | trunc 8}}"
-```
-
-See [Template Variables](advanced/templates) for more details.
-
----
-
-## Configuration Flags
-
-### `local_only`
-
-Prevent merging with parent directory configurations. The global configuration still applies; combine with `ignore_global` to drop it too:
-
-```yaml
-local_only: true
-```
-
-### `ignore_global`
-
-Ignore global configuration:
-
-```yaml
-ignore_global: true
-```
-
----
-
-## Commands Reference
-
-### dirvana init
-
-Create a sample configuration file:
-```bash
-dirvana init
-```
-
-### dirvana edit
-
-Open/create configuration in your editor:
-```bash
-dirvana edit
-```
-
-### dirvana validate
-
-Validate configuration file:
 ```bash
 dirvana validate
-dirvana validate /path/to/.dirvana.yml
 ```
 
-### dirvana status
+It applies the rules used to load the file, so one it accepts works as written. Lines marked 💡 are advice: the file is valid without following them.
 
-Show current configuration status:
-```bash
-dirvana status
-```
+## Names your shell keeps
 
-### dirvana allow / revoke
-
-Manage authorization:
-```bash
-dirvana allow                # Authorize current directory
-dirvana revoke               # Revoke authorization
-dirvana list                 # List authorized projects
-```
-
----
-
-## IDE Integration
-
-Enable auto-completion and validation:
-
-### YAML Language Server
-
-```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/NikitaCOEUR/dirvana/main/schema/dirvana.schema.json
-```
-
-### VS Code
-
-Add to `.vscode/settings.json`:
-
-```json
-{
-  "yaml.schemas": {
-    "https://raw.githubusercontent.com/NikitaCOEUR/dirvana/main/schema/dirvana.schema.json": [
-      ".dirvana.yml"
-    ]
-  }
-}
-```
-
-### Generate Schema Locally
-
-```bash
-dirvana schema -o .vscode/dirvana.schema.json
-```
-
----
-
-## Next Steps
-
-{{< button relref="/docs/advanced" >}}Advanced Features{{< /button >}}
+Some names cannot be defined. In fish, `test`, `read`, `set`, `status` and `string` belong to the shell, so an alias with such a name is left out there. `dirvana allow` tells you. If your team mixes shells, prefer `t` to `test`.
