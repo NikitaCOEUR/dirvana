@@ -46,6 +46,9 @@ task test-coverage
 # Run tests with verbose output
 task test-verbose
 
+# Look for bugs with random configs and sessions, in the shells you have
+task fuzz TIME=60s
+
 # Run integration tests (Docker required)
 task test-integration
 
