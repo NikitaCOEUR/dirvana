@@ -96,6 +96,8 @@ func (c *Context) CompletionMap() map[string]string {
 type Engine struct {
 	CachePath string
 	AuthPath  string
+	// Changed is set by Load when a config is not what the cache had
+	Changed bool
 }
 
 // NewEngine creates an Engine using the given state file paths
@@ -150,6 +152,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 			return NewContext(entry.MergedAliases, entry.MergedFunctions), nil
 		}
 		trace.Log(ctx, "cache", "invalid")
+		e.Changed = true
 	} else {
 		trace.Log(ctx, "cache", "miss")
 	}

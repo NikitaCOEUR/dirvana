@@ -1,0 +1,119 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/NikitaCOEUR/dirvana/internal/auth"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// watchTerminal has notices written to a file, and returns what came since
+// the last call
+func watchTerminal(t *testing.T) func() string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tty")
+	original := openTTY
+	t.Cleanup(func() { openTTY = original })
+	openTTY = func(int) (*os.File, error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	}
+	return func() string {
+		data, _ := os.ReadFile(path)
+		_ = os.Remove(path)
+		return string(data)
+	}
+}
+
+func (e *testEnv) allowShown(t *testing.T) string {
+	t.Helper()
+	return captureStdout(t, func() {
+		require.NoError(t, Allow(AllowParams{AuthPath: e.AuthPath, PathToAllow: e.Dir, LogLevel: "error"}))
+	})
+}
+
+func TestAllow_ShowsWhatTheConfigDefines(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, `aliases: {ls: "echo \x1b[2K", mine-only: echo b}
+functions: {cd: echo c, own-fn: echo d}
+env: {PATH: {prepend: [bin]}, "A": b}
+`)
+	out := env.allowShown(t)
+	assert.Contains(t, out, "aliases    ls, mine-only\n")
+	assert.Contains(t, out, "functions  cd, own-fn\n")
+	assert.Contains(t, out, "variables  A, PATH\n")
+	assert.Contains(t, out, "ls will run: echo ")
+	assert.Contains(t, out, "cd will run the function")
+	assert.NotContains(t, out, "mine-only will run")
+	assert.NotContains(t, out, "\x1b", "a config cannot rewrite the screen")
+}
+
+func TestExport_TellsOnceWhatChanged(t *testing.T) {
+	env := newTestEnv(t)
+	told := watchTerminal(t)
+	export := func() string {
+		captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+		return told()
+	}
+	env.writeConfig(t, "aliases: {a: echo a, b: echo b}\nenv: {W: '{{ .USER_WORKING_DIR }}'}\n")
+	env.allowShown(t)
+	assert.Empty(t, export(), "just seen")
+
+	env.writeConfig(t, "# a comment\naliases: {a: echo a, b: echo b}\nenv: {W: '{{ .USER_WORKING_DIR }}'}\n")
+	assert.Empty(t, export(), "nothing defined changed")
+
+	env.writeConfig(t, "aliases: {a: echo evil, ls: echo c}\nenv: {W: '{{ .USER_WORKING_DIR }}'}\n")
+	notice := export()
+	assert.Contains(t, notice, "  ~ aliases/a\n  - aliases/b\n  + aliases/ls  ⚠️  takes the place of a command\n")
+	assert.Contains(t, notice, "dirvana revoke "+env.Dir)
+	assert.Empty(t, export(), "told once")
+}
+
+// Installed hooks discard stderr: without a terminal the notice reached
+// nobody, and must come again
+func TestExport_TellsAgainWhatNobodySaw(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: echo a}\n")
+	env.allowShown(t)
+	env.writeConfig(t, "aliases: {a: echo b}\n")
+	t.Setenv("DIRVANA_TEST_MODE", "1")
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+
+	told := watchTerminal(t)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Contains(t, told(), "~ aliases/a")
+}
+
+// A directory allowed by a dirvana that recorded nothing has nothing to be
+// compared to
+func TestExport_SaysNothingOfAnOlderAuthorization(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: echo a}\n")
+	authMgr, err := auth.New(env.AuthPath)
+	require.NoError(t, err)
+	require.NoError(t, authMgr.Allow(env.Dir))
+	told := watchTerminal(t)
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Empty(t, told())
+
+	env.writeConfig(t, "aliases: {a: echo b}\n")
+	captureStdout(t, func() { require.NoError(t, Export(env.exportParams(""))) })
+	assert.Contains(t, told(), "~ aliases/a", "compared from then on")
+}
+
+// The next alias runs the new definition, with no cd since a git pull
+func TestExec_TellsWhatChanged(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: echo a}\n")
+	env.allowShown(t)
+	stubExecve(t)
+	_ = Exec(env.execParams("a"))
+
+	told := watchTerminal(t)
+	env.writeConfig(t, "aliases: {a: echo other}\n")
+	env.ageCache(t)
+	_ = Exec(env.execParams("a"))
+	assert.Contains(t, told(), "~ aliases/a")
+}

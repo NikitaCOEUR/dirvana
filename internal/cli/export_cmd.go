@@ -68,7 +68,8 @@ func stateFromConfig(prevDir string, comps *components) shell.State {
 	}
 	staticEnv, shellEnv := cfg.GetEnvVars()
 	return shell.NextState(shell.State{}, mapKeys(cfg.Aliases), mapKeys(cfg.Functions), nil).
-		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
+		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv)).
+		WithLists(cfg.Lists())
 }
 
 // cacheMergedConfig caches the merged configuration of the current directory
@@ -154,9 +155,11 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 
 	// Loaded as for a full load, from the environment before dirvana, which
 	// a full load must then find as the session has it
+	_, undoLists := state.TakeBackLists(targetShell)
 	next, reset, undo := state.ResetSelfReferences()
 	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
 	undo()
+	undoLists()
 	if err != nil || cfg == nil || cfg.Digest() != session.Digest {
 		return "", false
 	}
@@ -175,7 +178,7 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 	if len(reset) > 0 {
 		next, reset, _ = state.ResetSelfReferences(again...)
 	}
-	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv())
+	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv()).WithShPrefixes(cfg.ShPrefixes())
 	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
 		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
@@ -237,7 +240,8 @@ func Export(params ExportParams) error {
 
 	// Before any config is loaded: templates read the environment
 	prevState, reset, _ := prevState.ResetSelfReferences()
-	selfReset := shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
+	takenBack, _ := prevState.TakeBackLists(targetShell)
+	takenBack += shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")
@@ -254,7 +258,7 @@ func Export(params ExportParams) error {
 	}
 	if mergedConfig == nil {
 		// Nothing applies here: undo whatever the session still has
-		fmt.Print(shell.GenerateUnloaded(targetShell) + selfReset + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		fmt.Print(shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
 		return nil
 	}
 	timer.Mark("load_configs")
@@ -265,6 +269,8 @@ func Export(params ExportParams) error {
 	// Cache the merged result for the current directory
 	cacheMergedConfig(currentDir, place.hierarchyHash, mergedConfig, dctx, comps, log)
 	timer.Mark("cache_merged")
+
+	tellChanges(place.configDirs, comps.auth, comps.config, log)
 
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
@@ -279,13 +285,14 @@ func Export(params ExportParams) error {
 		comps.shell.WithShell(targetShell)
 	}
 	comps.shell.WithBinary(shell.BinaryPath())
-	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv())
+	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv()).WithShPrefixes(mergedConfig.ShPrefixes())
 
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
-	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv))
-	shellCode := shell.GenerateUnloaded(targetShell) + selfReset + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(mergedConfig.Lists())
+	shellCode := shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+		shell.GenerateLists(prevState, nextState.Lists, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
 	if loaded := place.loaded; loaded.Fingerprint != "" {
 		if mergedConfig.Templated || len(shellEnv) > 0 {

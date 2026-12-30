@@ -130,11 +130,11 @@ func TestExport_WithFunctions(t *testing.T) {
 		require.NoError(t, Export(env.exportParams("")))
 	})
 
-	// Function bodies are emitted verbatim, not wrapped in dirvana exec
-	assert.Contains(t, out, "greet")
-	assert.Contains(t, out, `echo "Hello, $1!"`)
-	assert.Contains(t, out, "mkcd")
-	assert.Contains(t, out, `mkdir -p "$1" && cd "$1"`)
+	// Function bodies never reach the user's shell
+	assert.Contains(t, out, "exec greet")
+	assert.Contains(t, out, "exec mkcd")
+	assert.NotContains(t, out, "Hello")
+	assert.NotContains(t, out, "mkdir")
 }
 
 func TestExport_DisabledViaEnv(t *testing.T) {

@@ -61,6 +61,8 @@ type EnvValue struct {
 type EnvConfig struct {
 	Sh    string `json:"sh,omitempty" jsonschema:"minLength=1,description=Shell command to execute (output becomes env var value)"`
 	Value string `json:"value,omitempty"`
+	// Entries of a list such as PATH
+	Prepend []string `json:"prepend,omitempty" jsonschema:"minItems=1,description=Entries to put in front of the variable such as PATH; relative ones start from the directory of this file"`
 }
 
 // envScalarSchemas describes a static env value: a string, or an unquoted

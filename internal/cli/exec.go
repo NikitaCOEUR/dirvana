@@ -2,8 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/NikitaCOEUR/dirvana/internal/condition"
@@ -33,9 +37,16 @@ func Exec(params ExecParams) error {
 	}
 
 	// Get the merged context from the full hierarchy (cached)
-	dctx, err := core.NewEngine(params.CachePath, params.AuthPath).Load(currentDir)
+	engine := core.NewEngine(params.CachePath, params.AuthPath)
+	dctx, err := engine.Load(currentDir)
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %w", err)
+	}
+	if engine.Changed {
+		// Such as by a git pull, with no cd since
+		if comps, err := initializeComponents(params.CachePath, params.AuthPath); err == nil {
+			tellChanges(core.AuthorizedConfigDirs(currentDir, comps.auth, comps.config), comps.auth, comps.config, log)
+		}
 	}
 
 	if dctx.Empty() {
@@ -52,6 +63,13 @@ func Exec(params ExecParams) error {
 		return fmt.Errorf("empty command for alias '%s'", params.Alias)
 	}
 
+	if isFunction {
+		command = functionScript(params.Alias, command, dctx)
+	}
+	if err := countDepth(params.Alias); err != nil {
+		return err
+	}
+
 	// Execute the command via shell
 	return executeCommand(params, command, isFunction, log)
 }
@@ -60,6 +78,37 @@ func Exec(params ExecParams) error {
 // process, which would silently kill the test binary (remaining tests AND
 // the coverage flush) the moment a test reaches it
 var execve = syscall.Exec
+
+// functionScript returns the script running a function of the config: inside
+// a function, where return and local work, next to the other names of the
+// config its body uses, since the shell running it has none of the user's.
+func functionScript(name, body string, dctx *core.Context) string {
+	gen := shell.NewGenerator().WithShell(shell.Detect("auto")).WithBinary(shell.BinaryPath())
+	var script strings.Builder
+	for _, other := range slices.Sorted(maps.Keys(dctx.CommandMap())) {
+		if other != name && strings.Contains(body, other) {
+			script.WriteString(gen.Wrapper(other) + "\n")
+		}
+	}
+	return script.String() + gen.CallFunction(name, body)
+}
+
+// depthVar counts how many definitions of a config are running inside one
+// another
+const (
+	depthVar = "DIRVANA_DEPTH"
+	maxDepth = 50
+)
+
+// countDepth stops a function that calls itself without end, each time in one
+// more process
+func countDepth(name string) error {
+	depth, _ := strconv.Atoi(os.Getenv(depthVar))
+	if depth >= maxDepth {
+		return fmt.Errorf("'%s' calls itself without end: use 'command NAME' to run the program of that name", name)
+	}
+	return os.Setenv(depthVar, strconv.Itoa(depth+1))
+}
 
 // resolveCommand resolves an alias or function and handles conditions/completion.
 // isFunction reports a function body, which reads the arguments as its own

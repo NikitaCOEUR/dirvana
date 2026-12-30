@@ -16,6 +16,8 @@ type ValidationError struct {
 type ValidationResult struct {
 	Valid  bool
 	Errors []ValidationError
+	// Hints is advice, which leaves the file valid
+	Hints []ValidationError
 }
 
 // Validate reports everything Load would leave out of a config file, or
@@ -29,7 +31,7 @@ func Validate(path string) (*ValidationResult, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	_, problems, err := parse(path, data)
+	cfg, problems, err := parse(path, data)
 	var syntax *syntaxError
 	switch {
 	case errors.As(err, &syntax):
@@ -37,5 +39,9 @@ func Validate(path string) (*ValidationResult, error) {
 	case err != nil && len(problems) == 0:
 		return nil, err
 	}
-	return &ValidationResult{Valid: len(problems) == 0, Errors: problems}, nil
+	result := &ValidationResult{Valid: len(problems) == 0, Errors: problems}
+	if cfg != nil {
+		result.Hints = cfg.hints()
+	}
+	return result, nil
 }

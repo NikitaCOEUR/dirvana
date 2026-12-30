@@ -25,12 +25,14 @@ var openTTY = func(flag int) (*os.File, error) {
 }
 
 // notifyUser writes a message to the user's terminal, falling back to
-// stderr when no terminal can be reached
-func notifyUser(msg string) {
+// stderr when no terminal can be reached. It reports whether there was one:
+// installed hooks discard stderr.
+func notifyUser(msg string) bool {
 	if tty, err := openTTY(os.O_WRONLY); err == nil {
 		defer func() { _ = tty.Close() }()
-		_, _ = fmt.Fprint(tty, msg)
-		return
+		_, err = fmt.Fprint(tty, msg)
+		return err == nil
 	}
 	_, _ = fmt.Fprint(os.Stderr, msg)
+	return false
 }

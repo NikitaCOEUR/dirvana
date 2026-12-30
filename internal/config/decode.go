@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -358,6 +359,14 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 		return v, ok
 	}
 
+	if prepend, present := m["prepend"]; present {
+		if len(m) > 1 {
+			d.problem(at, "prepend adds to the variable, and cannot go with value or sh")
+			return v, false
+		}
+		v.Prepend = d.entries(at+"/prepend", prepend)
+		return v, len(v.Prepend) > 0
+	}
 	if sh, present := m["sh"]; present {
 		s, ok := sh.(string)
 		switch {
@@ -377,9 +386,45 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 		return v, ok
 	}
 	if _, present := m["sh"]; !present {
-		d.problem(at, "Must have a value or a sh command")
+		d.problem(at, "Must have a value, entries to prepend or a sh command")
 	}
 	return v, false
+}
+
+// entries decodes what to put in front of a list such as PATH. A relative
+// entry starts from the directory of the config: in PATH, it would otherwise
+// be looked for in whatever directory the user is.
+func (d *decoder) entries(at string, value any) []string {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		d.problem(at, "Must be a list of entries, with at least one")
+		return nil
+	}
+	entries := make([]string, len(items))
+	for i, item := range items {
+		at := at + "/" + strconv.Itoa(i)
+		s, ok := item.(string)
+		if !ok {
+			d.problem(at, "Must be a string, not %s", kindOf(item))
+			return nil
+		}
+		entry := d.expand(at, s)
+		switch {
+		case strings.TrimSpace(entry) == "":
+			d.problem(at, "Is empty, which would mean the current directory")
+			return nil
+		case strings.Contains(entry, ListSeparator):
+			d.problem(at, "Holds %q, which separates entries: write them apart", ListSeparator)
+			return nil
+		case strings.HasPrefix(entry, "~"):
+			d.problem(at, `~ is not expanded: use {{ env "HOME" }}`)
+			return nil
+		case !filepath.IsAbs(entry):
+			entry = filepath.Join(d.vars["DIRVANA_DIR"], entry)
+		}
+		entries[i] = entry
+	}
+	return unique(entries)
 }
 
 // envText expands the definition of a variable, noting in v whether its

@@ -56,10 +56,17 @@ func parse(path string, data []byte) (*Config, []ValidationError, error) {
 }
 
 func parseContent(path string, data []byte) (*Config, []ValidationError, error) {
-	var raw map[string]any
-	var err error
-	var format string
+	raw, format, err := unmarshal(path, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
+	cfg, err := d.decode(raw)
+	return cfg, d.problems, err
+}
 
+// unmarshal reads a config file in the format its name tells
+func unmarshal(path string, data []byte) (raw map[string]any, format string, err error) {
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
 		format, err = "YAML", yaml.Unmarshal(data, &raw)
@@ -68,18 +75,15 @@ func parseContent(path string, data []byte) (*Config, []ValidationError, error) 
 	case ".json":
 		format, err = "JSON", json.Unmarshal(data, &raw)
 	default:
-		return nil, nil, fmt.Errorf("unsupported config format: %s", ext)
+		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
 	}
 	if err != nil {
-		return nil, nil, &syntaxError{format: format, err: err}
+		return nil, "", &syntaxError{format: format, err: err}
 	}
 	if format == "YAML" {
 		keepEnvLiterals(data, raw)
 	}
-
-	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
-	cfg, err := d.decode(raw)
-	return cfg, d.problems, err
+	return raw, format, nil
 }
 
 // keepEnvLiterals gives the unquoted numbers and booleans of env the text

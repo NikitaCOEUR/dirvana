@@ -158,13 +158,27 @@ func TestBuildSections_ShellEnvApproval(t *testing.T) {
 	}
 
 	rows := findSection(t, BuildSections(data), "Environment").Rows
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 4)
 
 	assert.Equal(t, "NOK", rows[0].Key)
 	assert.Equal(t, "$(whoami)", rows[0].Value)
 	assert.Equal(t, "not approved", rows[0].Note)
 	assert.Equal(t, ToneWarn, rows[0].Tone)
-	assert.Equal(t, "approved", rows[1].Note)
+	assert.Contains(t, rows[1].Value, `{{ env "USER" }}`, "what to write instead")
+	assert.Equal(t, "approved", rows[2].Note)
+}
+
+func TestBuildSections_EnvLists(t *testing.T) {
+	data := emptyData()
+	there := t.TempDir()
+	data.EnvLists = map[string][]string{"PATH": {there, there + "/gone"}}
+
+	section := findSection(t, BuildSections(data), "Environment")
+	assert.Equal(t, "1 variable", section.Summary)
+	require.Len(t, section.Rows, 3)
+	assert.Equal(t, "PATH", section.Rows[0].Key)
+	assert.Equal(t, there, section.Rows[1].Value)
+	assert.Equal(t, there+"/gone (missing)", section.Rows[2].Value)
 }
 
 func TestBuildSections_UnauthorizedConfigTellsWhatToRun(t *testing.T) {

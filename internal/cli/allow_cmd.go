@@ -45,6 +45,7 @@ func Allow(params AllowParams) error {
 		// or since-changed set gets approved, and what the decline message
 		// tells the user to do
 		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		describe(params.PathToAllow, authMgr, log)
 		warnOthersCanWrite(params.PathToAllow)
 		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
 	}
@@ -66,6 +67,7 @@ func Allow(params AllowParams) error {
 	}
 
 	fmt.Printf("Authorized: %s\n", params.PathToAllow)
+	describe(params.PathToAllow, authMgr, log)
 	warnOthersCanWrite(params.PathToAllow)
 
 	// Handle the env sh: commands consent in the same interaction instead

@@ -29,6 +29,8 @@ type State struct {
 	Aliases   []string           `json:"aliases,omitempty"`
 	Functions []string           `json:"functions,omitempty"`
 	Env       map[string]*string `json:"env,omitempty"`
+	// Lists has the entries put in front of variables such as PATH
+	Lists map[string][]string `json:"lists,omitempty"`
 	// recorded says the session carried a state at all. Every export
 	// leaves one, empty or not, so only a session whose hook ran an older
 	// dirvana - or that lost its environment - has none.
@@ -100,7 +102,7 @@ func (s State) WithUnknownOrigins(envVars []string) State {
 
 // Empty reports whether the session holds nothing from dirvana
 func (s State) Empty() bool {
-	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
+	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0 && len(s.Lists) == 0
 }
 
 // ResetSelfReferences takes back, in this process, what dirvana added to the
