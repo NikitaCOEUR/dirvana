@@ -6,6 +6,7 @@ import (
 
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // CleanParams holds parameters for the Clean function
@@ -43,7 +44,7 @@ func Clean(params CleanParams) error {
 			return fmt.Errorf("failed to clear cache hierarchy: %w", err)
 		}
 		log.Info().Str("dir", currentDir).Msg("Cache cleared for directory hierarchy")
-		fmt.Printf("✓ Cache cleared for %s and its hierarchy\n", currentDir)
+		fmt.Printf("✓ Cache cleared for %s and its hierarchy\n", tui.Escape(currentDir))
 	}
 
 	return nil

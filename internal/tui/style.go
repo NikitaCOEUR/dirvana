@@ -84,11 +84,11 @@ func ColorEnabledFor(f *os.File) bool {
 // Escape makes the control characters of s visible (\n, \x1b...). Text that
 // comes from a config file goes through it before reaching the terminal, where
 // an escape sequence could erase or rewrite what the user is being shown - the
-// command they are asked to approve, for one. Bidirectional controls, which
-// reorder what is displayed, are treated alike.
+// command they are asked to approve, for one. Characters that are invisible or
+// reorder what is displayed are treated alike.
 func Escape(s string) string {
 	hidden := func(r rune) bool {
-		return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 	}
 	if !strings.ContainsFunc(s, hidden) {
 		return s
@@ -102,6 +102,15 @@ func Escape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// EscapeLines is Escape for a message of several lines
+func EscapeLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = Escape(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Width returns how many terminal cells a string occupies, escape sequences

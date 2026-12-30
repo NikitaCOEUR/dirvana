@@ -113,5 +113,6 @@ func TestResolveColor(t *testing.T) {
 
 func TestEscape(t *testing.T) {
 	assert.Equal(t, "plain é 🔗 it's", Escape("plain é 🔗 it's"))
-	assert.Equal(t, `a\nb\x1b[2K\r\u202e`, Escape("a\nb\x1b[2K\r\u202e"))
+	assert.Equal(t, `a\nb\x1b[2K\r\u202e\u200b\u2028`, Escape("a\nb\x1b[2K\r\u202e\u200b\u2028"))
+	assert.Equal(t, "a\n"+`b\x1b[2K`, EscapeLines("a\nb\x1b[2K"))
 }

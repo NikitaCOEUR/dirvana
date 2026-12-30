@@ -252,7 +252,7 @@ func Export(params ExportParams) error {
 		if err != nil {
 			// The hook discards stderr: a log line alone would leave the
 			// user with aliases gone and no idea why
-			notifyUser("dirvana: " + err.Error() + "\n")
+			notifyUser("dirvana: " + tui.EscapeLines(err.Error()) + "\n")
 			log.Debug().Err(err).Msg("Failed to load config hierarchy")
 		}
 	}

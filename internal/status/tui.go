@@ -117,7 +117,7 @@ func (m *tuiModel) View() string {
 func (m *tuiModel) run(action *Action) {
 	message, err := action.Run()
 	if err != nil {
-		m.notice, m.noticeTone = err.Error(), ToneError
+		m.notice, m.noticeTone = tui.EscapeLines(err.Error()), ToneError
 		return
 	}
 

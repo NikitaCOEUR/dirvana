@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/NikitaCOEUR/dirvana/internal/trace"
-	"github.com/NikitaCOEUR/dirvana/pkg/version"
 	"github.com/urfave/cli/v3"
+
+	"github.com/NikitaCOEUR/dirvana/internal/trace"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
+	"github.com/NikitaCOEUR/dirvana/pkg/version"
 )
 
 func main() {
@@ -49,7 +51,7 @@ func main() {
 	}
 
 	if err := app.Run(context.Background(), os.Args); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error: %s\n", tui.EscapeLines(err.Error()))
 		os.Exit(1)
 	}
 }

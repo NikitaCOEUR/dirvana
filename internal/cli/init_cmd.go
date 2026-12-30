@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
 // Init creates a sample .dirvana.yml config file in the current directory or global config
@@ -42,13 +43,13 @@ func Init(global bool) error {
 	}
 
 	if global {
-		fmt.Printf("Created global config: %s\n", configPath)
+		fmt.Printf("Created global config: %s\n", tui.Escape(configPath))
 		fmt.Println("\nNext steps:")
 		fmt.Println("  1. Once and for all, if not done yet: 'dirvana setup' installs the shell hook")
 		fmt.Println("  2. 'dirvana edit --global' opens the config")
 		fmt.Println("\nIt applies in every authorized project, under the project's own config.")
 	} else {
-		fmt.Printf("Created sample config: %s\n", configPath)
+		fmt.Printf("Created sample config: %s\n", tui.Escape(configPath))
 		fmt.Println("\nNext steps:")
 		fmt.Println("  1. Once and for all, if not done yet: 'dirvana setup' installs the shell hook")
 		fmt.Println("  2. 'dirvana edit' opens the config")

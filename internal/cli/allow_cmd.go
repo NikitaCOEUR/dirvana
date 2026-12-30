@@ -46,7 +46,7 @@ func Allow(params AllowParams) error {
 		// Still settle the sh: commands: rerunning allow is how a declined
 		// or since-changed set gets approved, and what the decline message
 		// tells the user to do
-		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		fmt.Printf("Already authorized: %s\n", tui.Escape(params.PathToAllow))
 		describe(params.PathToAllow, authMgr, log)
 		warnOthersCanWrite(params.PathToAllow)
 		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
@@ -68,7 +68,7 @@ func Allow(params AllowParams) error {
 		}
 	}
 
-	fmt.Printf("Authorized: %s\n", params.PathToAllow)
+	fmt.Printf("Authorized: %s\n", tui.Escape(params.PathToAllow))
 	describe(params.PathToAllow, authMgr, log)
 	warnOthersCanWrite(params.PathToAllow)
 
@@ -216,9 +216,9 @@ func Revoke(params RevokeParams) error {
 	}
 
 	if wasAllowed {
-		fmt.Printf("Revoked: %s\n", params.PathToRevoke)
+		fmt.Printf("Revoked: %s\n", tui.Escape(params.PathToRevoke))
 	} else {
-		fmt.Printf("Nothing to revoke: %s was not authorized\n", params.PathToRevoke)
+		fmt.Printf("Nothing to revoke: %s was not authorized\n", tui.Escape(params.PathToRevoke))
 	}
 	// What applies there may come from above, and still does
 	for _, path := range config.FindConfigFiles(filepath.Dir(params.PathToRevoke)) {
@@ -299,7 +299,7 @@ func List(authPath string) error {
 
 	fmt.Println("Authorized projects:")
 	for _, path := range paths {
-		fmt.Printf("  %s\n", path)
+		fmt.Printf("  %s\n", tui.Escape(path))
 	}
 
 	return nil
