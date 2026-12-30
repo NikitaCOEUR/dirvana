@@ -1,6 +1,9 @@
 package completion
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -260,30 +263,39 @@ func TestScriptCompleter_Integration(t *testing.T) {
 
 // TestScriptCompleter_EnsureScriptAvailable tests script availability
 func TestScriptCompleter_EnsureScriptAvailable(t *testing.T) {
-	t.Run("returns script path when script exists", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		s := NewScriptCompleter(tmpDir)
+	const script = "complete -W 'one two' some-tool\n"
+	requests := 0
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Path == "/some-tool" {
+			_, _ = w.Write([]byte(script))
+			return
+		}
+		_, _ = fmt.Fprintf(w, "tools: {some-tool: {script: {url: %s/some-tool, sha256: %s}}}", server.URL, computeHash([]byte(script)))
+	}))
+	defer server.Close()
+	s := NewScriptCompleter(t.TempDir())
+	s.registry = newTestRegistry(s.cacheDir, server)
 
-		// Create a mock script
-		scriptPath := filepath.Join(tmpDir, "completion-scripts", "bash", "test-tool")
-		err := os.MkdirAll(filepath.Dir(scriptPath), 0o755)
-		assert.NoError(t, err)
-		err = os.WriteFile(scriptPath, []byte("#!/bin/bash\n"), 0o644)
-		assert.NoError(t, err)
+	path, err := s.ensureScriptAvailable("some-tool")
+	require.NoError(t, err)
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, script, string(content))
+	assert.Equal(t, 2, requests, "the registry, then the script")
 
-		path, err := s.ensureScriptAvailable("test-tool")
-		assert.NoError(t, err)
-		assert.Equal(t, scriptPath, path)
-	})
+	_, err = s.ensureScriptAvailable("another-tool")
+	assert.ErrorContains(t, err, "no completion script found")
 
-	t.Run("returns error when script not found and not in registry", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		s := NewScriptCompleter(tmpDir)
-
-		_, err := s.ensureScriptAvailable("nonexistent-tool-xyz")
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "no completion script found")
-	})
+	// A script that is there needs no network, nor even a registry
+	requests = 0
+	require.NoError(t, os.Remove(getRegistryPath(s.cacheDir, DefaultRegistryVersion)))
+	s.registry = newTestRegistry(s.cacheDir, server)
+	again, err := s.ensureScriptAvailable("some-tool")
+	require.NoError(t, err)
+	assert.Equal(t, path, again)
+	assert.Zero(t, requests)
 }
 
 // TestScriptCompleter_Complete_Errors tests error cases
@@ -339,56 +351,6 @@ tools: {}
 		// Tool should not be supported
 		result := s.Supports(t.Context(), "nonexistent-tool", nil)
 		assert.False(t, result, "Should not support tool not in registry")
-	})
-}
-
-// TestScriptCompleter_EnsureScriptAvailable_AutoDownload tests auto-download functionality
-func TestScriptCompleter_EnsureScriptAvailable_AutoDownload(t *testing.T) {
-	t.Run("downloads script from registry when not found locally", func(t *testing.T) {
-		tmpDir := t.TempDir()
-		s := NewScriptCompleter(tmpDir)
-
-		// Create a mock script to download
-		mockScriptDir := filepath.Join(tmpDir, "mock-source")
-		err := os.MkdirAll(mockScriptDir, 0o755)
-		assert.NoError(t, err)
-		mockScriptPath := filepath.Join(mockScriptDir, "mock-tool")
-		mockScriptContent := "#!/bin/bash\necho 'mock completion'"
-		err = os.WriteFile(mockScriptPath, []byte(mockScriptContent), 0o644)
-		assert.NoError(t, err)
-
-		// Create a mock registry with a tool (YAML format, proper path)
-		registryPath := filepath.Join(tmpDir, "completion-registry-v1.yml")
-		// Use file:// URL for local testing (note: this might not work due to URL validation)
-		registryContent := `version: v1
-description: Test registry
-tools:
-  mock-tool:
-    description: Mock tool for testing
-    homepage: https://example.com
-    script:
-      url: https://example.com/mock-tool
-      sha256: abc123
-`
-		err = os.WriteFile(registryPath, []byte(registryContent), 0o644)
-		assert.NoError(t, err)
-
-		// Call ensureScriptAvailable - it should attempt to download the script
-		scriptPath, err := s.ensureScriptAvailable("mock-tool")
-
-		// Check if download attempt was made
-		// Note: Download will likely fail since it's a fake URL,
-		// but we're testing that the auto-download logic is triggered
-		if err != nil {
-			// Verify the error message indicates the download was attempted
-			t.Logf("Auto-download result (expected to fail with fake URL): %v", err)
-			assert.Contains(t, err.Error(), "no completion script found",
-				"Should attempt download and then report script not found")
-		} else {
-			// If somehow it succeeded, verify we got a path
-			assert.NotEmpty(t, scriptPath)
-			t.Logf("Successfully ensured script at: %s", scriptPath)
-		}
 	})
 }
 

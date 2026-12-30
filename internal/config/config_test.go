@@ -1298,10 +1298,12 @@ func TestGetAliases_MalformedWhenIsKept(t *testing.T) {
 aliases:
   scalar: {command: x, when: some-file}
   item: {command: x, when: {all: [{var: A}, oops]}}
+  none: {command: x, when: {all: []}}
   absent: {command: x, when: }
 `).Aliases
 	require.ErrorContains(t, aliases["scalar"].When.Check(), "aliases/scalar/when: Must be a mapping")
 	require.ErrorContains(t, aliases["item"].When.Check(), "aliases/item/when/all/1: Must be a mapping")
+	require.ErrorContains(t, aliases["none"].When.Check(), "aliases/none/when/all: Must be a list of conditions, with at least one")
 	assert.Nil(t, aliases["absent"].When)
 }
 
@@ -1312,6 +1314,15 @@ func TestMerge_ChildReplacesAcrossKinds(t *testing.T) {
 	merged := Merge(parent, child)
 	assert.Equal(t, child.Aliases, merged.Aliases)
 	assert.Equal(t, child.Functions, merged.Functions)
+}
+
+// A subdirectory is given its own values when any config above has a template
+func TestMerge_TemplatedFromEitherSide(t *testing.T) {
+	templated := loadText(t, t.TempDir(), "env: {HERE: '{{ .USER_WORKING_DIR }}'}")
+	plain := loadText(t, t.TempDir(), "env: {A: x}")
+	assert.True(t, Merge(templated, plain).Templated)
+	assert.True(t, Merge(plain, templated).Templated)
+	assert.False(t, Merge(plain, plain).Templated)
 }
 
 func TestLoad_UnreadableWhenKeyInvalidatesTheGuard(t *testing.T) {
@@ -1349,4 +1360,39 @@ func TestMerge_SelfReferencingEnvFollowsTheDefinition(t *testing.T) {
 	parent := load("env:\n  A: '{{ env \"A\" }}/x'\n  B: '{{ env \"B\" }}/x'\n  ADIR: '{{ .DIRVANA_DIR }}'\n")
 	child := load("env:\n  A: plain\n  C: {sh: 'echo $C'}\n  D: {sh: 'echo $DD'}\n")
 	assert.Equal(t, map[string]bool{"B": true, "C": true}, Merge(parent, child).SelfReferencingEnv())
+}
+
+// Several commands ask for the same file: it is read again only once it
+// changed, a broken one included, as it may have taken seconds to refuse
+func TestLoader_Load_ReadsAgainOnlyWhatChanged(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	for name, tt := range map[string]struct {
+		before, after string
+		modTime       time.Time
+	}{
+		"same size, later":      {"aliases: {a: b}\n", "aliases: {a: c}\n", at.Add(time.Minute)},
+		"same time, other size": {"aliases: {a: b}\n", "aliases: {a: bc}\n", at},
+		"repaired":              {"aliases: [\n", "aliases: {a: c}\n", at.Add(time.Minute)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), ".dirvana.yml")
+			write := func(content string, modTime time.Time) {
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				require.NoError(t, os.Chtimes(path, modTime, modTime))
+			}
+			loader := New()
+			write(tt.before, at)
+			first, firstErr := loader.Load(path)
+			again, againErr := loader.Load(path)
+			assert.Same(t, first, again, "not read twice")
+			if firstErr != nil {
+				assert.Same(t, firstErr, againErr, "not read twice")
+			}
+
+			write(tt.after, tt.modTime)
+			changed, err := loader.Load(path)
+			require.NoError(t, err)
+			assert.Equal(t, loadText(t, t.TempDir(), tt.after).Aliases, changed.Aliases)
+		})
+	}
 }

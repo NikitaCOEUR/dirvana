@@ -31,16 +31,20 @@ func TestShellApprovalFlow(t *testing.T) {
 
 	// Should require approval (never approved)
 	require.True(t, a.RequiresShellApproval(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved(dir, shellCmds))
 
 	// Approve shell commands
 	require.NoError(t, a.ApproveShellCommands(dir, shellCmds))
 
 	// Should not require approval (already approved)
 	require.False(t, a.RequiresShellApproval(dir, shellCmds))
+	require.True(t, a.ShellCommandsApproved(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved("/another/project", shellCmds))
 
 	// Change shell commands (add new)
 	shellCmds["BUILD_TIME"] = "date +%s"
 	require.True(t, a.RequiresShellApproval(dir, shellCmds))
+	require.False(t, a.ShellCommandsApproved(dir, shellCmds))
 
 	// Approve new set
 	require.NoError(t, a.ApproveShellCommands(dir, shellCmds))

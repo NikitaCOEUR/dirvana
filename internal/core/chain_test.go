@@ -94,6 +94,11 @@ func TestConfigChainCalculation(t *testing.T) {
 	}
 }
 
+func TestShellApprovalDir(t *testing.T) {
+	assert.Empty(t, ShellApprovalDir(nil), "nothing to consent to")
+	assert.Equal(t, "/A/B", ShellApprovalDir([]string{"/A", "/A/B"}), "the deepest config")
+}
+
 // Mock implementations for testing
 
 type mockAuthChecker struct {

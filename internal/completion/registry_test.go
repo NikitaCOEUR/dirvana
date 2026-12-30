@@ -104,6 +104,23 @@ func TestDownloadWithSizeLimit(t *testing.T) {
 		assert.Contains(t, err.Error(), "content too large")
 	})
 
+	// Without a length announced, only reading tells the size
+	t.Run("measures content of unknown length", func(t *testing.T) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.(http.Flusher).Flush()
+			_, _ = w.Write(make([]byte, 1000))
+		}))
+		defer server.Close()
+		r := newTestRegistry(t.TempDir(), server)
+
+		data, err := r.downloadWithSizeLimit(server.URL, 1000)
+		require.NoError(t, err)
+		assert.Len(t, data, 1000)
+
+		_, err = r.downloadWithSizeLimit(server.URL, 999)
+		assert.ErrorContains(t, err, "content too large")
+	})
+
 	t.Run("handles non-200 status code", func(t *testing.T) {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
@@ -251,10 +268,17 @@ func TestTryLoadLocalRegistry(t *testing.T) {
 		r.sourceRoot = t.TempDir()
 		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local test"})
 
-		config, ok := r.tryLoadLocalRegistry("v1")
-		assert.True(t, ok)
-		require.NotNil(t, config)
-		assert.Equal(t, "Local test", config.Description)
+		for _, mode := range []string{"", "remote"} {
+			t.Setenv("DIRVANA_REGISTRY_MODE", mode)
+			config, ok := r.tryLoadLocalRegistry("v1")
+			if mode == "remote" {
+				assert.False(t, ok, "asked for the published one")
+				continue
+			}
+			assert.True(t, ok)
+			require.NotNil(t, config)
+			assert.Equal(t, "Local test", config.Description)
+		}
 	})
 
 	t.Run("returns false when no local registry", func(t *testing.T) {
@@ -736,6 +760,29 @@ func TestLoadRegistry_DownloadPaths(t *testing.T) {
 		assert.FileExists(t, getRegistryPath(tmpDir, DefaultRegistryVersion))
 	})
 
+	t.Run("asks again only once the cached one expired", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		requests := 0
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests++
+			_, _ = w.Write(yamlData)
+		}))
+		defer server.Close()
+
+		// Each completion is a process of its own, with nothing in memory
+		for range 2 {
+			_, err := newTestRegistry(tmpDir, server).Load()
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, requests)
+
+		stale := time.Now().Add(-RegistryTTL - time.Hour)
+		require.NoError(t, os.Chtimes(getRegistryPath(tmpDir, DefaultRegistryVersion), stale, stale))
+		_, err := newTestRegistry(tmpDir, server).Load()
+		require.NoError(t, err)
+		assert.Equal(t, 2, requests)
+	})
+
 	t.Run("falls back to the expired cache when the download fails", func(t *testing.T) {
 		tmpDir := t.TempDir()
 
@@ -1039,10 +1086,12 @@ func TestRegistry_ExpiredMarkerIsRetried(t *testing.T) {
 	r := NewRegistry(cacheDir)
 
 	r.noteDownloadFailure()
-	stale := time.Now().Add(-DownloadRetryAfter - time.Minute)
-	require.NoError(t, os.Chtimes(r.downloadFailurePath(), stale, stale))
-
-	assert.False(t, r.downloadRecentlyFailed(), "the network deserves another chance eventually")
+	assert.True(t, r.downloadRecentlyFailed())
+	for _, away := range []time.Duration{-DownloadRetryAfter - time.Minute, DownloadRetryAfter + time.Minute} {
+		at := time.Now().Add(away)
+		require.NoError(t, os.Chtimes(r.downloadFailurePath(), at, at))
+		assert.False(t, r.downloadRecentlyFailed(), "the network deserves another chance eventually")
+	}
 }
 
 // TestRegistry_NoCacheDirKeepsWorking covers the Registry built without a

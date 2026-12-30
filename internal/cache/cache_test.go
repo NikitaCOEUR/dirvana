@@ -457,3 +457,26 @@ func unusableDir(t *testing.T) string {
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	return filepath.Join(file, "dir")
 }
+
+func TestCache_DeleteTellsOnlyOfWhatIsStillThere(t *testing.T) {
+	c, err := New(filepath.Join(t.TempDir(), "contexts"))
+	require.NoError(t, err)
+	assert.NoError(t, c.Delete("/never/visited"))
+
+	// Revoking a directory relies on its entry being gone. A directory that
+	// is not empty cannot be removed, even by root.
+	require.NoError(t, os.MkdirAll(filepath.Join(c.file("/some/dir"), "x"), 0o755))
+	assert.Error(t, c.Delete("/some/dir"))
+	assert.Error(t, c.Clear())
+}
+
+func TestCache_UsageAddsUpAllEntries(t *testing.T) {
+	c, err := New(filepath.Join(t.TempDir(), "contexts"))
+	require.NoError(t, err)
+	for path, content := range map[string]string{"/a": "12345", "/b": "123"} {
+		require.NoError(t, os.WriteFile(c.file(path), []byte(content), 0o600))
+	}
+	entries, size := c.Usage()
+	assert.Equal(t, 2, entries)
+	assert.Equal(t, int64(8), size)
+}

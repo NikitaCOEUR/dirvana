@@ -252,7 +252,9 @@ func entryValidFast(entry *cache.Entry) bool {
 	return entry.Version == version.Version &&
 		entry.MergedAliases != nil &&
 		entry.HierarchyHash != "" &&
-		time.Since(entry.Timestamp) < cacheValidationTTL
+		// A clock set back leaves entries from the future, which would
+		// otherwise be trusted until it catches up with them
+		time.Since(entry.Timestamp).Abs() < cacheValidationTTL
 }
 
 // EntryUpToDate checks an entry against the config files on disk: it stays

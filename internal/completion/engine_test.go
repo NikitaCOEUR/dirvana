@@ -293,22 +293,32 @@ func TestEngine_Complete_KillsLosingToolRuns(t *testing.T) {
 func TestEngine_Complete_UseKeepsDetectionAlive(t *testing.T) {
 	// The TTL is there to re-detect tools nobody uses any more. A tool
 	// completed every day was re-detected every day all the same, paying
-	// for every protocol probe again.
-	cacheDir := t.TempDir()
-	stale := map[string]CacheEntry{"tool": {CompleterType: "Mock", Timestamp: time.Now().Add(-23 * time.Hour)}}
-	data, err := json.Marshal(stale)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "completion-detection.json"), data, 0o600))
+	// for every protocol probe again. Only an answer shows that the
+	// detection still holds.
+	for name, tt := range map[string]struct {
+		suggestions []Suggestion
+		renewed     bool
+	}{
+		"answer":    {[]Suggestion{{Value: "get"}}, true},
+		"no answer": {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			detected := time.Now().Add(-23 * time.Hour)
+			data, err := json.Marshal(map[string]CacheEntry{"tool": {CompleterType: "Mock", Timestamp: detected}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "completion-detection.json"), data, 0o600))
 
-	engine := NewEngine(cacheDir)
-	engine.completers = append(engine.completers, namedCompleter{"Mock", &mockCompleter{supportsResult: true, suggestions: []Suggestion{{Value: "get"}}}})
-	result, err := engine.Complete("tool", []string{""})
-	require.NoError(t, err)
-	require.Equal(t, "Mock (cached)", result.Source)
+			engine := NewEngine(cacheDir)
+			engine.completers = append(engine.completers, namedCompleter{"Mock", &mockCompleter{supportsResult: true, suggestions: tt.suggestions}})
+			result, err := engine.Complete("tool", []string{""})
+			require.NoError(t, err)
+			require.Equal(t, "Mock (cached)", result.Source)
 
-	reloaded := NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json"))
-	assert.WithinDuration(t, time.Now(), reloaded.cache["tool"].Timestamp, time.Minute,
-		"a detection in use must not age out")
+			reloaded := NewDetectionCache(filepath.Join(cacheDir, "completion-detection.json"))
+			assert.Equal(t, tt.renewed, !reloaded.cache["tool"].Timestamp.Equal(detected))
+		})
+	}
 }
 
 func TestEngine_HasCachedDetection(t *testing.T) {

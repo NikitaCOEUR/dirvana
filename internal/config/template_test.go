@@ -286,6 +286,8 @@ func TestExpandTemplate_Limits(t *testing.T) {
 		`{{ seq 2000000000 }}`,
 		`{{ repeat 2000000000 "x" }}`,
 		`{{ repeat 1000000 "long" }}`,
+		`{{ repeat 1000000 "long" | len }}`,
+		`{{ repeat 600000 "x" }}{{ repeat 600000 "x" }}`,
 		`{{ repeat -1 "x" }}`,
 		`{{ indent 2000000000 "x" }}`,
 		`{{ randAlpha 2000000000 }}`,
@@ -319,9 +321,11 @@ func TestParse_Endless(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
-			cfg, _, err := parse("c.yml", []byte(content))
+			path := filepath.Join(t.TempDir(), "c.yml")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			result, err := Validate(path)
 			require.ErrorIs(t, err, errTooSlow)
-			assert.Nil(t, cfg)
+			assert.Nil(t, result)
 			assert.Less(t, time.Since(start), 3*parseTimeout)
 		})
 	}

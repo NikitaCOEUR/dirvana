@@ -27,6 +27,16 @@ func TestPrepend_Entries(t *testing.T) {
 	static, shell := cfg.GetEnvVars()
 	assert.Empty(t, static)
 	assert.Empty(t, shell)
+	assert.Empty(t, cfg.ShPrefixes())
+}
+
+// Nothing to add must leave the variable of the session alone: taken for a
+// value, it would empty PATH
+func TestPrepend_NoEntries(t *testing.T) {
+	cfg := loadText(t, t.TempDir(), `env: {PATH: {prepend: []}, V: x, S: {sh: pwd}}`)
+	assert.NotContains(t, cfg.Env, "PATH")
+	assert.Empty(t, cfg.Lists())
+	assert.Empty(t, cfg.ShPrefixes(), "a separator alone would change the output of the command")
 }
 
 func TestPrepend_Merge(t *testing.T) {
@@ -61,6 +71,9 @@ func TestHints(t *testing.T) {
   D: {sh: "basename $(pwd)"}
   E: '/x:{{ env "E" }}'
   F: plain
+  G: {sh: whoami}
+  H: http://localhost
+  I: '{{ env "I" }}x'
 aliases:
   up: cd ..
   fine: cd x && make
@@ -77,12 +90,13 @@ functions:
 	for _, hint := range result.Hints {
 		got[hint.Field] = hint.Message
 	}
-	assert.Len(t, got, 7)
+	assert.Len(t, got, 8)
 	assert.Contains(t, got["env/A"], "sha256sum }}")
 	assert.Contains(t, got["env/B"], "prepend")
 	assert.Contains(t, got["env/C"], "alias or function that needs")
 	assert.Contains(t, got["env/D"], ".DIRVANA_DIR")
 	assert.Contains(t, got["env/E"], "prepend")
+	assert.Contains(t, got["env/G"], `{{ env "USER" }}`)
 	assert.Contains(t, got["aliases/up"], "ends with cd")
 	assert.Contains(t, got["functions/mk"], "ends with cd")
 }
@@ -99,6 +113,7 @@ func TestDefinitions(t *testing.T) {
 	after := write("[aliases]\nb = 'y'\n[env]\nN = nan\n")
 	assert.Equal(t, []string{"- aliases/a", "~ aliases/b", "+ env/N", "- local_only"}, Changes(before, after))
 	assert.Empty(t, Changes(before, before))
+	assert.Equal(t, []string{"~ env/N"}, Changes(write("[env]\nN = nan\n"), write("[env]\nN = inf\n")), "JSON holds neither")
 }
 
 func TestDefinitions_UnreadableFile(t *testing.T) {
