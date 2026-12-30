@@ -260,27 +260,35 @@ func TestSaveCachedRegistry(t *testing.T) {
 // TestTryLoadLocalRegistry tests loading from local filesystem
 func TestTryLoadLocalRegistry(t *testing.T) {
 	oldDevMode := DevMode
-	DevMode = "true"
 	t.Cleanup(func() { DevMode = oldDevMode })
 
-	t.Run("loads local registry in dev mode", func(t *testing.T) {
-		r := NewRegistry(t.TempDir())
-		r.sourceRoot = t.TempDir()
-		writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local test"})
+	// A release never takes the registry lying next to it, unless told to
+	for _, tt := range []struct {
+		devMode, mode string
+		want          bool
+	}{
+		{"true", "", true},
+		{"true", "remote", false},
+		{"", "", false},
+		{"", "local", true},
+	} {
+		t.Run(fmt.Sprintf("dev %q mode %q", tt.devMode, tt.mode), func(t *testing.T) {
+			DevMode = tt.devMode
+			t.Setenv("DIRVANA_REGISTRY_MODE", tt.mode)
+			r := NewRegistry(t.TempDir())
+			r.sourceRoot = t.TempDir()
+			writeLocalRegistry(t, r.sourceRoot, RegistryConfig{Version: "v1", Description: "Local test"})
 
-		for _, mode := range []string{"", "remote"} {
-			t.Setenv("DIRVANA_REGISTRY_MODE", mode)
 			config, ok := r.tryLoadLocalRegistry("v1")
-			if mode == "remote" {
-				assert.False(t, ok, "asked for the published one")
-				continue
+			assert.Equal(t, tt.want, ok)
+			if tt.want {
+				require.NotNil(t, config)
+				assert.Equal(t, "Local test", config.Description)
 			}
-			assert.True(t, ok)
-			require.NotNil(t, config)
-			assert.Equal(t, "Local test", config.Description)
-		}
-	})
+		})
+	}
 
+	DevMode = "true"
 	t.Run("returns false when no local registry", func(t *testing.T) {
 		r := NewRegistry(t.TempDir())
 		r.sourceRoot = t.TempDir()

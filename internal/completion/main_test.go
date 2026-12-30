@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 		_ = os.Unsetenv(name)
 	}
 	_ = os.Setenv("HOME", home)
+	// Nor wait for GitHub, which the real registry is downloaded from: only the
+	// servers of the tests, never reached through a proxy, answer
+	_ = os.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)
