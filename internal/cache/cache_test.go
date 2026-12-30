@@ -388,7 +388,10 @@ func TestCache_ClearRemovesUnusableFiles(t *testing.T) {
 }
 
 func TestCache_SetPrunesEntriesNoLongerWorthKeeping(t *testing.T) {
-	tmpDir := t.TempDir()
+	// A directory that is gone no longer tells what its symlinks led to, and
+	// the temporary one of macOS is behind one
+	tmpDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	c, err := New(filepath.Join(tmpDir, "contexts"))
 	require.NoError(t, err)
 	former := filepath.Join(tmpDir, formerFile)

@@ -46,6 +46,7 @@ func TestExport_Authorized(t *testing.T) {
 	env := newTestEnv(t)
 	env.writeConfig(t, "aliases:\n  ll: ls -la\n")
 	env.allow(t)
+	t.Setenv("DIRVANA_SHELL", "zsh")
 
 	out := captureStdout(t, func() {
 		require.NoError(t, Export(env.exportParams("")))
@@ -126,13 +127,15 @@ func TestExport_WithFunctions(t *testing.T) {
     mkdir -p "$1" && cd "$1"
 `)
 	env.allow(t)
+	t.Setenv("DIRVANA_SHELL", "bash")
 
 	out := captureStdout(t, func() {
 		require.NoError(t, Export(env.exportParams("")))
 	})
 
 	// Function bodies never reach the user's shell
-	assert.Contains(t, out, "function greet mkcd {")
+	assert.Contains(t, out, "exec greet")
+	assert.Contains(t, out, "exec mkcd")
 	assert.NotContains(t, out, "Hello")
 	assert.NotContains(t, out, "mkdir")
 }
