@@ -69,7 +69,7 @@ func TestBashTemplate_HandlesDirectories(t *testing.T) {
 
 func TestFishFunctionTemplate_Embedded(t *testing.T) {
 	assert.NotEmpty(t, fishFunctionTemplate, "fish function template should be embedded")
-	assert.Contains(t, fishFunctionTemplate, "__dirvana_complete_fish", "should contain fish completion function")
+	assert.Contains(t, fishFunctionTemplate, "__dirvana_fish_answers", "should contain fish completion function")
 	assert.Contains(t, fishFunctionTemplate, "underlying_cmd", "should have native detection logic")
 }
 

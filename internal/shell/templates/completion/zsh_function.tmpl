@@ -46,6 +46,7 @@ __dirvana_complete_zsh() {
 
   for suggestion in "${suggestions[@]}"; do
     value="${suggestion%%$'\t'*}"
+    value="${value//\\/\\\\}"
     value="${value//:/\\:}"
     if [[ "$suggestion" == *$'\t'* ]]; then
       desc="${suggestion#*$'\t'}"

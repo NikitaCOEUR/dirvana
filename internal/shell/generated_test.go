@@ -159,10 +159,42 @@ func TestGenerated_BashCompletionDoesNotGlob(t *testing.T) {
 	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
 	code := NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
 	stdout, _ := runGenerated(t, Bash, "", code, `dirvana() { printf '%s\n' '*' 'a b'; }
-COMP_WORDS=(k "") COMP_CWORD=1
+COMP_WORDS=(k "") COMP_CWORD=1 COMP_LINE="k " COMP_POINT=2
 __dirvana_complete
 printf '[%s]\n' "${COMPREPLY[@]}"`)
 	assert.Equal(t, "[*]\n[a b]\n", stdout)
+}
+
+// Bash cuts words at : = and @, with or without the bash-completion package
+func TestGenerated_BashCompletionJoinsWords(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "kubectl"}}
+	code := NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	for _, tt := range []struct{ words, line, point, want string }{
+		{`k ""`, "k ", "", "[k][] kept="},
+		{`k docs : bu`, "k docs:bu", "", "[k][docs:bu] kept=docs:"},
+		{`k docs :`, "k docs:", "", "[k][docs:] kept=docs:"},
+		{`k docs : ""`, "k docs: ", "", "[k][docs:][] kept="},
+		{`k --out = js`, "k  --out=js", "", "[k][--out=js] kept=--out="},
+		{`k a = = b`, "k a = =b", "", "[k][a][=][=b] kept=="},
+		{`k me @ ho`, "k me@ho", "", "[k][me@ho] kept=me"},
+		{`k a : bcd e`, "k a:bcd e", "5", "[k][a:b] kept=a:"},
+		{`k '"a:b'`, `k "a:b`, "", `[k]["a:b] kept=`},
+		{`k a : b c`, "k a:b c", "", "[k][a:b][c] kept="},
+	} {
+		point := tt.point
+		if point == "" {
+			point = "${#COMP_LINE}"
+		}
+		cword := "$((${#COMP_WORDS[@]} - 1))"
+		if tt.point != "" {
+			cword = "3"
+		}
+		stdout, stderr := runGenerated(t, Bash, "", code, "set -u\nCOMP_WORDS=("+tt.words+") COMP_LINE='"+tt.line+"'\n"+
+			"COMP_POINT="+point+" COMP_CWORD="+cword+"\nwords=()\n__dirvana_words\n"+
+			`printf '[%s]' "${words[@]}"; echo " kept=$kept"`)
+		assert.Empty(t, stderr)
+		assert.Equal(t, tt.want+"\n", stdout, tt.line)
+	}
 }
 
 // The hook runs first in PROMPT_COMMAND: what follows must still see the
@@ -194,4 +226,25 @@ func TestFishReserved(t *testing.T) {
 		out, _ := exec.Command(bin, "--no-config", "-c", "function "+name+"; end").CombinedOutput()
 		assert.Equal(t, strings.Contains(string(out), "reserved"), slices.Contains(fishReserved, name), name)
 	}
+}
+
+// Without an answer from dirvana, fish offers files as for any command, and
+// loading again does not add rules
+func TestGenerated_FishCompletion(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"k": {Command: "nosuchtool"}}
+	code := NewGenerator().WithShell(Fish).Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zed"), nil, 0o600))
+	bin := filepath.Join(dir, "asked")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\necho x >>\"$0.log\"\n"+
+		"case $4 in z) ;; *) printf 'get\\tRead\\n' ;; esac\n"), 0o755))
+	stdout, stderr := runGenerated(t, Fish, "", code, "cd "+dir+"\nset -g __dirvana_bin "+bin+"\n"+code+`
+complete -C"k z"
+echo =
+complete -C"k "
+echo =
+count <asked.log
+complete -c k | string match '*answers*' | count`)
+	assert.Empty(t, stderr)
+	assert.Equal(t, "zed\n=\nget\tRead\n=\n2\n1\n", stdout)
 }

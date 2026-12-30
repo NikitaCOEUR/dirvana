@@ -160,7 +160,8 @@ func (c *CobraCompleter) completeDirectories(args []string) ([]Suggestion, error
 
 // listPathCandidates lists the entries of the directory the word being
 // completed points into, keeping the visible ones that start with what was
-// typed of their name and that keep accepts. Directories end with a slash.
+// typed of their name and that keep accepts: a hidden one once its dot is
+// typed. Directories end with a slash.
 func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion {
 	// The directory part stays as typed ("./", "a//"): the shell only takes
 	// candidates that extend the word
@@ -177,6 +178,11 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	if searchDir == "" {
 		searchDir = "."
 	}
+	if below, ok := strings.CutPrefix(searchDir, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			searchDir = filepath.Join(home, below)
+		}
+	}
 
 	entries, err := os.ReadDir(searchDir)
 	if err != nil {
@@ -186,7 +192,7 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	var suggestions []Suggestion
 	for _, entry := range entries {
 		name := entry.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasPrefix(name, prefix) {
+		if !strings.HasPrefix(name, prefix) || (prefix == "" && strings.HasPrefix(name, ".")) {
 			continue
 		}
 		if entry.Type()&os.ModeSymlink != 0 {

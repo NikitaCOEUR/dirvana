@@ -230,7 +230,7 @@ func TestNewCompletionGenerator_Integration(t *testing.T) {
 			assert.Contains(t, script, "#!/usr/bin")
 
 			// Should contain dirvana completion function
-			assert.Contains(t, script, "dirvana_complete")
+			assert.Contains(t, script, "__dirvana_")
 
 			// Should contain at least one alias
 			for alias := range tc.aliasCommands {
@@ -326,19 +326,16 @@ func TestFishCodeGenerator_GenerateCompletionFunction(t *testing.T) {
 	lines := gen.GenerateCompletionFunction(aliasCommands)
 	assert.NotEmpty(t, lines)
 	script := strings.Join(lines, "\n")
-	assert.Contains(t, script, "function __dirvana_complete_fish")
-	assert.Contains(t, script, "complete -c k -f")
+	assert.Contains(t, script, "function __dirvana_fish_answers")
 	assert.Contains(t, script, "complete -c k -w kubectl")
-	assert.Contains(t, script, "complete -c k -a '(__dirvana_complete_fish kubectl)'")
+	assert.Contains(t, script, "complete -c k -f -n '__dirvana_fish_answers kubectl' -a '$__dirvana_fish_answer'")
 
 	// Test with multiple aliases
 	aliasCommands = map[string]string{"k": "kubectl", "d": "docker"}
 	lines = gen.GenerateCompletionFunction(aliasCommands)
 	assert.NotEmpty(t, lines)
 	script = strings.Join(lines, "\n")
-	assert.Contains(t, script, "complete -c d -f")
 	assert.Contains(t, script, "complete -c d -w docker")
-	assert.Contains(t, script, "complete -c k -f")
 	assert.Contains(t, script, "complete -c k -w kubectl")
 }
 
@@ -351,8 +348,7 @@ func TestFishCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testin
 	script := strings.Join(lines, "\n")
 
 	assert.NotContains(t, script, "complete -c myfunc -w")
-	assert.Contains(t, script, "complete -c myfunc -f")
-	assert.Contains(t, script, "complete -c myfunc -a '(__dirvana_complete_fish)'")
+	assert.Contains(t, script, "complete -c myfunc -f -n '__dirvana_fish_answers'")
 }
 
 func TestFishCodeGenerator_GenerateCompletionFunction_DefersToFishWhenCovered(t *testing.T) {
@@ -363,7 +359,7 @@ func TestFishCodeGenerator_GenerateCompletionFunction_DefersToFishWhenCovered(t 
 
 	// The wrapped command is handed to the completion function, which needs
 	// it to tell the two cases apart
-	assert.Contains(t, script, "__dirvana_complete_fish kubectl")
+	assert.Contains(t, script, "__dirvana_fish_answers kubectl")
 	assert.Contains(t, script, "underlying_cmd")
 
 	// Asking dirvana costs a fork on every keypress, so it must stand down
@@ -397,12 +393,7 @@ func TestFishCodeGenerator_GenerateCompletionFunction_SelfNamedAlias(t *testing.
 
 	// dirvana still registers, for the case where fish knows nothing about
 	// the command; the coverage probe decides whether it answers
-	assert.Contains(t, script, "complete -c kubectl -a '(__dirvana_complete_fish kubectl)'")
-
-	// File names must go when dirvana is the only source, and stay when fish
-	// answers for the real command - so -f is conditional rather than absent
-	assert.NotContains(t, script, "complete -c kubectl -f\n")
-	assert.Contains(t, script, "complete -c kubectl -f -n '! __dirvana_fish_covers kubectl'")
+	assert.Contains(t, script, "complete -c kubectl -f -n '__dirvana_fish_answers kubectl' -a '$__dirvana_fish_answer'")
 
 	// The probe re-enters this provider when it completes the very command it
 	// is asking about. It must claim coverage while running, so the nested

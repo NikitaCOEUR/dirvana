@@ -54,27 +54,17 @@ func (f *FishCodeGenerator) GenerateCompletionFunction(aliasCommands map[string]
 	lines = append(lines, strings.Split(fishFunctionTemplate, "\n")...)
 	for _, alias := range sortedKeys(aliasCommands) {
 		cmd := aliasCommands[alias]
-		if cmd == alias {
-			// The alias carries the name of the command it wraps. Whatever
-			// fish knows about that name already applies and wrapping a
-			// command in itself says nothing, so only dirvana is registered.
-			// -f still has to be conditional here: suppressing file names
-			// unconditionally would strip them from the real command, while
-			// leaving them on mixes every file of the directory into the
-			// suggestions dirvana is the sole source of.
-			lines = append(lines, fmt.Sprintf("complete -c %s -f -n '! __dirvana_fish_covers %s'", alias, cmd))
-			lines = append(lines, fmt.Sprintf("complete -c %s -a '(__dirvana_complete_fish %s)'", alias, cmd))
-			continue
-		}
-		// Standalone -f globally disables file completions for this command.
-		// Without this, -w can inherit file completion behavior from the wrapped command.
-		lines = append(lines, fmt.Sprintf("complete -c %s -f", alias))
-		if cmd != "" {
+		// Wrapping gives the alias all that fish knows about its command. A
+		// command wrapped in an alias of its own name has that already.
+		if cmd != "" && cmd != alias {
 			lines = append(lines, fmt.Sprintf("complete -c %s -w %s", alias, cmd))
-			lines = append(lines, fmt.Sprintf("complete -c %s -a '(__dirvana_complete_fish %s)'", alias, cmd))
-		} else {
-			lines = append(lines, fmt.Sprintf("complete -c %s -a '(__dirvana_complete_fish)'", alias))
 		}
+		// The condition asks dirvana, once: with an answer, it is offered and
+		// file names are not; without one, fish goes on as for any command.
+		ask := strings.TrimRight("__dirvana_fish_answers "+cmd, " ")
+		// Fish keeps every rule it is given: one per load would pile up
+		lines = append(lines, fmt.Sprintf(`complete -c %[1]s | string match -q "*'%[2]s'*"; `+
+			`or complete -c %[1]s -f -n '%[2]s' -a '$__dirvana_fish_answer'`, alias, ask))
 	}
 	return lines
 }

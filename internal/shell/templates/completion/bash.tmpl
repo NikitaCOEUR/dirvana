@@ -2,18 +2,9 @@
 # shellcheck disable=SC2207  # COMPREPLY must be an array from command substitution
 
 __dirvana_complete() {
-  local cur prev words cword
-  _get_comp_words_by_ref -n =: cur prev words cword 2>/dev/null || {
-    cur="${COMP_WORDS[COMP_CWORD]}"
-    prev="${COMP_WORDS[COMP_CWORD-1]}"
-    words=("${COMP_WORDS[@]}")
-    cword=$COMP_CWORD
-  }
-
-  # The user could have moved the cursor backwards on the command-line.
-  # We need to trigger completion from the $cword location, so we need
-  # to truncate the command-line ($words) up to the $cword location.
-  words=("${words[@]:0:$cword+1}")
+  local cur kept cword
+  local words=()
+  __dirvana_words
 
   # Let dirvana handle ALL completion logic (fuzzy matching, filtering, etc.)
   local IFS=$'\n'
@@ -39,12 +30,12 @@ __dirvana_complete() {
       COMPREPLY[0]="$result"
     fi
 
-    __dirvana_strip_kept_part "$cur"
+    __dirvana_strip_kept_part
 
-    # If any suggestion ends with /, disable space after completion
+    # If any suggestion ends with / or =, disable space after completion
     # Check after formatting to handle both raw and formatted completions
     case "${COMPREPLY[*]}" in
-      */) compopt -o nospace 2>/dev/null ;;
+      */ | *=) compopt -o nospace 2>/dev/null ;;
     esac
   else
     # Fallback to file completion
@@ -54,21 +45,48 @@ __dirvana_complete() {
     local path="$cur"
     [[ "$cur" == -*=* ]] && path="${cur#*=}"
     COMPREPLY=($(compgen -f -- "$path"))
-    __dirvana_strip_kept_part "$path"
+    __dirvana_strip_kept_part
   fi
 }
 
-# cur was read with -n =: so dirvana sees "foo:ba" and "--out=js" whole, but
-# readline split the word there and replaces only "ba" or "js": strip the part
-# it keeps, or "foo:ba" completes to "foo:foo:bar"
-__dirvana_strip_kept_part() {
-  local word="$1" kept="" sep part i
-  for sep in : =; do
-    if [[ "$word" == *"$sep"* && "${COMP_WORDBREAKS:-}" == *"$sep"* ]]; then
-      part="${word%"$sep"*}$sep"
-      ((${#part} > ${#kept})) && kept="$part"
+# Bash splits "foo:ba", "--out=js" and "me@host" into several words: join them
+# again up to the cursor, in words. cur is the last one, cword its index, and
+# kept the part of cur that bash keeps, as it only replaces what comes after
+# the last separator.
+__dirvana_words() {
+  local line="$COMP_LINE" piece rest gap i separator="" previous
+  cword=-1
+  for ((i = 0; i <= COMP_CWORD; i++)); do
+    piece="${COMP_WORDS[i]:-}"
+    rest="${line#"${line%%[![:space:]]*}"}"
+    gap=$((${#line} - ${#rest}))
+    line="${rest#"$piece"}"
+    if ((i == COMP_CWORD)); then
+      # Only what comes before the cursor counts
+      rest=$((${#COMP_LINE} - ${#line} - COMP_POINT))
+      ((rest > 0 && rest <= ${#piece})) && piece="${piece:0:${#piece}-rest}"
+    fi
+    previous="$separator"
+    separator=""
+    [[ -n "$piece" && -z "${piece//[:=@]/}" ]] && separator=1
+    kept=""
+    if ((cword >= 0 && gap == 0)) && [[ -n "$separator$previous" ]]; then
+      kept="${words[cword]}"
+      words[cword]+="$piece"
+    else
+      cword=$((cword + 1))
+      words[cword]="$piece"
     fi
   done
+  cur="${words[cword]}"
+  [ -n "$separator" ] && kept="$cur"
+  # Readline replaces an @ along with what follows it
+  kept="${kept%@}"
+}
+
+# Strip the part bash keeps, or "foo:ba" completes to "foo:foo:bar"
+__dirvana_strip_kept_part() {
+  local i
   [ -n "$kept" ] || return 0
   for i in "${!COMPREPLY[@]}"; do
     COMPREPLY[i]="${COMPREPLY[i]#"$kept"}"
