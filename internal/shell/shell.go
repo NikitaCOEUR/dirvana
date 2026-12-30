@@ -187,54 +187,26 @@ func isCommandName(s string) bool {
 	return true
 }
 
-// functions returns the code defining the functions of the config.
+// function returns the code defining a function of the config.
 //
-// Each definition is a string given to eval, so that a body with a syntax
-// error costs that function alone: written out, it is a syntax error of the
-// whole generated code, and every later definition is lost with it. The body
-// goes in as written, since indenting it would change its multi-line strings
-// and hide the end of its here-documents.
-func (g *Generator) functions(functions map[string]string) []string {
-	const notLoaded = "echo 'dirvana: function '%s' not loaded: syntax error' >&2"
-	var parts, names, codes []string
-	for _, name := range sortedKeys(functions) {
-		body := functions[name]
-		failed := fmt.Sprintf(notLoaded, name)
-		if g.Shell == Fish {
-			parts = append(parts, "eval "+quote(Fish, fmt.Sprintf("function %s\n%s\nend", name, body))+"; or "+failed)
-			continue
-		}
-		code := quote(g.Shell, aliasProofFunction(name, body))
-		if g.Shell != Zsh && strings.ContainsAny(body, "(`") {
-			names, codes = append(names, name), append(codes, code)
-			continue
-		}
-		parts = append(parts, "eval "+code+" || "+failed)
+// The body is a string that the function evaluates when it is called. Written
+// out between the braces, a body closing them would have the rest of its text
+// run on cd, and one with a syntax error would lose every other definition.
+// It goes in as written: indenting it would change its multi-line strings and
+// hide the end of its here-documents.
+func (g *Generator) function(name, body string) string {
+	call := "eval " + quote(g.Shell, body)
+	if g.Shell == Fish {
+		return fmt.Sprintf("function %s\n%s\nend", name, call)
 	}
-	if len(names) == 0 {
-		return parts
-	}
-
-	// Bash gives up on everything it is evaluating, not just on the
-	// innermost eval, for an error inside $(...): these are tried in a
-	// subshell first. All at once, since a subshell costs more than the
-	// definitions, and one by one only to find which one is wrong.
-	return append(parts,
-		"__dirvana_names=("+strings.Join(names, " ")+")",
-		"__dirvana_codes=("+strings.Join(codes, "\n")+")",
-		`if (for __dirvana_i in "${!__dirvana_codes[@]}"; do eval "${__dirvana_codes[__dirvana_i]}" || exit 1; done) 2>/dev/null; then
-for __dirvana_i in "${!__dirvana_codes[@]}"; do eval "${__dirvana_codes[__dirvana_i]}"; done
-else
-for __dirvana_i in "${!__dirvana_codes[@]}"; do
-(eval "${__dirvana_codes[__dirvana_i]}") && eval "${__dirvana_codes[__dirvana_i]}" || `+fmt.Sprintf(notLoaded, `"${__dirvana_names[__dirvana_i]}"`)+`
-done
-fi
-unset __dirvana_names __dirvana_codes __dirvana_i`)
+	return aliasProofFunction(name, call)
 }
 
-// shellEnv returns the code setting variables from the output of commands. A
-// command with a syntax error leaves its variable alone, and the rest of the
-// code unharmed (see functions).
+// shellEnv returns the code setting variables from the output of commands.
+//
+// Each command is a string given to eval, so that a syntax error costs its
+// variable alone, which keeps the value it had: written out, it would be a
+// syntax error of the whole generated code.
 func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 	var parts []string
 	for _, name := range sortedKeys(shellEnv) {
@@ -294,8 +266,8 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	// Functions contain actual shell code and must be defined directly (not via dirvana exec)
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		parts = append(parts, g.functions(functions)...)
-		for key := range functions {
+		for _, key := range sortedKeys(functions) {
+			parts = append(parts, g.function(key, functions[key]))
 			// Functions have no underlying command
 			aliasCommands[key] = ""
 		}

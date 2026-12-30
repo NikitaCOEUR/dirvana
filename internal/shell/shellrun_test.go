@@ -81,42 +81,79 @@ func TestGenerate_HereDocumentInShellEnv(t *testing.T) {
 	}
 }
 
-// A definition that does not parse costs itself alone, and is named
+// A definition that does not parse costs itself alone. A variable keeps the
+// value it had; a function says so when it is called.
 func TestGenerate_SyntaxErrorIsContained(t *testing.T) {
 	broken := map[string][]string{
-		Bash: {"if then (", "x=$(if; )", "echo 'open", "cat <<E\nno end", "}"},
+		Bash: {"if then (", "echo 'open", "}"},
 		Zsh:  {"if then (", "echo 'open", "}}"},
 		Fish: {"if (", "echo 'open", "echo (if"},
 	}
-	checks := map[string]string{Fish: `good; echo "[$BEFORE][$KEPT][$FAILS]"; type -q bad; and echo defined; true`}
 	for _, sh := range []string{Bash, Zsh, Fish} {
 		for _, body := range broken[sh] {
 			t.Run(sh+"/"+body, func(t *testing.T) {
-				good := "echo $(echo it works)"
+				// exit in fish leaves the shell itself, as it always did
+				good, fails := "echo $(echo it works)", "echo out; exit 3"
+				setup, check := "export KEPT=mine", `good; echo "[$BEFORE][$KEPT][$FAILS]"; (bad) >/dev/null 2>&1 || echo bad fails`
 				if sh == Fish {
-					good = "echo (echo it works)"
+					good, fails = "echo (echo it works)", "echo out; false"
+					check = `good; echo "[$BEFORE][$KEPT][$FAILS]"; bad >/dev/null 2>&1; or echo bad fails`
 				}
 				code := (&Generator{Shell: sh}).Generate(nil,
 					map[string]string{"bad": body, "good": good}, nil,
-					map[string]string{"BEFORE": "echo fine", "KEPT": body, "FAILS": "echo out; exit 3"}, nil)
-				check := checks[sh]
-				if check == "" {
-					check = `good; echo "[$BEFORE][$KEPT][$FAILS]"; ! type bad >/dev/null 2>&1 || echo defined`
-				}
-				setup := "export KEPT=mine"
-				if sh == Fish {
-					// exit there leaves the shell itself, as it always did
-					code = (&Generator{Shell: sh}).Generate(nil,
-						map[string]string{"bad": body, "good": good}, nil,
-						map[string]string{"BEFORE": "echo fine", "KEPT": body, "FAILS": "echo out; false"}, nil)
-				}
+					map[string]string{"BEFORE": "echo fine", "KEPT": body, "FAILS": fails}, nil)
 				out, errOut := runGenerated(t, sh, setup, code, check)
-				require.Equal(t, "it works\n[fine][mine][out]\n", out, errOut)
-				require.Contains(t, errOut, "function bad not loaded")
+				require.Equal(t, "it works\n[fine][mine][out]\nbad fails\n", out, errOut)
 				require.Contains(t, errOut, "variable KEPT not set")
 				require.NotContains(t, errOut, "FAILS")
 			})
 		}
+	}
+}
+
+// Defining a function runs nothing, even when its body closes it early
+func TestGenerate_FunctionBodyStaysInside(t *testing.T) {
+	bodies := map[string]string{
+		Bash: "echo a\n}\necho ESCAPED\nx() {\necho b",
+		Zsh:  "echo a\n}\necho ESCAPED\nx() {\necho b",
+		Fish: "echo a\nend\necho ESCAPED\nfunction x\necho b",
+	}
+	for sh, body := range bodies {
+		t.Run(sh, func(t *testing.T) {
+			code := (&Generator{Shell: sh}).Generate(nil, map[string]string{"f": body}, nil, nil, nil)
+			out, _ := runGenerated(t, sh, "", code, "echo loaded")
+			require.Equal(t, "loaded\n", out)
+		})
+	}
+}
+
+// Being evaluated when called changes nothing for the body
+func TestGenerate_FunctionBehavesAsWritten(t *testing.T) {
+	const posix = `echo "$# $1"
+local v=in
+shift
+cat <<EOF
+it's $1 $v
+EOF
+cd /usr
+[ -n "$1" ] && return 7
+echo not reached`
+	bodies := map[string]string{Bash: posix, Zsh: posix, Fish: `echo (count $argv) $argv[1]
+set -l v in
+echo "it's $argv[2] $v"
+cd /usr
+test -n "$argv[1]"; and return 7
+echo not reached`}
+	for sh, body := range bodies {
+		t.Run(sh, func(t *testing.T) {
+			code := (&Generator{Shell: sh}).Generate(nil, map[string]string{"f": body}, nil, nil, nil)
+			status := "$? $PWD [${v:-}]"
+			if sh == Fish {
+				status = "$status $PWD [$v]"
+			}
+			out, errOut := runGenerated(t, sh, "", code, `f "a b" c; echo "`+status+`"`)
+			require.Equal(t, "2 a b\nit's c in\n7 /usr []\n", out, errOut)
+		})
 	}
 }
 
@@ -125,9 +162,10 @@ func TestGenerate_SyntaxErrorIsContained(t *testing.T) {
 func TestGenerate_SyntaxErrorFoundWhenRun(t *testing.T) {
 	for _, sh := range []string{Bash, Zsh} {
 		t.Run(sh, func(t *testing.T) {
+			// bash 3.2, the one of macOS, does so for $(...) too
 			code := (&Generator{Shell: sh}).Generate(nil,
 				map[string]string{"bad": "x=`if; `", "good": "echo it works"}, nil,
-				map[string]string{"A": "x=`if; `", "B": "echo fine"}, nil)
+				map[string]string{"A": "x=`if; `", "A2": "x=$(if; )", "B": "echo fine"}, nil)
 			out, _ := runGenerated(t, sh, "", code, `good; echo "[$B]"`)
 			require.Equal(t, "it works\n[fine]\n", out)
 		})
