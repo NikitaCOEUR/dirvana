@@ -36,18 +36,15 @@ aliases:
 
 # Shell functions
 functions:
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+  backup: |
+    tar -czf "$1.tar.gz" "$1"
   greet: |
     echo "Hello, $1!"
 
 # Environment variables
 env:
   PROJECT_NAME: dirvana
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-  BUILD_DIR:
-    sh: pwd
+  BUILD_DIR: "{{ .USER_WORKING_DIR }}"
   TEST_OVERRIDED_VAR: from-root
 
 # Set to true to ignore parent configs

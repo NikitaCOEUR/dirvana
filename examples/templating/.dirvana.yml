@@ -54,14 +54,14 @@ aliases:
 
 # Functions using templates
 functions:
-  # Jump to project root from anywhere
-  goto: "cd {{.DIRVANA_DIR}}"
+  # Run any command from the project root
+  at-root: cd "{{.DIRVANA_DIR}}" && "$@"
 
-  # Create build directory if it doesn't exist
-  mkbuild: "mkdir -p {{.DIRVANA_DIR}}/build && cd {{.DIRVANA_DIR}}/build"
+  # Configure in the build directory, created if it doesn't exist
+  configure: mkdir -p "{{.DIRVANA_DIR}}/build" && cd "{{.DIRVANA_DIR}}/build" && cmake .. "$@"
 
-  # Return to where you originally were
-  back: "cd {{.USER_WORKING_DIR}}"
+  # Copy a file of the project to where you are
+  grab: cp "{{.DIRVANA_DIR}}/$1" "{{.USER_WORKING_DIR}}"
 
 # Advanced: Nested directories example
 #

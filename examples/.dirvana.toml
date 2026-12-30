@@ -19,8 +19,8 @@ dev = "npm run dev"
 
 # Shell functions - reusable command sequences
 [functions]
-mkcd = """
-mkdir -p "$1" && cd "$1"
+backup = """
+tar -czf "$1.tar.gz" "$1"
 """
 
 gcm = """

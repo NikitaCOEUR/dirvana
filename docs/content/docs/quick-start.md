@@ -49,13 +49,17 @@ aliases:
 
 # Functions
 functions:
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+  backup: |
+    tar -czf "$1.tar.gz" "$1"
 
 # Environment variables
 env:
   PROJECT_NAME: myproject
   LOG_LEVEL: debug
+
+  # Commands of the project come first
+  PATH:
+    prepend: [bin]
 
   # Computed values
   PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
@@ -70,6 +74,8 @@ For security, you must authorize each project:
 ```bash
 dirvana allow
 ```
+
+It shows what the configuration defines, and which commands it takes the place of. If the file changes later, by a `git pull` for instance, Dirvana tells you what changed.
 
 ---
 
@@ -94,7 +100,7 @@ eval "$(dirvana export)"
 ll
 
 # Test function
-mkcd test_dir
+backup .dirvana.yml
 
 # Test auto-completion
 k get <TAB>

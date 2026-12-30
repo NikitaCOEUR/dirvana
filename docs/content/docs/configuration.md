@@ -43,8 +43,8 @@ aliases:
 
 # Functions
 functions:
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+  backup: |
+    tar -czf "$1.tar.gz" "$1"
 
 # Environment variables
 env:
@@ -90,14 +90,10 @@ aliases:
 
 ## Functions
 
-Define reusable shell functions:
+Define commands that place their arguments themselves, with `$1` or `$@` (`$argv` in fish). An alias always gets them at its end.
 
 ```yaml
 functions:
-  # Create directory and cd into it
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
-
   # Greeting function
   greet: |
     echo "Hello, $1!"
@@ -108,6 +104,8 @@ functions:
     tar -czf "backup_${timestamp}.tar.gz" "$1"
     echo "Backup created!"
 ```
+
+A function runs in a process of its own, as an alias does: a `cd` or an `export` in it does not change your shell. Define those that must, such as `mkcd`, in your shell's rc file; `dirvana validate` points at them. A function can call the other functions and aliases of the configuration, not those of your rc file. To run the program that a function or alias is named after, write `command NAME`.
 
 ---
 
@@ -132,12 +130,35 @@ env:
 
   # Differs in each directory: computed again on every cd
   KUBECONFIG: '{{ env "HOME" }}/.kube/{{ .USER_WORKING_DIR | sha256sum | trunc 8 }}'
-
-  # Extends the variable
-  PATH: '{{ .DIRVANA_DIR }}/bin:{{ env "PATH" }}'
 ```
 
-A variable that extends its own value always starts from the one it had before Dirvana, so it does not grow as you move around the project. What you change yourself, such as by activating a virtualenv, is kept. Deactivate a virtualenv before leaving the project it was activated in: `deactivate` puts back the `PATH` it found there.
+### Adding to `PATH`
+
+`prepend` puts entries in front of a list, and takes back those same entries when you leave, whatever else changed in the variable meanwhile:
+
+```yaml
+env:
+  PATH:
+    prepend: [bin, node_modules/.bin]
+```
+
+- A relative entry starts from the directory of the configuration file. Templates work, `~` does not: write `{{ env "HOME" }}`.
+- The entries of a child project go in front of its parent's, instead of replacing them. A plain value or `sh` still replaces the variable.
+- A directory that does not exist is added anyway, for the day it does. `dirvana status` shows it as missing.
+- It works for any variable whose entries are separated by `:`, such as `PKG_CONFIG_PATH`. Avoid it for one that means something when unset, such as `MANPATH`: setting it hides the system's own list.
+
+This is all a virtualenv needs, with nothing to activate:
+
+```yaml
+env:
+  VIRTUAL_ENV: "{{ .DIRVANA_DIR }}/.venv"
+  PATH:
+    prepend: [.venv/bin]
+```
+
+If you do activate one by hand inside a project, deactivate it before leaving: `deactivate` puts back the `PATH` it found there.
+
+### Reserved Names
 
 Names starting with `DIRVANA_` or `__dirvana` are reserved: Dirvana ignores them in a config, and `dirvana validate` reports them.
 
@@ -166,7 +187,7 @@ functions:
 ### Shell Commands (`sh`)
 
 > [!WARNING]
-> Prefer a template or an alias. `sh` is the only thing Dirvana runs without you typing it, so it needs an approval of its own, asked again whenever the commands change. It is planned to go away.
+> Prefer a template, `prepend` or an alias: `dirvana validate` and `dirvana status` say which for each command. `sh` is the only thing Dirvana runs without you typing it, so it needs an approval of its own, asked again whenever the commands change. It is planned to go away.
 
 ```yaml
 env:

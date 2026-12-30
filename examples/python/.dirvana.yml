@@ -85,7 +85,8 @@ env:
   # Virtual environment: on when entering the project, off when leaving it,
   # with no activate to run
   VIRTUAL_ENV: "{{ .DIRVANA_DIR }}/venv"
-  PATH: '{{ .DIRVANA_DIR }}/venv/bin:{{ env "PATH" }}'
+  PATH:
+    prepend: [venv/bin]
 
   # Application settings
   APP_NAME: myapp

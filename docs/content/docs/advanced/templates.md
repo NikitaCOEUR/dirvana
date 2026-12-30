@@ -177,8 +177,8 @@ aliases:
 
 ```yaml
 functions:
-  # Jump to project root from anywhere
-  goto: "cd {{.DIRVANA_DIR}}"
+  # Run any command from the project root
+  at-root: cd "{{.DIRVANA_DIR}}" && "$@"
 
   # Show project info
   project-info: |

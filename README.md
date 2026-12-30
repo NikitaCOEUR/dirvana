@@ -124,11 +124,13 @@ aliases:
 
 # Functions
 functions:
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+  backup: |
+    tar -czf "$1.tar.gz" "$1"
 
 # Environment variables
 env:
+  PATH:
+    prepend: [bin, node_modules/.bin]   # Removed again when you leave
   KUBECONFIG: "/tmp/kubeconfig-{{.USER_WORKING_DIR | sha256sum | trunc 8}}"
 ```
 

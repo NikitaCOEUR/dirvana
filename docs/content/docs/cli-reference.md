@@ -35,6 +35,11 @@ dirvana hook --shell bash >> ~/.bashrc
 ### `dirvana allow [path]`
 
 Authorizes a directory (default: current directory) so its config loads automatically.
+It shows what the config defines, and what each alias that takes the place of a command will run.
+
+The authorization is for the directory, whatever its config becomes. When the config changes
+afterwards, by a `git pull` for instance, Dirvana loads it and tells you once, in the terminal,
+what was added, changed or removed. Run `dirvana revoke` if you did not expect it.
 
 If the effective configuration (inherited configs included) contains
 `env: {sh: ...}` commands — which run automatically when the configuration
@@ -71,7 +76,7 @@ Opens the local (or `--global`) config in `$VISUAL`/`$EDITOR`, creating it if ne
 
 ### `dirvana validate [config-file]`
 
-Reports everything Dirvana would ignore or refuse in a configuration file. It applies the rules used to load it, so a file it accepts works as written.
+Reports everything Dirvana would ignore or refuse in a configuration file. It applies the rules used to load it, so a file it accepts works as written. It also gives advice, marked 💡, that leaves the file valid: what to write instead of each `sh:`, and which functions try to change your shell.
 
 ### `dirvana schema [output-file]`
 
