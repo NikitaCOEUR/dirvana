@@ -145,8 +145,10 @@ func withoutGiven(current *string, given string, origin *string) *string {
 	if origin != nil {
 		was = *origin
 	}
-	// What was added ends or starts with what separates the entries
-	before, after := given, ""
+	// What was added ends or starts with what separates the entries. It
+	// cannot be told apart without an original value next to it: these are
+	// the separators in use then.
+	before, after, separators := "", "", ": "
 	if was != "" {
 		var ok bool
 		if before, ok = strings.CutSuffix(given, was); !ok {
@@ -154,31 +156,32 @@ func withoutGiven(current *string, given string, origin *string) *string {
 				before, after = "", ""
 			}
 		}
-	}
-	separator := ""
-	if before != "" {
-		separator = before[len(before)-1:]
-	} else if after != "" {
-		separator = after[:1]
+		if before != "" {
+			separators = before[len(before)-1:]
+		} else if after != "" {
+			separators = after[:1]
+		}
 	}
 
-	value, found := replaceEntries(*current, given, was, separator)
+	value, found := replaceEntries(*current, given, was, separators)
 	if !found && was != "" {
 		// The rest changed too: deactivate puts back the PATH its virtualenv
 		// was activated with, where what dirvana added is in front of
 		// another value
-		value, _ = replaceEntries(value, before, "", separator)
-		value, _ = replaceEntries(value, after, "", separator)
+		value, _ = replaceEntries(value, before, "", separators)
+		value, _ = replaceEntries(value, after, "", separators)
 	}
 	return &value
 }
 
 // replaceEntries replaces the first occurrence of old in a list that starts
-// and ends at the edge of an entry: /a:/b is not in /home/a:/b
-func replaceEntries(list, old, replacement, separator string) (string, bool) {
+// and ends at the edge of an entry: /a:/b is not in /home/a:/b. Any character
+// of separators separates two entries.
+func replaceEntries(list, old, replacement, separators string) (string, bool) {
 	if old == "" {
 		return list, false
 	}
+	separates := func(c byte) bool { return strings.IndexByte(separators, c) >= 0 }
 	for from := 0; ; from++ {
 		i := strings.Index(list[from:], old)
 		if i < 0 {
@@ -186,8 +189,8 @@ func replaceEntries(list, old, replacement, separator string) (string, bool) {
 		}
 		from += i
 		end := from + len(old)
-		starts := from == 0 || strings.HasPrefix(old, separator) || strings.HasSuffix(list[:from], separator)
-		ends := end == len(list) || strings.HasSuffix(old, separator) || strings.HasPrefix(list[end:], separator)
+		starts := from == 0 || separates(old[0]) || separates(list[from-1])
+		ends := end == len(list) || separates(old[len(old)-1]) || separates(list[end])
 		if starts && ends {
 			return list[:from] + replacement + list[end:], true
 		}

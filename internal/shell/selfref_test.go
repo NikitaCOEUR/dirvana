@@ -83,6 +83,16 @@ func TestWithoutGiven(t *testing.T) {
 	flags, current := "-O2", "-g -Wall -O2 -v"
 	assert.Equal(t, "-g -O2 -v", *withoutGiven(&current, "-Wall -O2", &flags))
 
+	// Without an original value, or one that was dropped, nothing tells the
+	// separator
+	for current, want := range map[string]string{
+		"/x/ab:/x/a": "/x/ab:", "/x/a": "", "/home/x/a:/b": "/home/x/a:/b", "/x/a /b": " /b",
+	} {
+		assert.Equal(t, want, *withoutGiven(&current, "/x/a", nil), current)
+	}
+	usr, current := "/usr/bin", "/home/x:/usr/bin"
+	assert.Equal(t, current, *withoutGiven(&current, "/x", &usr))
+
 	assert.Nil(t, withoutGiven(nil, "/x:", nil))
 	// Nothing to tell what was added by when there was nothing before
 	current = "/mine"
