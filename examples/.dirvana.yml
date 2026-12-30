@@ -52,14 +52,18 @@ env:
   # Use 'sh' field to execute shell command at load time
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
   GIT_COMMIT:
     sh: git rev-parse --short HEAD
+    refresh: cd
   PROJECT_ROOT:
     sh: pwd
+    refresh: cd
   CURRENT_USER:
     sh: whoami
   BUILD_TIME:
     sh: date +%s
+    refresh: cd
 
 # Set to true to prevent merging with parent directory configs
 # When true, only this config file will be used

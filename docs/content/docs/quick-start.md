@@ -60,6 +60,7 @@ env:
   # Dynamic values
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 ```
 
 ---
@@ -122,8 +123,7 @@ aliases:
   kctx: kubectx
 
 env:
-  KUBECONFIG:
-    sh: echo "$HOME/.kube/$(basename $(pwd))-config"
+  KUBECONFIG: '{{ env "HOME" }}/.kube/{{ base .DIRVANA_DIR }}-config'
 ```
 {{< /tab >}}
 

@@ -61,6 +61,8 @@ type EnvValue struct {
 type EnvConfig struct {
 	Sh    string `json:"sh,omitempty" jsonschema:"minLength=1,description=Shell command to execute (output becomes env var value)"`
 	Value string `json:"value,omitempty"`
+
+	Refresh string `json:"refresh,omitempty" jsonschema:"enum=cd,description=Set to cd to run sh again on every directory change instead of once when the configuration is loaded"`
 }
 
 // envScalarSchemas describes a static env value: a string, or an unquoted

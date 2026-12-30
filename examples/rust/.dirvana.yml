@@ -127,6 +127,7 @@ env:
 
   GIT_HASH:
     sh: git rev-parse --short HEAD
+    refresh: cd
 
   BUILD_DATE:
     sh: date -u +%Y-%m-%d

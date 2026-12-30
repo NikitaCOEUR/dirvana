@@ -115,6 +115,7 @@ env:
   LOG_LEVEL: debug
   GIT_BRANCH:
     sh: git branch --show-current
+    refresh: cd
 ```
 
 ### JSON
@@ -183,6 +184,7 @@ env:
   # Execute shell command
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
   # Compose commands
   VERSION:

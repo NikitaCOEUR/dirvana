@@ -106,7 +106,7 @@ func (s State) Empty() bool {
 
 // ResetSelfReferences puts the self-referencing variables of the session
 // back, in this process, to the value they had before dirvana, and returns
-// their names. PATH: {sh: echo "/x:$PATH"} is evaluated on every cd: applied
+// their names. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied
 // to its own result, it would grow each time. A variable changed since
 // dirvana set it (an activated virtualenv) is left alone, so as not to undo
 // the change.
@@ -125,6 +125,14 @@ func (s State) ResetSelfReferences() []string {
 		reset = append(reset, name)
 	}
 	return reset
+}
+
+// UndoReset gives the variables ResetSelfReferences returned the value the
+// session still has
+func UndoReset(names []string) {
+	for _, name := range names {
+		_ = os.Setenv(name, os.Getenv(givenPrefix+name))
+	}
 }
 
 // GenerateSelfReferenceReset generates the code doing in the session what

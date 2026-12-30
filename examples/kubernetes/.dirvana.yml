@@ -46,10 +46,12 @@ env:
   # Current context (dynamic)
   K8S_CONTEXT:
     sh: kubectl config current-context
+    refresh: cd
 
   # Current namespace
   K8S_NAMESPACE:
     sh: kubectl config view --minify --output 'jsonpath={..namespace}'
+    refresh: cd
 
   # Helm settings
   HELM_EXPERIMENTAL_OCI: "1"

@@ -103,8 +103,10 @@ env:
 
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
   PROJECT_ROOT:
     sh: pwd
+    refresh: cd
 
 local_only: false

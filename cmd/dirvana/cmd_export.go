@@ -12,13 +12,12 @@ func newExportCmd(paths appPaths) *cli.Command {
 		Name:  "export",
 		Usage: "Export shell code for current folder",
 		Flags: []cli.Flag{
-			// Every installed hook passes --prev. What to clean up now
-			// comes from the session state the shell carries, so the flag
-			// only shows in debug logs; refusing it would break those hooks.
+			// Every installed hook passes --prev. Without it, everything
+			// is loaded again even if the session has it already.
 			&cli.StringFlag{
 				Name:    "prev",
 				Value:   "",
-				Usage:   "Previous directory (accepted for installed hooks, no effect)",
+				Usage:   "Previous directory, passed by the shell hook; without it, everything is reloaded",
 				Sources: cli.EnvVars("DIRVANA_PREV"),
 			},
 		},

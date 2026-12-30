@@ -317,6 +317,13 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 		return v, ok
 	}
 
+	if refresh, present := m["refresh"]; present {
+		if v.RefreshOnCd = refresh == "cd"; !v.RefreshOnCd {
+			d.problem(at+"/refresh", "Must be cd, to run the command again on every cd; leave it out otherwise")
+		} else if _, hasSh := m["sh"]; !hasSh {
+			d.problem(at+"/refresh", "Only applies to a sh command")
+		}
+	}
 	if sh, present := m["sh"]; present {
 		s, ok := sh.(string)
 		switch {

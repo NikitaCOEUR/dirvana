@@ -224,10 +224,9 @@ All conditions must be met:
 ## Real-World Example
 
 ```yaml
-# Dynamic environment variables
+# Named after the project directory
 env:
-  PROJECT_KUBECONFIG:
-    sh: echo "$HOME/.kube/$(basename $(pwd))-config"
+  PROJECT_KUBECONFIG: '{{ env "HOME" }}/.kube/{{ base .DIRVANA_DIR }}-config'
 
 # Define conditions
 conditions:

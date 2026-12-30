@@ -51,6 +51,7 @@ env:
   PROJECT_NAME: myproject
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
 # Flags
 local_only: false      # Don't merge with parent configs
@@ -130,9 +131,10 @@ env:
   # Execute shell command
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
-  PROJECT_NAME:
-    sh: basename $(pwd)
+  # Same value from every subdirectory of the project
+  PROJECT_NAME: "{{ base .DIRVANA_DIR }}"
 
   CURRENT_USER:
     sh: whoami
@@ -140,6 +142,24 @@ env:
   GIT_REPOSITORY:
     sh: git remote get-url origin | sed 's/.*github.com:\(.*\)\.git/\1/'
 ```
+
+A command runs once, when the configuration is loaded: on entering the project, whichever of its directories you enter, and again only if the configuration that applies changes. Moving around inside the project does not run it again.
+
+Add `refresh: cd` when the value depends on the current directory, or may change while you work: that command alone then runs again on every `cd`.
+
+```yaml
+env:
+  # Once per load
+  GO_VERSION:
+    sh: go version | awk '{print $3}'
+
+  # On every cd
+  MODULE:
+    sh: basename "$PWD"
+    refresh: cd
+```
+
+A command that cannot be parsed is reported and leaves its variable alone; the rest of the configuration still loads.
 
 A variable can extend its own value. It always starts from the value it had before Dirvana, so it does not grow as you move around the project:
 

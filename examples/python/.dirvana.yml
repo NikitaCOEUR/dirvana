@@ -127,8 +127,10 @@ env:
 
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
   VENV_ACTIVE:
     sh: '[ -n "$VIRTUAL_ENV" ] && echo "yes" || echo "no"'
+    refresh: cd
 
 local_only: false

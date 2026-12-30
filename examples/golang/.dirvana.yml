@@ -117,9 +117,11 @@ env:
 
   GIT_COMMIT:
     sh: git rev-parse --short HEAD
+    refresh: cd
 
   GIT_BRANCH:
     sh: git rev-parse --abbrev-ref HEAD
+    refresh: cd
 
   BUILD_TIME:
     sh: date -u +%Y-%m-%dT%H:%M:%SZ

@@ -29,6 +29,9 @@ type AliasConfig struct {
 type EnvVar struct {
 	Value string
 	Sh    string
+	// RefreshOnCd has Sh run again on every cd, not only when the
+	// configuration is loaded
+	RefreshOnCd bool
 	// SelfReferencing says the definition reads the variable itself, such as
 	// a PATH that puts a directory in front of $PATH
 	SelfReferencing bool
@@ -55,6 +58,18 @@ func (c *Config) GetEnvVars() (static, shell map[string]string) {
 		}
 	}
 	return static, shell
+}
+
+// RefreshedEnv returns the variables to compute again on every cd: name to
+// shell command
+func (c *Config) RefreshedEnv() map[string]string {
+	refreshed := make(map[string]string)
+	for name, v := range c.Env {
+		if v.Sh != "" && v.RefreshOnCd {
+			refreshed[name] = v.Sh
+		}
+	}
+	return refreshed
 }
 
 // SelfReferencingEnv returns the variables defined from their own value
