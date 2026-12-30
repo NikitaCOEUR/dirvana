@@ -86,7 +86,9 @@ func functionScript(name, body string, dctx *core.Context) string {
 	gen := shell.NewGenerator().WithShell(shell.Detect("auto")).WithBinary(shell.BinaryPath())
 	var script strings.Builder
 	for _, other := range slices.Sorted(maps.Keys(dctx.CommandMap())) {
-		if other != name && strings.Contains(body, other) {
+		// "if test -f x" means the test of the shell, whatever the config
+		// calls so for the user to type
+		if other != name && !shell.IsBuiltin(other) && strings.Contains(body, other) {
 			script.WriteString(gen.Wrapper(other) + "\n")
 		}
 	}

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,4 +108,26 @@ func TestDefinitions_UnreadableFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("a: ["), 0o600))
 	_, err = Definitions(path)
 	assert.Error(t, err)
+}
+
+// What is loaded is what is compared: the same key in another case, or keys
+// nobody reads, neither hide a change nor cost anything
+func TestDefinitions_OnlyWhatIsLoaded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".dirvana.yml")
+	read := func(text string) map[string]string {
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+		definitions, err := Definitions(path)
+		require.NoError(t, err)
+		return definitions
+	}
+	before := read("aliases: {a: good}\n")
+	for range 10 {
+		assert.Equal(t, []string{"~ aliases/a"}, Changes(before, read("aliases: {a: evil}\nAliases: {a: good}\n")))
+	}
+
+	bomb := "aliases: {a: good}\nx0: &x0 [l,l,l,l,l,l,l,l,l,l]\n"
+	for i := 1; i < 6; i++ {
+		bomb += fmt.Sprintf("x%d: &x%d [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*x%d,", i-1), 10), ","))
+	}
+	assert.Equal(t, before, read(bomb))
 }

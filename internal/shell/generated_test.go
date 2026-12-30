@@ -2,7 +2,10 @@ package shell
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
@@ -169,4 +172,26 @@ func TestHook_BashKeepsExitStatus(t *testing.T) {
 	require.NoError(t, err)
 	stdout, _ := runGenerated(t, Bash, "", code, "(exit 3)\n__dirvana_hook\necho $?")
 	assert.Equal(t, "3\n", stdout)
+}
+
+// fish keeps some names for itself, with an error on every load
+func TestGenerated_LeavesOutWhatFishRefuses(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"test": {Command: "x"}, "k": {Command: "x"}}
+	code := NewGenerator().WithShell(Fish).Generate(aliases, map[string]string{"read": "x", "f": "x"}, nil, nil, testCompletionMap(aliases))
+	stdout, stderr := runGenerated(t, Fish, "", code, "k; f; test a = a; and echo test is a test")
+	assert.Empty(t, stderr)
+	assert.Equal(t, "dirvana exec k\ndirvana exec f\ntest is a test\n", stdout)
+	assert.Contains(t, NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, nil), "alias test=")
+}
+
+// The list is what this fish refuses, no more and no less
+func TestFishReserved(t *testing.T) {
+	bin, err := exec.LookPath(Fish)
+	if err != nil {
+		t.Skip("fish is not installed")
+	}
+	for _, name := range append(slices.Clone(fishReserved), builtins...) {
+		out, _ := exec.Command(bin, "--no-config", "-c", "function "+name+"; end").CombinedOutput()
+		assert.Equal(t, strings.Contains(string(out), "reserved"), Refuses(Fish, name), name)
+	}
 }

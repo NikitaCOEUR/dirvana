@@ -32,13 +32,14 @@ func TestSession_Prepend(t *testing.T) {
 				"HOME=" + root + "/home", "PATH=" + os.Getenv("PATH"), "DV=" + bin, "ROOT=" + root,
 				"DIRVANA_SHELL=" + sh, "LIST=/user:/a/bin2", "SET=/mine",
 			}
-			for dir, config := range map[string]string{
-				"home":    "",
-				"a/sub":   "",
-				"a":       "env: {LIST: {prepend: [bin, lib]}, NEW: {prepend: [n]}, SET: {sh: echo /sh}, PATH: {prepend: [tools]}}\nfunctions: {fn: 'tool; hi \"$1\"; return 4'}\naliases: {hi: echo hi}\n",
-				"a/child": "env: {LIST: {prepend: [bin]}, SET: {prepend: [s]}}\n",
-				"b":       "env: {LIST: /only}\n",
+			for _, project := range [][2]string{ // a parent is allowed before its child
+				{"home", ""},
+				{"a/sub", ""},
+				{"a", "env: {LIST: {prepend: [bin, lib]}, NEW: {prepend: [n]}, SET: {sh: echo /sh}, PATH: {prepend: [tools]}}\nfunctions: {fn: 'tool; hi \"$1\"; return 4'}\naliases: {hi: echo hi}\n"},
+				{"a/child", "env: {LIST: {prepend: [bin]}, SET: {prepend: [s]}}\n"},
+				{"b", "env: {LIST: /only}\n"},
 			} {
+				dir, config := project[0], project[1]
 				if sh == "fish" {
 					config = strings.ReplaceAll(config, "$1", "$argv")
 				}

@@ -10,7 +10,9 @@ import (
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/config"
+	"github.com/NikitaCOEUR/dirvana/internal/core"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/NikitaCOEUR/dirvana/internal/tui"
 )
 
@@ -20,16 +22,19 @@ const noConfig = "none"
 // maxChangesTold keeps a rewritten config from filling the terminal
 const maxChangesTold = 10
 
-// shellBuiltins are commands no search of $PATH finds everywhere, and that a
-// config could take the place of
-var shellBuiltins = []string{
-	"alias", "bg", "cd", "command", "echo", "eval", "exec", "exit", "export", "fg", "history", "jobs", "kill",
-	"popd", "printf", "pushd", "pwd", "read", "set", "source", "test", "trap", "type", "ulimit", "umask", "unset",
+// runsCode has the variables through which the shell, the programs or the
+// dynamic linker run what the variable names
+var runsCode = []string{
+	"BASH_ENV", "BROWSER", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_CONFIG",
+	"GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_EDITOR", "GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_SSH",
+	"GIT_SSH_COMMAND", "IFS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSOPEN", "MANPAGER", "NODE_OPTIONS",
+	"PAGER", "PATH", "PERL5OPT", "PROMPT", "PROMPT_COMMAND", "PS0", "PS1", "PS4", "PYTHONSTARTUP", "RUBYOPT",
+	"VISUAL", "ZDOTDIR",
 }
 
 // replacesCommand reports whether name is a command without dirvana
 func replacesCommand(name string) bool {
-	if slices.Contains(shellBuiltins, name) {
+	if shell.IsBuiltin(name) {
 		return true
 	}
 	_, err := exec.LookPath(name)
@@ -76,6 +81,25 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 	for _, name := range slices.Sorted(maps.Keys(cfg.Functions)) {
 		if replacesCommand(name) {
 			fmt.Printf("  ⚠️  %s will run the function of the config\n", tui.Escape(name))
+		}
+	}
+
+	static, _ := cfg.GetEnvVars()
+	lists := cfg.Lists()
+	for _, name := range slices.Sorted(maps.Keys(cfg.Env)) {
+		if !slices.Contains(runsCode, name) {
+			continue
+		}
+		if value, ok := static[name]; ok {
+			fmt.Printf("  ⚠️  %s can run code: %s\n", tui.Escape(name), tui.Escape(value))
+		} else if len(lists[name]) > 0 {
+			fmt.Printf("  ⚠️  %s gets in front: %s\n", tui.Escape(name), tui.Escape(strings.Join(lists[name], ", ")))
+		}
+	}
+	target := detectTargetShell()
+	for _, name := range slices.Sorted(maps.Keys(core.NewContext(cfg.Aliases, cfg.Functions).CommandMap())) {
+		if shell.Refuses(target, name) {
+			fmt.Printf("  ⚠️  %s is left out: %s keeps this name for itself\n", tui.Escape(name), target)
 		}
 	}
 
@@ -126,16 +150,16 @@ func changeNotice(path string, changes []string) string {
 	fmt.Fprintf(&b, "dirvana: %s changed since you last saw it:\n", tui.Escape(path))
 	shown := changes
 	if len(shown) > maxChangesTold {
-		// Those that take the place of a command are never left out
-		slices.SortStableFunc(shown, func(a, b string) int {
-			return note(b) - note(a)
-		})
+		// What can run without being asked for by its name comes first
+		plain := func(change string) bool { return note(change) == "" }
+		noted := slices.DeleteFunc(slices.Clone(changes), plain)
+		shown = append(noted, slices.DeleteFunc(slices.Clone(changes), func(c string) bool { return !plain(c) })...)
 		shown = shown[:maxChangesTold]
 	}
 	for _, change := range shown {
 		fmt.Fprintf(&b, "  %s", tui.Escape(change))
-		if note(change) > 0 {
-			b.WriteString("  ⚠️  takes the place of a command")
+		if why := note(change); why != "" {
+			b.WriteString("  ⚠️  " + why)
 		}
 		b.WriteString("\n")
 	}
@@ -146,11 +170,15 @@ func changeNotice(path string, changes []string) string {
 	return b.String()
 }
 
-// note is 1 for a change that gives a command another meaning, 0 otherwise
-func note(change string) int {
+// note says why a change matters more than others, if it does
+func note(change string) string {
 	kind, name, _ := strings.Cut(change[2:], "/")
-	if change[0] != '-' && (kind == "aliases" || kind == "functions") && replacesCommand(name) {
-		return 1
+	switch {
+	case change[0] == '-':
+	case (kind == "aliases" || kind == "functions") && replacesCommand(name):
+		return "takes the place of a command"
+	case kind == "env" && slices.Contains(runsCode, name):
+		return "can run code"
 	}
-	return 0
+	return ""
 }

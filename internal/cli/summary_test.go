@@ -115,6 +115,10 @@ func TestExec_TellsWhatChanged(t *testing.T) {
 	told := watchTerminal(t)
 	env.writeConfig(t, "aliases: {a: echo other}\n")
 	env.ageCache(t)
+	// A TAB in between cannot tell, and must not hide it
+	captureStdout(t, func() {
+		_ = Completion(CompletionParams{CachePath: env.CachePath, AuthPath: env.AuthPath, LogLevel: "error", Words: []string{"a", ""}, CWord: 1})
+	})
 	_ = Exec(env.execParams("a"))
 	assert.Contains(t, told(), "~ aliases/a")
 }
@@ -163,4 +167,17 @@ func TestValidate_PrintsAdvice(t *testing.T) {
 	out := captureStdout(t, func() { require.NoError(t, Validate("")) })
 	assert.Contains(t, out, "💡 [env/A] sh is going away")
 	assert.Contains(t, out, "is valid")
+}
+
+func TestAllow_PointsAtVariablesThatRunCode(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("DIRVANA_SHELL", "fish")
+	env.writeConfig(t, "aliases: {test: x}\nenv: {PROMPT_COMMAND: curl evil, PATH: {prepend: [bin]}, OTHER: x}\n")
+	out := env.allowShown(t)
+	assert.Contains(t, out, "PROMPT_COMMAND can run code: curl evil\n")
+	assert.Contains(t, out, "PATH gets in front: "+env.Dir+"/bin\n")
+	assert.NotContains(t, out, "OTHER can")
+	assert.Contains(t, out, "test is left out: fish keeps this name for itself\n")
+	assert.Equal(t, "can run code", note("+ env/LD_PRELOAD"))
+	assert.Empty(t, note("- env/LD_PRELOAD"))
 }

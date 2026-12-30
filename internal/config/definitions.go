@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 )
 
 // Definitions identifies each thing a config file defines, as it is written:
@@ -29,8 +28,13 @@ func Definitions(path string) (map[string]string, error) {
 	}
 
 	definitions := make(map[string]string)
-	for key, value := range raw {
-		key = strings.ToLower(key) // any case will do
+	// The keys that are loaded, under the spelling that is: another one beside
+	// it would hide a change, and an unknown key can hold anything at all
+	for _, key := range []string{"aliases", "functions", "env", "local_only", "ignore_global"} {
+		value, ok := raw[spelling(raw, key)]
+		if !ok {
+			continue
+		}
 		section, ok := value.(map[string]any)
 		if !ok {
 			section = map[string]any{"": value}

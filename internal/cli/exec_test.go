@@ -130,13 +130,14 @@ func TestExec_RunsFunctionBody(t *testing.T) {
 func TestExec_FunctionUsesOtherNames(t *testing.T) {
 	t.Setenv("DIRVANA_SHELL", "bash")
 	env := newTestEnv(t)
-	env.writeConfig(t, "aliases: {hi: echo hi, other: echo other}\nfunctions: {greet: \"hi you; return 3\"}\n")
+	env.writeConfig(t, "aliases: {hi: echo hi, other: echo other, test: echo t}\nfunctions: {greet: \"test -n a \u0026\u0026 hi you; return 3\"}\n")
 	env.allow(t)
 
 	call := stubExecve(t)
 	_ = Exec(env.execParams("greet"))
 	assert.Contains(t, call.script(), "exec hi \"$@\"")
 	assert.NotContains(t, call.script(), "exec other")
+	assert.NotContains(t, call.script(), "exec test", "in a script, test is the one of the shell")
 }
 
 func TestExec_StopsEndlessCalls(t *testing.T) {

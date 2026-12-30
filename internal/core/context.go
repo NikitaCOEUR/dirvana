@@ -98,6 +98,9 @@ type Engine struct {
 	AuthPath  string
 	// Changed is set by Load when a config is not what the cache had
 	Changed bool
+	// LeaveChanged keeps a changed config out of the cache, for whoever tells
+	// the user of the change to find it
+	LeaveChanged bool
 }
 
 // NewEngine creates an Engine using the given state file paths
@@ -172,7 +175,9 @@ func (e *Engine) Load(dir string) (*Context, error) {
 
 	// Write the refreshed snapshot back so the next exec/completion hits
 	// the fast path
-	e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
+	if !e.Changed || !e.LeaveChanged {
+		e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
+	}
 
 	return c, nil
 }

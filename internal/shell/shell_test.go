@@ -57,7 +57,7 @@ func TestGenerator_WithShell(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"test": {Command: "echo test"},
+		"tst": {Command: "echo test"},
 	}
 	cm := testCompletionMap(aliases)
 
@@ -65,19 +65,19 @@ func TestGenerator_WithShell(t *testing.T) {
 	g.WithShell("bash")
 	code := g.Generate(aliases, nil, nil, nil, cm)
 	// Bash uses simple aliases
-	assert.Contains(t, code, "alias test='dirvana exec test'")
+	assert.Contains(t, code, "alias tst='dirvana exec tst'")
 
 	// Test setting shell to zsh
 	g.WithShell("zsh")
 	code = g.Generate(aliases, nil, nil, nil, cm)
 	// Zsh uses functions
-	assert.Contains(t, code, "function test {\ndirvana exec test")
+	assert.Contains(t, code, "function tst {\ndirvana exec tst")
 
 	// Test setting shell to fish
 	g.WithShell("fish")
 	code = g.Generate(aliases, nil, nil, nil, cm)
 	// Fish uses functions
-	assert.Contains(t, code, "function test; dirvana exec test $argv; end")
+	assert.Contains(t, code, "function tst; dirvana exec tst $argv; end")
 }
 
 func TestGenerator_GenerateEmpty(t *testing.T) {

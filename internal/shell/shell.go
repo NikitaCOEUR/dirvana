@@ -85,6 +85,11 @@ func quote(shell, s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// definable returns the names the shell lets one define, sorted
+func definable[V any](shell string, m map[string]V) []string {
+	return slices.DeleteFunc(sortedKeys(m), func(name string) bool { return Refuses(shell, name) })
+}
+
 // sortedKeys returns sorted keys from a map for deterministic output
 func sortedKeys[V any](m map[string]V) []string {
 	return slices.Sorted(maps.Keys(m))
@@ -96,7 +101,7 @@ func sortedKeys[V any](m map[string]V) []string {
 func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, completionMap map[string]string) ([]string, map[string]string) {
 	var parts []string
 	aliasCommands := make(map[string]string)
-	keys := sortedKeys(aliases)
+	keys := definable(g.Shell, aliases)
 
 	// For zsh and fish, we need to use functions instead of aliases for completion to work
 	// For bash, aliases work fine
@@ -278,7 +283,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		for _, key := range sortedKeys(functions) {
+		for _, key := range definable(g.Shell, functions) {
 			parts = append(parts, g.Wrapper(key))
 			// Functions have no underlying command
 			aliasCommands[key] = ""

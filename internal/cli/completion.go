@@ -31,7 +31,10 @@ func resolveCompletionCommand(aliasName, currentDir, cachePath, authPath string,
 	// Get the merged context from the full hierarchy (cached)
 	var dctx *core.Context
 	trace.WithRegion(ctx, "core.Load", func() {
-		dctx, err = core.NewEngine(cachePath, authPath).Load(currentDir)
+		engine := core.NewEngine(cachePath, authPath)
+		// Nothing can be told in the middle of a TAB
+		engine.LeaveChanged = true
+		dctx, err = engine.Load(currentDir)
 	})
 	if err != nil {
 		return "", "", err
