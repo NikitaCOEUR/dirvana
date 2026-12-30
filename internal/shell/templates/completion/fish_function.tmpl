@@ -104,7 +104,7 @@ function __dirvana_fish_answers
   # Call dirvana completion with all words from command line
   set -l bin dirvana
   set -q __dirvana_bin; and set bin $__dirvana_bin
-  set -g __dirvana_fish_answer (env DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
+  set -g __dirvana_fish_answer (DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
   test (count $__dirvana_fish_answer) -gt 0
 end
 

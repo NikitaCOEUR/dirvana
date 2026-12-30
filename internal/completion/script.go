@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
 // ScriptCompleter handles tools that use standard bash completion scripts
@@ -204,12 +207,26 @@ done
 	)
 }
 
+// userBash returns the bash found without the PATH of the project, which could
+// have one of its own there
+func userBash() string {
+	for _, dir := range filepath.SplitList(shell.UserEnv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, "bash")); err == nil {
+			return path
+		}
+	}
+	return "bash"
+}
+
 // executeBashScript executes the bash completion script with timeout
 func (s *ScriptCompleter) executeBashScript(ctx context.Context, bashScript, tool string) ([]byte, error) {
 	// Debug: uncomment to see the generated script
 	// fmt.Fprintf(os.Stderr, "=== Bash script for %s ===\n%s\n===\n", tool, bashScript)
 
-	output, err := execWithTimeoutAndEnv(ctx, os.Environ(), "bash", "-c", bashScript)
+	output, err := execWithTimeoutAndEnv(ctx, os.Environ(), userBash(), "-c", bashScript)
 	if err != nil {
 		return nil, fmt.Errorf("completion script failed for %s: %w", tool, err)
 	}

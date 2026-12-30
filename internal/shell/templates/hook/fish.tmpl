@@ -1,6 +1,6 @@
 function __dirvana_hook --on-variable PWD
   # Don't run if stdin is not a terminal (prevents TUI interference)
-  if not isatty stdin
+  if not test -t 0
     return 0
   end
 
@@ -14,8 +14,11 @@ function __dirvana_hook --on-variable PWD
   or return 0
 
   if test -n "$shell_code"
-    # No temporary file: with a full disk, half of the code would run
-    eval (string join \n -- $shell_code | string collect)
+    # Only builtins that no function can replace: a project can have an alias
+    # named rm, or its own mktemp in PATH, and neither may run on cd.
+    # No temporary file, which a full disk would cut short, and not eval,
+    # where an exit in a command of the config would close the shell
+    string join \n -- $shell_code | source
   end
   # Use -g (global) without -x (no export) to match bash/zsh behavior
   # This keeps DIRVANA_PREV_DIR internal to the shell, not visible to subprocesses

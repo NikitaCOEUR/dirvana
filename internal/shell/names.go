@@ -1,6 +1,9 @@
 package shell
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // builtins are commands no search of $PATH finds everywhere, and that a
 // config could take the place of
@@ -34,13 +37,25 @@ var shellWords = []string{
 
 // fishWords are the functions and builtins fish itself, and dirvana in it,
 // would stop working without
-var fishWords = []string{"cd", "commandline", "complete", "contains", "count", "echo", "emit", "exit", "false", "functions", "printf", "source", "true", "type"}
+var fishWords = []string{"cd", "commandline", "complete", "contains", "count", "echo", "emit", "exit", "false", "functions", "isatty", "math", "printf", "source", "true", "type"}
+
+// calledByShell are the functions bash and zsh call by themselves: when the
+// directory changes, before a prompt, for a command that does not exist...
+var calledByShell = []string{
+	"chpwd", "command_not_found_handle", "command_not_found_handler", "periodic", "precmd", "preexec",
+	"zsh_directory_name", "zshaddhistory", "zshexit",
+}
 
 // Refuses reports whether the shell needs name for itself, so that nothing
 // is defined under it
 func Refuses(shell, name string) bool {
-	if shell == Fish {
-		return slices.Contains(fishReserved, name) || slices.Contains(fishWords, name)
+	// Completion and prompts call functions named so: one of a project would
+	// run on a TAB or on a cd
+	if strings.HasPrefix(name, "_") {
+		return true
 	}
-	return slices.Contains(shellWords, name)
+	if shell == Fish {
+		return slices.Contains(fishReserved, name) || slices.Contains(fishWords, name) || strings.HasPrefix(name, "fish_")
+	}
+	return slices.Contains(shellWords, name) || slices.Contains(calledByShell, name) || strings.HasPrefix(name, "TRAP")
 }

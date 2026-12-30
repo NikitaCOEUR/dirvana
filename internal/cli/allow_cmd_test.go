@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -333,4 +334,10 @@ func TestAllowAndRevoke_BelowTheConfig(t *testing.T) {
 	})
 	assert.Contains(t, out, "Nothing to revoke")
 	assert.Contains(t, out, "dirvana revoke "+env.Dir+"\n")
+}
+
+// Empty lines must not push the start of a command out of the screen
+func TestCountEmpty(t *testing.T) {
+	assert.Equal(t, []string{"evil", "[500 empty lines]", "echo", "", "ok"},
+		countEmpty(slices.Concat([]string{"evil"}, make([]string, 500), []string{"echo", "", "ok"})))
 }

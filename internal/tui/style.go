@@ -10,6 +10,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -88,8 +89,12 @@ func ColorEnabledFor(f *os.File) bool {
 // reorder what is displayed are treated alike.
 func Escape(s string) string {
 	hidden := func(r rune) bool {
-		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+		return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
+			// Spaces that are not the one shells read as such, and letters
+			// without a drawing
+			(r != ' ' && unicode.Is(unicode.Zs, r)) || strings.ContainsRune("\u115f\u1160\u2800\u3164\uffa0", r)
 	}
+	s = shortenBlanks(s)
 	if !strings.ContainsFunc(s, hidden) {
 		return s
 	}
@@ -100,6 +105,34 @@ func Escape(s string) string {
 		} else {
 			b.WriteRune(r)
 		}
+	}
+	return b.String()
+}
+
+// maxBlanks is the longest run of spaces shown as it is
+const maxBlanks = 60
+
+// shortenBlanks counts long runs of spaces instead of showing them: with
+// enough of them, what comes before or after is out of the screen
+func shortenBlanks(s string) string {
+	if !strings.Contains(s, strings.Repeat(" ", maxBlanks+1)) {
+		return s
+	}
+	var b strings.Builder
+	for len(s) > 0 {
+		run := len(s) - len(strings.TrimLeft(s, " "))
+		if run > maxBlanks {
+			fmt.Fprintf(&b, " [%d spaces] ", run)
+		} else {
+			b.WriteString(s[:run])
+		}
+		s = s[run:]
+		end := strings.IndexByte(s, ' ')
+		if end < 0 {
+			end = len(s)
+		}
+		b.WriteString(s[:end])
+		s = s[end:]
 	}
 	return b.String()
 }

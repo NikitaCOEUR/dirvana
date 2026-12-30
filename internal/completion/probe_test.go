@@ -129,6 +129,7 @@ func TestEngine_Complete_ProbesRunOutsideTheCurrentDirectory(t *testing.T) {
 // file where aqua logs the directory of each call.
 func installAquaTool(t *testing.T, target, which string) string {
 	t.Helper()
+	allowScriptManagers(t)
 	bin := t.TempDir()
 	log := filepath.Join(t.TempDir(), "aqua.log")
 	answer := "exit 1"
@@ -140,6 +141,26 @@ func installAquaTool(t *testing.T, target, which string) string {
 	require.NoError(t, os.Symlink(aquaProxy, filepath.Join(bin, "faketool")))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
+}
+
+// allowScriptManagers has scripts stand for version managers, which are
+// compiled programs
+func allowScriptManagers(t *testing.T) {
+	t.Helper()
+	was := isCompiled
+	isCompiled = func(string) bool { return true }
+	t.Cleanup(func() { isCompiled = was })
+}
+
+// A project can bring a link to a script of its own called mise
+func TestInspectTool_RunsNoScriptAsManager(t *testing.T) {
+	dir := enterTempDir(t)
+	writeScript(t, "mise", "touch "+filepath.Join(dir, "canary"))
+	require.NoError(t, os.Symlink("mise", "tool"))
+
+	_, markers := inspectTool(t.Context(), "./tool", []string{"__complete"})
+	assert.Empty(t, markers)
+	assert.NoFileExists(t, "canary")
 }
 
 func writeScript(t *testing.T, path, body string) {
@@ -277,6 +298,7 @@ func concat(parts ...[]byte) []byte {
 // mise links its shims to its own binary, which carries none of the
 // markers: the binary to inspect and probe is the one mise names
 func TestEngine_Complete_MiseTool(t *testing.T) {
+	allowScriptManagers(t)
 	target := filepath.Join(installTestTool(t, "faketool", "cobra"), "faketool")
 	bin := t.TempDir()
 	// Called by a shim's name, mise runs that tool; called as mise, it

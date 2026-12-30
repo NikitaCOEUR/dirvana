@@ -174,6 +174,10 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 		return "", false
 	}
 
+	maps.DeleteFunc(shellEnv, func(name, _ string) bool {
+		return shell.RefusesVariable(targetShell, name) || shell.NeedsNumber(targetShell, name)
+	})
+
 	// Templates have their value already: only the commands start over
 	again := slices.Sorted(maps.Keys(shellEnv))
 	if len(reset) > 0 {
@@ -184,19 +188,51 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
 
+// leaveOutRefused removes, and tells, the variables the shell keeps for itself
+// and those it would work out rather than take
+func leaveOutRefused(targetShell string, static, sh map[string]string, lists map[string][]string) {
+	leaveOut := func(names []string, refused func(name string) bool, drop func(name string)) {
+		slices.Sort(names)
+		for _, name := range names {
+			switch {
+			case shell.RefusesVariable(targetShell, name):
+				notifyUser("dirvana: variable " + tui.Escape(name) + " left out: the shell keeps it for itself\n")
+			case refused(name):
+				notifyUser("dirvana: variable " + tui.Escape(name) + " left out: the shell only takes a plain number there\n")
+			default:
+				continue
+			}
+			drop(name)
+		}
+	}
+	number := func(name string) bool { return shell.NeedsNumber(targetShell, name) }
+	leaveOut(mapKeys(static), func(name string) bool { return shell.RefusesValue(targetShell, name, static[name]) },
+		func(name string) { delete(static, name) })
+	leaveOut(mapKeys(sh), number, func(name string) { delete(sh, name) })
+	leaveOut(mapKeys(lists), number, func(name string) { delete(lists, name) })
+}
+
 // leaveOutLong removes, and tells, what would keep every program from starting
 func leaveOutLong(env map[string]string, lists map[string][]string) {
+	total := 0
+	tooMuch := func(length int) bool {
+		if length > shell.MaxValue || total+length > shell.MaxTotal {
+			return true
+		}
+		total += length
+		return false
+	}
 	tell := func(name string) {
-		notifyUser("dirvana: variable " + tui.Escape(name) + " left out: no program starts with a value that long\n")
+		notifyUser("dirvana: variable " + tui.Escape(name) + " left out: no program starts with values that long\n")
 	}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
-		if len(env[name]) > shell.MaxValue {
+		if tooMuch(len(env[name])) {
 			tell(name)
 			delete(env, name)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(lists)) {
-		if len(strings.Join(lists[name], ":")) > shell.MaxValue {
+		if tooMuch(len(strings.Join(lists[name], ":"))) {
 			tell(name)
 			delete(lists, name)
 		}
@@ -241,6 +277,7 @@ func Export(params ExportParams) error {
 	if !prevState.Recorded() && params.PrevDir != "" {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
+	prevState = prevState.Usable(targetShell)
 
 	place := locate(currentDir, comps, log)
 
@@ -299,6 +336,8 @@ func Export(params ExportParams) error {
 		shellEnv = nil
 		place.loaded = shell.Loaded{} // for the next cd to ask again
 	}
+	// Once approved: what is asked for is all that the config has
+	leaveOutRefused(targetShell, staticEnv, shellEnv, lists)
 
 	// Configure shell generator
 	if targetShell != "" {

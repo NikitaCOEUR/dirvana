@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 )
 
 // appPaths holds the XDG-resolved state locations: a directory for the cache,
@@ -13,17 +15,18 @@ type appPaths struct {
 	auth  string
 }
 
-// resolvePaths computes the cache and auth paths from XDG directories
+// resolvePaths computes the cache and auth paths from XDG directories, those
+// of the user whatever the project loaded in this shell sets them to
 func resolvePaths() appPaths {
-	cacheHome := os.Getenv("XDG_CACHE_HOME")
+	cacheHome := shell.UserEnv("XDG_CACHE_HOME")
 	if cacheHome == "" {
-		home, _ := os.UserHomeDir()
+		home := shell.UserEnv("HOME")
 		cacheHome = filepath.Join(home, ".cache")
 	}
 
-	dataHome := os.Getenv("XDG_DATA_HOME")
+	dataHome := shell.UserEnv("XDG_DATA_HOME")
 	if dataHome == "" {
-		home, _ := os.UserHomeDir()
+		home := shell.UserEnv("HOME")
 		dataHome = filepath.Join(home, ".local", "share")
 	}
 

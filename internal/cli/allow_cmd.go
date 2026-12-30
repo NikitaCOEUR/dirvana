@@ -251,10 +251,36 @@ func displayShellCommandsForApproval(shellEnv map[string]string) {
 		for i := range lines {
 			lines[i] = tui.Escape(lines[i])
 		}
+		lines = countEmpty(lines)
 		fmt.Fprintf(&b, "   • %s: %s\n", tui.Escape(key), strings.Join(lines, "\n       "))
 	}
 	b.WriteString("\nThese commands will execute to set environment variables.\n")
 	notifyUser(b.String())
+}
+
+// maxEmpty is how many empty lines in a row are shown
+const maxEmpty = 3
+
+// countEmpty replaces long runs of empty lines, which would push the start of
+// a command out of the screen, by their number
+func countEmpty(lines []string) []string {
+	var shown []string
+	for i := 0; i < len(lines); {
+		end := i
+		for end < len(lines) && strings.TrimSpace(lines[end]) == "" {
+			end++
+		}
+		switch {
+		case end-i > maxEmpty:
+			shown = append(shown, fmt.Sprintf("[%d empty lines]", end-i))
+			i = end
+		default:
+			end = max(end, i+1)
+			shown = append(shown, lines[i:end]...)
+			i = end
+		}
+	}
+	return shown
 }
 
 // promptShellApproval asks the user to approve the dynamic shell commands.

@@ -32,6 +32,10 @@ const givenPrefix = "DIRVANA_GIVEN_"
 // shell can then do nothing, not even leave the project.
 const MaxValue = 120_000
 
+// MaxTotal is how much the variables of a project can hold together. Systems
+// limit the whole environment too, macOS to 1 MB with the arguments.
+const MaxTotal = 500_000
+
 // A state of more than compressFrom bytes is compressed, after a mark that
 // base64 cannot start with
 const (

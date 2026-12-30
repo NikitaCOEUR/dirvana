@@ -67,7 +67,7 @@ func realHook(t *testing.T, sh, bin string) string {
 	t.Helper()
 	code, err := shell.GenerateHookCode(sh, bin)
 	require.NoError(t, err)
-	for _, test := range []string{`[[ ! -t 0 ]]`, "not isatty stdin"} {
+	for _, test := range []string{`[[ ! -t 0 ]]`, "not test -t 0"} {
 		code = strings.Replace(code, test, "false", 1)
 	}
 	return code + "\n" + map[string]string{

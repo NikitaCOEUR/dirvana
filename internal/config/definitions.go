@@ -21,10 +21,10 @@ func Definitions(path string) (map[string]string, error) {
 		return nil, err
 	}
 	// A file that takes too long to read is refused here too
-	if _, _, err := parse(path, data); err != nil {
-		return nil, err
-	}
-	raw, _, _, err := unmarshal(path, data)
+	raw, err := within(parseTimeout, func() (map[string]any, error) {
+		raw, _, _, err := unmarshal(path, data)
+		return raw, err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func Definitions(path string) (map[string]string, error) {
 				at += "/" + name
 			}
 			sum := sha256.Sum256(spell(definition))
-			definitions[at] = hex.EncodeToString(sum[:8])
+			definitions[at] = hex.EncodeToString(sum[:])
 		}
 	}
 	return definitions, nil
@@ -105,6 +105,10 @@ func spellTyped(value any) string {
 	return out.String()
 }
 
+// shortHash is the length of the hashes older versions recorded, the start of
+// the whole ones. They were short enough to make two definitions that share one.
+const shortHash = 16
+
 // Changes compares two results of Definitions: "+ aliases/k" is new,
 // "~ env/PATH" is defined otherwise, "- functions/f" is gone
 func Changes(before, after map[string]string) []string {
@@ -112,7 +116,7 @@ func Changes(before, after map[string]string) []string {
 	for name, hash := range after {
 		if old, ok := before[name]; !ok {
 			changes = append(changes, "+ "+name)
-		} else if old != hash {
+		} else if len(old) < shortHash || !strings.HasPrefix(hash, old) {
 			changes = append(changes, "~ "+name)
 		}
 	}

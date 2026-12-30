@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"runtime/metrics"
 	"slices"
 	"strings"
 	"time"
@@ -32,30 +33,70 @@ func (e *syntaxError) Unwrap() error { return e.err }
 // take milliseconds.
 const parseTimeout = 2 * time.Second
 
+// maxMemory bounds what reading a config file can take. Doubling a string, or
+// YAML aliases of aliases, fills any memory well before parseTimeout.
+const maxMemory = 400 << 20
+
+var errTooBig = fmt.Errorf("refused: reading it takes more than %d MB of memory", maxMemory>>20)
+
+// memoryUsed returns what the values and the stacks of this process take
+func memoryUsed() uint64 {
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/heap/stacks:bytes"}}
+	metrics.Read(samples)
+	return samples[0].Value.Uint64() + samples[1].Value.Uint64()
+}
+
 var errTooSlow = fmt.Errorf("refused: reading it takes more than %s", parseTimeout)
 
 // parse reads the content of a config file into a Config, along with the
 // problems found in it. Those come even with an error, when there are any.
 func parse(path string, data []byte) (*Config, []ValidationError, error) {
+	return parseWithin(parseTimeout, path, data)
+}
+
+func parseWithin(limit time.Duration, path string, data []byte) (*Config, []ValidationError, error) {
 	type result struct {
 		cfg      *Config
 		problems []ValidationError
-		err      error
+	}
+	r, err := within(limit, func() (result, error) {
+		cfg, problems, err := parseContent(path, data)
+		return result{cfg, problems}, err
+	})
+	return r.cfg, r.problems, err
+}
+
+// within returns what read does, or an error if it takes too long or too much
+// memory
+func within[T any](limit time.Duration, read func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
 	}
 	done := make(chan result, 1)
 	go func() {
-		cfg, problems, err := parseContent(path, data)
-		done <- result{cfg, problems, err}
+		value, err := read()
+		done <- result{value, err}
 	}()
 
-	timeout := time.NewTimer(parseTimeout)
+	timeout := time.NewTimer(limit)
 	defer timeout.Stop()
-	select {
-	case r := <-done:
-		return r.cfg, r.problems, r.err
-	case <-timeout.C:
+	memory := time.NewTicker(5 * time.Millisecond)
+	defer memory.Stop()
+	var none T
+	before := memoryUsed()
+	for {
 		// Nothing can stop the parser, but this process ends soon
-		return nil, nil, errTooSlow
+		select {
+		case r := <-done:
+			return r.value, r.err
+		case <-timeout.C:
+			return none, errTooSlow
+		case <-memory.C:
+			if memoryUsed() > before+maxMemory {
+				return none, errTooBig
+			}
+		}
 	}
 }
 

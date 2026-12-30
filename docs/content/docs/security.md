@@ -24,7 +24,7 @@ Authorized: /home/you/shop
 Read the lines marked ⚠️. They are the ones that act without you calling them by a name you know came from the project:
 
 - an alias or function that **takes the place of a command**, such as `ls` or `git`;
-- a variable that **can run code**, such as `PATH`, `PROMPT_COMMAND` or `LD_PRELOAD`.
+- a variable that **can run code**, such as `PATH`, `BASH_ENV` or `LD_PRELOAD`.
 
 > [!CAUTION]
 > Allowing a project is trusting it, as much as running its `Makefile` or its `npm install`. An alias named `ls` runs what its author chose. No check can tell a good one from a bad one: look before you allow.
@@ -57,6 +57,8 @@ Templates cannot reach the network, and reading a file is limited to two seconds
 - **Symlinks.** The permission goes to the real directory. Point the link elsewhere, and the new target needs its own.
 - **Subdirectories.** Allowing `~/code` does not allow the projects you clone into it, nor does allowing a project allow a config a `git pull` adds deeper inside.
 - **Shared machines.** `dirvana allow` warns when another user could change the file.
+- **Names the shell uses.** What the shell calls or sets by itself is left out, and `dirvana allow` says so: functions such as `chpwd` or `precmd` and names starting with `_`, variables such as `UID`, `PS1` or `PROMPT_COMMAND`. A few variables, such as `RANDOM`, only take plain numbers.
+- **Dirvana's own files.** A project that sets `HOME` or `XDG_DATA_HOME` does not move the list of what you allowed.
 - **The global config** is yours and needs no permission.
 - **Completion.** To complete a command, dirvana may run it, but only a compiled program that contains the marks of a completion protocol. [How completion is found](../advanced/completion#where-suggestions-come-from).
 
