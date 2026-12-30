@@ -248,6 +248,8 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 	var parts []string
 	for _, name := range sortedKeys(shellEnv) {
 		failed := fmt.Sprintf("echo 'dirvana: variable %s not set: syntax error in its command' >&2", name)
+		// Exported, it would keep every program from starting, see MaxValue
+		tooLong := fmt.Sprintf("echo 'dirvana: variable %s left out: no program starts with a value that long' >&2", name)
 		given := strings.Join(g.recordGiven(name), "\n")
 		if g.Shell == Fish {
 			// A bare substitution splits the output into a list, one
@@ -256,7 +258,9 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 			// of the command (a && b), on lines of their own so a
 			// trailing comment cannot swallow the end. The final true tells
 			// a command that failed from one that could not be read.
-			code := fmt.Sprintf("set -gx %s %s(begin\n%s\nend | string collect --allow-empty)\n%s\ntrue", name, g.shPrefix(name), shellEnv[name], given)
+			code := fmt.Sprintf("set -l __dirvana_value (begin\n%s\nend | string collect --allow-empty)\n", shellEnv[name]) +
+				fmt.Sprintf("if test (string length -- \"$__dirvana_value\") -gt %d; and test (printf %%s \"$__dirvana_value\" | command wc -c) -gt %d\n%s\n", MaxValue/4, MaxValue, tooLong) +
+				fmt.Sprintf("else\nset -gx %s %s\"$__dirvana_value\"\n%s\nend\ntrue", name, g.shPrefix(name), given)
 			parts = append(parts, "eval "+quote(Fish, code)+"; or "+failed)
 			continue
 		}
@@ -271,11 +275,15 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 		}
 		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
 		parts = append(parts, fmt.Sprintf("if __dirvana_value=%[2]s$(eval %[1]s || exit 1; (__dirvana_sh) || :)%[2]s; then", code, quotes),
+			// Shells count characters, of 4 bytes at most: only a value that
+			// may be too long is worth a subshell to count its bytes
+			fmt.Sprintf("if [[ ${#__dirvana_value} -gt %d && $(LC_ALL=C; echo ${#__dirvana_value}) -gt %d ]]; then", MaxValue/4, MaxValue),
+			tooLong, "else",
 			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
 		if given != "" {
 			parts = append(parts, given)
 		}
-		parts = append(parts, "else "+failed, "fi", "unset __dirvana_value")
+		parts = append(parts, "fi", "else "+failed, "fi", "unset __dirvana_value")
 	}
 	return parts
 }
