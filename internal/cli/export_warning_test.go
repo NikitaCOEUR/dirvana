@@ -1,14 +1,12 @@
 package cli
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
-	"github.com/NikitaCOEUR/dirvana/internal/logger"
 )
 
 const (
@@ -83,19 +81,13 @@ func TestExport_UnauthorizedWarning(t *testing.T) {
 		AuthPath:  authPath,
 	}
 
-	// Capture stderr (where logger writes)
-	var stderrBuf bytes.Buffer
-	origLogger := logger.New("warn", &stderrBuf)
-	_ = origLogger // Use if needed
-
-	// Capture both stdout and stderr
+	told := watchTerminal(t)
 	stdout := captureOutput(t, func() error {
 		return Export(params)
 	})
-
-	// The warning should appear somewhere (either in stderr buffer or in the log output)
-	// For now, let's check if the function still works correctly
-	// The warning is logged to stderr via the logger, which goes to os.Stderr by default
+	if notice := told(); !strings.Contains(notice, "config found in "+dirB+" but not authorized") {
+		t.Errorf("Expected to be told that B is not authorized, got %q", notice)
+	}
 
 	// Check that we still get the code from A
 	if !strings.Contains(stdout, "cmd_a") {
@@ -106,6 +98,4 @@ func TestExport_UnauthorizedWarning(t *testing.T) {
 	if strings.Contains(stdout, "cmd_b") {
 		t.Errorf("Should not have cmd_b from unauthorized B")
 	}
-
-	t.Logf("Successfully handled unauthorized directory B with inherited config from A")
 }

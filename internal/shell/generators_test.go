@@ -452,3 +452,21 @@ func TestBashHook_SurvivesNounset(t *testing.T) {
 	require.NoError(t, err, string(out))
 	assert.Equal(t, "__dirvana_hook\n", string(out))
 }
+
+// A path is left as it reads only when no shell reads it otherwise
+func TestCommandWord(t *testing.T) {
+	for _, plain := range []string{"/usr/bin/dirvana", "azAZ09_./+-"} {
+		assert.Equal(t, plain, CommandWord(Bash, plain))
+	}
+	// The characters around the letters and digits, among others
+	for _, odd := range []string{"", "-x", "a`", "a{", "a@", "a[", "a:", "a b", "é"} {
+		assert.Equal(t, quote(Bash, odd), CommandWord(Bash, odd))
+	}
+}
+
+func TestUnquoteWord_LeavesAWordNotWhollyQuoted(t *testing.T) {
+	for _, word := range []string{"", "'", "'a", "a'", "a"} {
+		assert.Equal(t, word, UnquoteWord(Bash, word))
+	}
+	assert.Empty(t, UnquoteWord(Bash, "''"))
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -396,6 +397,7 @@ func TestGetCurrentWord(t *testing.T) {
 	}{
 		{name: "alias itself", words: []string{"k", "get"}, cword: 0, expect: ""},
 		{name: "word being completed", words: []string{"k", "ge"}, cword: 1, expect: "ge"},
+		{name: "a new word right after the last one", words: []string{"k", "get"}, cword: 2, expect: ""},
 		{name: "beyond the last word", words: []string{"k", "get"}, cword: 5, expect: ""},
 	}
 
@@ -457,6 +459,25 @@ func TestCompletion_AliasArgumentsArePartOfTheCompletedLine(t *testing.T) {
 			})
 
 			assert.Equal(t, tt.expect, splitLines(out))
+		})
+	}
+}
+
+// Bash and zsh hand over every word as typed, fish only the one being
+// completed: read again, a backslash of the others would be lost
+func TestReadTyped(t *testing.T) {
+	words := []string{"k", `a\ b`, `c\ d`}
+	for sh, want := range map[string][]string{
+		shell.Bash: {"k", "a b", "c d"},
+		shell.Zsh:  {"k", "a b", "c d"},
+		shell.Fish: {"k", `a\ b`, "c d"},
+	} {
+		t.Run(sh, func(t *testing.T) {
+			t.Setenv("DIRVANA_SHELL", sh)
+			params, current := readTyped(CompletionParams{Words: words, CWord: 2})
+			assert.Equal(t, want, params.Words)
+			assert.Equal(t, "c d", current.Text)
+			assert.Equal(t, `c\ d`, words[2], "the words given are left alone")
 		})
 	}
 }

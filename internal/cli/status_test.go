@@ -433,50 +433,28 @@ func TestStatus_WithLocalOnly(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestStatus_PlainOnATerminal proves --plain wins over the terminal check: the
-// report is printed and the foldable view never opens, which is what a user
-// piping the output through a pager or copying it wants.
-func TestStatus_PlainOnATerminal(t *testing.T) {
-	tmpDir := t.TempDir()
+// The foldable view needs a terminal at both ends: a pipe gets plain text, and
+// a view that reads no key could not be left
+func TestStatus_PlainUnlessOnATerminal(t *testing.T) {
+	originalTerminal, originalRun := isTerminal, runInteractive
+	defer func() { isTerminal, runInteractive = originalTerminal, originalRun }()
 
-	originalWd, err := os.Getwd()
-	require.NoError(t, err)
-	defer func() { _ = os.Chdir(originalWd) }()
-	require.NoError(t, os.Chdir(tmpDir))
-
-	// Pretend both ends are a terminal; without --plain this would try to take
-	// it over and hang the test
-	original := isTerminal
-	defer func() { isTerminal = original }()
-	isTerminal = func(*os.File) bool { return true }
-
-	err = Status(StatusParams{
-		CachePath: filepath.Join(tmpDir, "cache.json"),
-		AuthPath:  filepath.Join(tmpDir, "auth.json"),
-		Plain:     true,
-	})
-	require.NoError(t, err)
-}
-
-// TestStatus_PlainWhenRedirected covers the default path taken by a pipe, a
-// log or the test suite itself.
-func TestStatus_PlainWhenRedirected(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	originalWd, err := os.Getwd()
-	require.NoError(t, err)
-	defer func() { _ = os.Chdir(originalWd) }()
-	require.NoError(t, os.Chdir(tmpDir))
-
-	original := isTerminal
-	defer func() { isTerminal = original }()
-	isTerminal = func(*os.File) bool { return false }
-
-	err = Status(StatusParams{
-		CachePath: filepath.Join(tmpDir, "cache.json"),
-		AuthPath:  filepath.Join(tmpDir, "auth.json"),
-	})
-	require.NoError(t, err)
+	for name, tt := range map[string]struct{ plain, in, out bool }{
+		"asked for":         {plain: true, in: true, out: true},
+		"output redirected": {in: true},
+		"input redirected":  {out: true},
+		"both redirected":   {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestEnv(t)
+			runInteractive = func(*status.Data, *os.File, io.Writer) error { return assert.AnError }
+			out := captureStdout(t, func() {
+				isTerminal = func(f *os.File) bool { return f == os.Stdin && tt.in || f == os.Stdout && tt.out }
+				require.NoError(t, Status(StatusParams{CachePath: env.CachePath, AuthPath: env.AuthPath, Plain: tt.plain}))
+			})
+			assert.Contains(t, out, "no config here")
+		})
+	}
 }
 
 // TestStatus_DevNullIsNotATerminal pins the check that used to be a mode test:

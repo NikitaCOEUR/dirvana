@@ -71,6 +71,7 @@ func TestWithoutGiven(t *testing.T) {
 		"after a lookalike":         {"/a:" + origin, "/home/a:/a:" + origin, "/home/a:" + origin},
 		"longer than given":         {"/x:" + origin, "/x:" + origin + "64", origin + "64"},
 		"replaced":                  {"/x:" + origin, "/mine", "/mine"},
+		"in front twice":            {"/x:" + origin, "/x:/x:" + origin, "/x:" + origin},
 		"not built from it":         {"/other", "/usr/bin", "/usr/bin"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -109,5 +110,18 @@ func TestGenerate_RecordsSelfReferencingValues(t *testing.T) {
 		g.WithSelfReferencing(map[string]bool{"DV_PATH": true})
 		require.Equal(t, []string{want}, g.recordGiven("DV_PATH"))
 		assert.Empty(t, g.recordGiven("DV_OTHER"))
+	}
+}
+
+// The value a command gave is recorded with it, for the next export to tell
+// it from what the user adds in the meantime
+func TestGenerateShellEnv_RecordsWhatTheCommandGave(t *testing.T) {
+	for _, sh := range []string{Bash, Zsh, Fish} {
+		t.Run(sh, func(t *testing.T) {
+			g := NewGenerator().WithShell(sh).WithSelfReferencing(map[string]bool{"DV_PATH": true})
+			code := g.GenerateShellEnv(map[string]string{"DV_PATH": "echo /x:/user", "DV_OTHER": "echo a"})
+			out, errOut := runGenerated(t, sh, "", code, "env | grep '^D[IRVANA_GE]*DV_\\|^DV_' | sort")
+			assert.Equal(t, "DIRVANA_GIVEN_DV_PATH=/x:/user\nDV_OTHER=a\nDV_PATH=/x:/user\n", out, errOut)
+		})
 	}
 }

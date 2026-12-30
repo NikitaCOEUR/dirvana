@@ -74,6 +74,12 @@ func TestExport_WithinTheSameConfiguration(t *testing.T) {
 		assert.NotContains(t, code, "alias")
 	})
 
+	t.Run("commands in a config without templates", func(t *testing.T) {
+		env, sub := setup(t, "env: {EACH: {sh: pwd}}\n")
+		exportFrom(t, env, "", env.Dir)
+		assert.Contains(t, exportFrom(t, env, env.Dir, sub), "export EACH=")
+	})
+
 	t.Run("templates giving the same", func(t *testing.T) {
 		env, sub := setup(t, "env: {ROOT: '{{ .DIRVANA_DIR }}'}\n")
 		exportFrom(t, env, "", env.Dir)

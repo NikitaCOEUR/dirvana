@@ -54,6 +54,8 @@ func TestInstallHook_RemovesHookOfAnotherStrategy(t *testing.T) {
 
 	assert.FileExists(t, filepath.Join(home, ".bashrc.d", "dirvana.sh"))
 	assert.NoFileExists(t, externalHook)
+	assert.Contains(t, result.Message, "Hook installed to")
+	assert.Contains(t, result.Message, "Removed hook file: "+externalHook)
 	data, err := os.ReadFile(rcFile)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), externalHook)
@@ -90,4 +92,30 @@ func TestUninstallHook_RemovesEveryStrategy(t *testing.T) {
 	state, err := InspectHook("bash")
 	require.NoError(t, err)
 	assert.False(t, state.Installed)
+}
+
+// Once .bashrc no longer loads ~/.bashrc.d, the hook there is dead but would
+// run again the day the directory is loaded: uninstalling takes it too.
+func TestUninstallHook_RemovesDropInNoLongerLoaded(t *testing.T) {
+	home := testHome(t)
+	_, rcFile := installBothWays(t, home)
+	require.NoError(t, os.WriteFile(rcFile, []byte("alias a=b\n"), 0o644))
+
+	_, err := UninstallHook("bash")
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(home, ".bashrc.d", "dirvana.sh"))
+}
+
+// Only the two lines dirvana wrote together are dirvana's to remove
+func TestRemoveSourcedHook_KeepsTheUsersLines(t *testing.T) {
+	const hook = "/h/hook-bash.sh"
+	for name, tt := range map[string]struct{ content, want string }{
+		"as installed":             {"a=1\n\n# Dirvana\nsource " + hook + "\nb=2\n", "a=1\nb=2\n"},
+		"comment on the last line": {"a=1\n# Dirvana", "a=1\n# Dirvana"},
+		"sourced by the user":      {"a=1\nsource " + hook + "\n", "a=1\nsource " + hook + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, removeSourcedHook(tt.content, hook))
+		})
+	}
 }

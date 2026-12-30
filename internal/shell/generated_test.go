@@ -297,3 +297,10 @@ func TestGenerated_ZshReadOnlyVariable(t *testing.T) {
 		assert.NotContains(t, stderr, "read-only variable", option)
 	}
 }
+
+// "complete -r" without a name removes every completion the user has
+func TestGenerated_KeepsTheUsersCompletionsWithoutAnyAlias(t *testing.T) {
+	code := NewGenerator().WithShell(Bash).Generate(map[string]config.AliasConfig{"cd": {Command: "x"}}, nil, nil, nil, nil)
+	out, errOut := runGenerated(t, Bash, "complete -W 'a b' mine", code, "complete -p mine")
+	assert.Equal(t, "complete -W 'a b' mine\n", out, errOut)
+}

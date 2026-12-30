@@ -58,6 +58,12 @@ func TestDecodeKeys(t *testing.T) {
 		{"ctrl+up is ignored", "\x1b[1;5A", nil},
 		{"f1 is ignored", "\x1bOP", nil},
 		{"f5 is ignored", "\x1b[15~", nil},
+		{"an ignored sequence of odd bytes", "\x1b[?1 @q", []string{"q"}},
+		// What cannot belong to a sequence is a key of its own: ctrl+c must
+		// always leave
+		{"a sequence cut short", "\x1b[1", []string{"esc", "[", "1"}},
+		{"ctrl+c in a sequence", "\x1b[1\x03", []string{"esc", "[", "1", "ctrl+c"}},
+		{"backspace in a sequence", "\x1b[1\x7f", []string{"esc", "[", "1", "backspace"}},
 		{"an ignored sequence then a key", "\x1b[3~q", []string{"q"}},
 		{"an ignored sequence then an arrow", "\x1b[1;5A\x1b[B", []string{"down"}},
 

@@ -5,9 +5,11 @@ package shell
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDetectShellFromParentProcess_Linux(t *testing.T) {
@@ -110,4 +112,23 @@ func containsSubstring(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+// The shell dirvana is started from counts more than the login shell: bash
+// started from a fish terminal needs bash code
+func TestDetectRaw_StartedFromAnotherShellThanSHELL(t *testing.T) {
+	if os.Getenv("DV_TEST_CHILD") != "" {
+		fmt.Printf("detected=%s\n", DetectRaw("auto"))
+		return
+	}
+	bash, err := exec.LookPath(Bash)
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	// The last command keeps bash from handing its process over to the test
+	cmd := exec.Command(bash, "--norc", "-c", `"$0" -test.run="^$1\$"; exit $?`, os.Args[0], t.Name())
+	cmd.Env = append(os.Environ(), "DV_TEST_CHILD=1", "DIRVANA_SHELL=", "SHELL=/usr/bin/fish")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "detected=bash\n")
 }

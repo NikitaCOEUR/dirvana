@@ -365,6 +365,8 @@ func TestUninstallHook_WithExternalHook(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Updated)
 
+	assert.Contains(t, result.Message, "Removed hook file: "+hookPath)
+
 	// Verify hook file was removed
 	_, err = os.Stat(hookPath)
 	assert.True(t, os.IsNotExist(err), "Hook file should be removed")

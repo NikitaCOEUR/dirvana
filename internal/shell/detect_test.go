@@ -281,33 +281,16 @@ func TestShellFromCmdline(t *testing.T) {
 	}
 }
 
-func TestGetBinaryPath(t *testing.T) {
-	// Should return a non-empty path
+func TestBinaryPath_IsTheRunningProgram(t *testing.T) {
 	path := BinaryPath()
-	assert.NotEmpty(t, path)
-
-	// Should either be an absolute path or "dirvana" (fallback)
-	if !strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "\\") && path != dirvanaBinaryName {
-		t.Errorf("Unexpected binary path format: %s", path)
-	}
-}
-
-func TestGetBinaryPath_Fallback(t *testing.T) {
-	// We can't easily make os.Executable() fail, but we can verify
-	// that the function handles both success and fallback paths
-	path := BinaryPath()
-
-	// The result should be either:
-	// 1. A valid executable path (contains "/" or "\\")
-	// 2. The fallback value "dirvana"
-	assert.NotEmpty(t, path, "getBinaryPath should never return empty string")
-
-	// Verify the path is usable in a hook command
-	assert.True(t,
-		strings.Contains(path, "/") ||
-			strings.Contains(path, "\\") ||
-			path == dirvanaBinaryName,
-		"Path should be absolute or fallback to 'dirvana'")
+	require.True(t, filepath.IsAbs(path), "a hook calls it from any directory: %s", path)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	want, err := os.Stat(exe)
+	require.NoError(t, err)
+	got, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(want, got), path)
 }
 
 func TestDetectShell_ParentProcessDetection(t *testing.T) {
@@ -364,4 +347,5 @@ func TestBinaryPath_KeepsTheLinkItWasStartedBy(t *testing.T) {
 	require.NoError(t, os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755))
 	assert.Equal(t, target, binaryPath(other, target), "a name that is not the running file is not trusted")
 	assert.Equal(t, target, binaryPath("not-on-path", target))
+	assert.Equal(t, target, binaryPath(filepath.Join(root, "gone"), target), "removed since it was started")
 }

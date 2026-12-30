@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"testing"
 )
@@ -17,6 +18,9 @@ func TestMain(m *testing.M) {
 		_ = os.Unsetenv(name)
 	}
 	_ = os.Setenv("HOME", home)
+	// The real one replaces the test binary by a shell: ending with 0, it
+	// passes for all the tests having passed
+	execve = func(string, []string, []string) error { return errors.New("stub execve to get there") }
 	code := m.Run()
 	_ = os.RemoveAll(home)
 	os.Exit(code)

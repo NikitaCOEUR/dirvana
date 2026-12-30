@@ -240,3 +240,18 @@ func unaliased(code string) []string {
 	}
 	return names
 }
+
+// The entries put in front of PATH go when leaving, and what the user added
+// since stays: left behind, the project's programs would run everywhere
+func TestExport_LeavingTakesListEntriesBack(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "env: {LIST: {prepend: [bin]}}\n")
+	env.allow(t)
+	session := newShellSession(t, env)
+
+	t.Setenv("LIST", "/user")
+	assert.Contains(t, session.cd(t, env.Dir), "export LIST='"+env.Dir+"/bin:/user'\n")
+
+	t.Setenv("LIST", "/venv:"+env.Dir+"/bin:/user")
+	assert.Contains(t, session.cd(t, env.Root), "export LIST='/venv:/user'\n")
+}
