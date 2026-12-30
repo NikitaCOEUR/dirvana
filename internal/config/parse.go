@@ -1,10 +1,12 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,53 +58,73 @@ func parse(path string, data []byte) (*Config, []ValidationError, error) {
 }
 
 func parseContent(path string, data []byte) (*Config, []ValidationError, error) {
-	raw, format, err := unmarshal(path, data)
+	raw, format, moreDocuments, err := unmarshal(path, data)
 	if err != nil {
 		return nil, nil, err
 	}
 	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
+	if moreDocuments {
+		d.problem("root", "only the first YAML document is read: what follows the second --- is ignored")
+	}
 	cfg, err := d.decode(raw)
 	return cfg, d.problems, err
 }
 
 // unmarshal reads a config file in the format its name tells
-func unmarshal(path string, data []byte) (raw map[string]any, format string, err error) {
+func unmarshal(path string, data []byte) (raw map[string]any, format string, moreDocuments bool, err error) {
+	// The mark some Windows editors start a file with is not part of the
+	// first key
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
-		format, err = "YAML", yaml.Unmarshal(data, &raw)
+		format = "YAML"
+		raw, moreDocuments, err = unmarshalYAML(data)
 	case ".toml":
 		format, err = "TOML", toml.Unmarshal(data, &raw)
 	case ".json":
 		format, err = "JSON", json.Unmarshal(data, &raw)
 	default:
-		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
+		return nil, "", false, fmt.Errorf("unsupported config format: %s", ext)
 	}
 	if err != nil {
-		return nil, "", &syntaxError{format: format, err: err}
+		return nil, "", false, &syntaxError{format: format, err: err}
 	}
-	if format == "YAML" {
-		keepEnvLiterals(data, raw)
+	return raw, format, moreDocuments, nil
+}
+
+// unmarshalYAML reads the first document of a YAML file that holds anything,
+// and tells whether there are others
+func unmarshalYAML(data []byte) (raw map[string]any, more bool, err error) {
+	file, err := parser.ParseBytes(data, 0)
+	if err != nil {
+		return nil, false, err
 	}
-	return raw, format, nil
+	docs := slices.DeleteFunc(file.Docs, func(doc *ast.DocumentNode) bool {
+		return doc.Body == nil || doc.Body.Type() == ast.DirectiveType || doc.Body.Type() == ast.CommentType
+	})
+	if len(docs) == 0 {
+		return nil, false, nil
+	}
+	if err := yaml.NodeToValue(docs[0].Body, &raw); err != nil {
+		return nil, false, err
+	}
+	keepEnvLiterals(docs[0].Body, raw)
+	return raw, len(docs) > 1, nil
 }
 
 // keepEnvLiterals gives the unquoted numbers and booleans of env the text
 // they have in the file. The YAML parser reads 0755 as 493, 0x10 as 16 and
 // 1.20 as 1.2, while a variable is meant to hold the characters written.
-func keepEnvLiterals(data []byte, raw map[string]any) {
+func keepEnvLiterals(body ast.Node, raw map[string]any) {
 	key := spelling(raw, "env")
 	env, _ := raw[key].(map[string]any)
 	if !hasScalars(env) {
 		return
 	}
-	file, err := parser.ParseBytes(data, 0)
-	if err != nil || len(file.Docs) == 0 {
-		return
-	}
 	doc := yamlDoc{aliased: map[*ast.AliasNode]ast.Node{}, anchors: map[string]ast.Node{}}
-	ast.Walk(doc, file.Docs[0].Body)
+	ast.Walk(doc, body)
 
-	for name, node := range doc.mapping(doc.mapping(file.Docs[0].Body)[key]) {
+	for name, node := range doc.mapping(doc.mapping(body)[key]) {
 		if nested := doc.mapping(node); nested != nil {
 			node = nested["value"]
 		}
@@ -119,7 +141,7 @@ func keepEnvLiterals(data []byte, raw map[string]any) {
 }
 
 // hasScalars reports whether an env value, plain or as value:, is not
-// already a string - the only case worth reading the file a second time for
+// already a string - the only case worth looking at the text for
 func hasScalars(env map[string]any) bool {
 	for _, value := range env {
 		if m, ok := value.(map[string]any); ok {

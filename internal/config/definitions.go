@@ -22,7 +22,7 @@ func Definitions(path string) (map[string]string, error) {
 	if _, _, err := parse(path, data); err != nil {
 		return nil, err
 	}
-	raw, _, err := unmarshal(path, data)
+	raw, _, _, err := unmarshal(path, data)
 	if err != nil {
 		return nil, err
 	}

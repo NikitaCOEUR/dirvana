@@ -144,7 +144,7 @@ func tellChanges(configDirs []string, authMgr *auth.Auth, loader *config.Loader,
 		if err != nil {
 			continue // loading it says why
 		}
-		if changes := config.Changes(entry.Seen, definitions); entry.SeenFile != "" && len(changes) > 0 {
+		if changes := config.Changes(entry.Definitions(), definitions); entry.SeenFile != "" && len(changes) > 0 {
 			if !notifyUser(changeNotice(path, changes)) {
 				continue // nobody saw it: said again next time
 			}
