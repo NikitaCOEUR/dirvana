@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
+	"github.com/goccy/go-yaml"
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -30,7 +33,7 @@ func forRandomSeeds(t *testing.T, run func(t *testing.T, sh, bin string, r *rand
 	duration, _ := time.ParseDuration(os.Getenv("DIRVANA_FUZZ_TIME"))
 	end := time.Now().Add(duration)
 	for sh := range hookSteps {
-		if _, err := exec.LookPath(sh); err != nil {
+		if !installed(sh) {
 			continue
 		}
 		t.Run(sh, func(t *testing.T) {
@@ -56,6 +59,29 @@ func runShell(t *testing.T, sh, script string, env []string) string {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return string(out)
+}
+
+// realHook returns what setup installs, without its test for a terminal, and
+// go to move with it
+func realHook(t *testing.T, sh, bin string) string {
+	t.Helper()
+	code, err := shell.GenerateHookCode(sh, bin)
+	require.NoError(t, err)
+	for _, test := range []string{`[[ ! -t 0 ]]`, "not isatty stdin"} {
+		code = strings.Replace(code, test, "false", 1)
+	}
+	return code + "\n" + map[string]string{
+		"bash": "shopt -s expand_aliases\ngo() { cd \"$1\" && __dirvana_hook; }\n",
+		"zsh":  "go() { cd \"$1\"; }\n",
+		"fish": "function go; cd $argv[1]; end\n",
+	}[sh]
+}
+
+// oddOptions are settings of the user's shell that change how code is read
+var oddOptions = map[string][]string{
+	"bash": {"set -u", "set -f", "set -C", "shopt -s nullglob", "shopt -s failglob", "shopt -s extglob", "shopt -s nocasematch", "shopt -s nocaseglob", "IFS=:", "IFS=e", "IFS=", "shopt -s dotglob", "shopt -s xpg_echo", "shopt -s lastpipe", "set -o pipefail", "set +B", "set +h", "alias rm='rm -i' mv='mv -i' grep='grep --color'", "shopt -s localvar_inherit"},
+	"zsh":  {"setopt no_unset", "setopt sh_word_split", "setopt ksh_arrays", "setopt extended_glob", "setopt glob_subst", "setopt ksh_glob", "setopt null_glob", "setopt no_clobber", "setopt rc_quotes", "setopt interactive_comments", "setopt no_nomatch", "setopt csh_null_glob", "setopt sh_file_expansion", "setopt magic_equal_subst", "setopt rc_expand_param", "setopt ignore_braces", "setopt bsd_echo", "setopt sh_glob", "setopt no_glob", "setopt warn_create_global", "setopt posix_builtins", "setopt no_short_loops", "setopt aliases", "setopt pushd_silent auto_pushd", "setopt local_options", "setopt typeset_silent", "IFS=:", "IFS=e", "IFS=", "setopt ksh_typeset", "setopt posix_aliases", "setopt pipe_fail", "setopt no_equals", "setopt posix_identifiers", "setopt no_function_argzero", "setopt posix_strings", "alias -g E=oops", "setopt no_multi_func_def", "setopt no_bare_glob_qual"},
+	"fish": {"set -g IFS :", "set -g IFS", "set -g fish_trace ''", "function rm; command rm -i $argv; end", "function ls; end", "set -g fish_color_normal red"},
 }
 
 func quoteFor(sh, s string) string {
@@ -108,6 +134,15 @@ func TestRandom_HostileConfig(t *testing.T) {
 			want[name] = hostile()
 			env[name] = want[name]
 		}
+		for i := range 2 {
+			name := fmt.Sprintf("S%d", i)
+			// $(...) drops the newlines a value ends with
+			want[name] = strings.TrimRight(hostile(), "\n")
+			env[name] = map[string]any{"sh": "printf %s " + quoteFor(sh, want[name])}
+		}
+		entry := strings.ReplaceAll(hostile(), ":", "")
+		want["L"] = "/" + entry + ":/was"
+		env["L"] = map[string]any{"prepend": []string{"/" + entry}}
 		// Never run here, only loaded
 		for i := range 5 {
 			aliases[fmt.Sprintf("x%d", i)] = map[string]any{"command": "x" + hostile(), "completion": "x" + hostile(), "else": "x" + hostile(), "when": map[string]any{"file": "x" + hostile()}}
@@ -127,16 +162,21 @@ func TestRandom_HostileConfig(t *testing.T) {
 		}
 		aliases["say"] = "printf '<%s>'"
 
-		data, err := json.Marshal(map[string]any{"aliases": aliases, "functions": functions, "env": env})
+		format := pick(r, "json", "yml", "yaml", "toml")
+		marshal := map[string]func(any) ([]byte, error){"json": json.Marshal, "toml": toml.Marshal}[format]
+		if marshal == nil {
+			marshal = func(v any) ([]byte, error) { return yaml.MarshalWithOptions(v, yaml.JSON()) }
+		}
+		data, err := marshal(map[string]any{"aliases": aliases, "functions": functions, "env": env})
 		require.NoError(t, err)
 		dir := filepath.Join(root, "p"+strings.ReplaceAll(pick(r, "", " x", "'", "$(touch $CANARY)", "`touch $CANARY`", `\`, "é", "\n", ";touch $CANARY;", "-", "*"), "/", ""))
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "home"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana.json"), data, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana."+format), data, 0o600))
 
 		canary := filepath.Join(root, "canary")
-		environ := []string{"HOME=" + root + "/home", "PATH=" + os.Getenv("PATH"), "DV=" + bin, "DIRVANA_SHELL=" + sh, "CANARY=" + canary, "V0=was", "R=" + root}
-		allow := exec.Command(bin, "allow", dir)
+		environ := []string{"HOME=" + root + "/home", "PATH=" + os.Getenv("PATH"), "DV=" + bin, "DIRVANA_SHELL=" + sh, "CANARY=" + canary, "V0=was", "S0=was", "L=/was", "R=" + root}
+		allow := exec.Command(bin, "allow", "--auto-approve-shell", dir)
 		allow.Env = environ
 		out, err := allow.CombinedOutput()
 		require.NoError(t, err, string(out))
@@ -155,7 +195,16 @@ func TestRandom_HostileConfig(t *testing.T) {
 				quoted += " " + quoteFor(sh, arg)
 			}
 		}
-		script := hookSteps[sh] + `env -0 > "$R/before"
+		steps := hookSteps[sh]
+		if r.IntN(2) == 0 {
+			steps = realHook(t, sh, bin)
+		}
+		options := ""
+		for range r.IntN(4) {
+			options += pick(r, oddOptions[sh]...) + "\n"
+		}
+		t.Logf("OPTIONS=%q hook=%v", options, steps != hookSteps[sh])
+		script := options + steps + `env -0 > "$R/before"
 go ` + quoteFor(sh, dir) + `
 env -0 > "$R/in"
 say` + quoted + ` > "$R/said"
@@ -166,14 +215,14 @@ true
 `
 		require.NoError(t, os.WriteFile(filepath.Join(root, "script"), []byte(script), 0o600))
 		said := runShell(t, sh, filepath.Join(root, "script"), environ)
-		require.Empty(t, said, "%s", data)
+		require.Empty(t, said, "%q %s", options, data)
 		require.NoFileExists(t, canary, "%s", data)
 
 		before, in, after := readEnv(t, root+"/before"), readEnv(t, root+"/in"), readEnv(t, root+"/after")
 		for name, value := range want {
 			require.Equal(t, value, in[name], "%s in %s", name, data)
 		}
-		require.Equal(t, before, after, "%s", data)
+		require.Equal(t, before, after, "%q %s", options, data)
 		for _, file := range []string{"said", "shown"} {
 			got, err := os.ReadFile(filepath.Join(root, file))
 			require.NoError(t, err)
@@ -228,6 +277,27 @@ func randomConfig(t *testing.T, r *rand.Rand) string {
 	return string(data)
 }
 
+func installed(sh string) bool {
+	_, err := exec.LookPath(sh)
+	return err == nil
+}
+
+// lookCode defines look, which writes the environment to a file, and what
+// each name does to another
+func lookCode(sh string) string {
+	if sh == "fish" {
+		return `function look
+  env -0 > $argv[1]
+  for n in n1 n2 n3
+    if type -q $n; $n arg; else; echo no $n; end
+  end > $argv[1].names 2>/dev/null
+end
+`
+	}
+	return `look() { env -0 > "$1"; for n in n1 n2 n3; do if type $n >/dev/null 2>&1; then eval "$n arg"; else echo "no $n"; fi; done > "$1.names" 2>/dev/null; }
+`
+}
+
 // compareLooks compares what the session saw after every cd of the log with
 // what a new shell saw there
 func compareLooks(t *testing.T, root string, log []string) {
@@ -242,6 +312,8 @@ func compareLooks(t *testing.T, root string, log []string) {
 		look := filepath.Join(root, "look"+strconv.Itoa(done))
 		got, want := readEnv(t, look), readEnv(t, look+".fresh")
 		for _, env := range []map[string]string{got, want} {
+			delete(env, "USER") // fish sets it, as zsh does the next
+			delete(env, "LOGNAME")
 			delete(env, "OWNPATH")
 			delete(env, "XDG_CACHE_HOME")
 			// The user's entries may have come before or after dirvana's
@@ -267,23 +339,18 @@ func TestRandom_Walk(t *testing.T) {
 	forRandomSeeds(t, func(t *testing.T, sh, bin string, r *rand.Rand) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		require.NoError(t, err)
-		dirs := []string{"a", "a/b", "a/b/c", "a/d", "e", "e/f", ".", "a/b/c/deep", "home"}
+		dirs := []string{"a", "a/b", "a/b/c", "a/d", "e", "e/f", ".", "a/b/c/deep", "home", "link", "link/c"}
 		for _, dir := range append(slices.Clone(dirs), "home/.config/dirvana", "new") {
-			require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+			if dir != "link" && dir != "link/c" {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o755))
+			}
 		}
+		require.NoError(t, os.Symlink("a/b", filepath.Join(root, "link")))
 		environ := []string{"HOME=" + root + "/home", "PATH=" + os.Getenv("PATH"), "DV=" + bin, "DIRVANA_SHELL=" + sh, "R=" + root}
 		base := map[string]string{"V1": "u1", "LIST": "/u:/v"}
 
-		// What a look around writes: the environment, then what each name does
-		look := map[bool]string{true: `function look
-  env -0 > $argv[1]
-  for n in n1 n2 n3
-    if type -q $n; $n arg; else; echo no $n; end
-  end > $argv[1].names 2>/dev/null
-end
-`, false: `look() { env -0 > "$1"; for n in n1 n2 n3; do if type $n >/dev/null 2>&1; then eval "$n arg"; else echo "no $n"; fi; done > "$1.names" 2>/dev/null; }
-`}[sh == "fish"]
-		script := hookSteps[sh] + look
+		hook := realHook(t, sh, bin)
+		script := hook + lookCode(sh)
 		var log []string
 		files := 0
 		step := func(what, code string) {
@@ -313,8 +380,8 @@ end
 		}
 
 		at, looks := "", 0
-		for range 35 {
-			switch r.IntN(12) {
+		for range 40 {
+			switch r.IntN(14) {
 			case 0:
 				write(pick(r, configDirs...) + "/.dirvana.yml")
 			case 1:
@@ -331,6 +398,10 @@ end
 				entry := fmt.Sprintf("/user%d", len(log))
 				base["LIST"] = entry + ":" + base["LIST"]
 				step("user prepends "+entry, set("LIST", `"`+entry+`:$LIST"`))
+			case 7:
+				// ~/.bashrc again, or a new shell opened from this one
+				require.NoError(t, os.WriteFile(filepath.Join(root, "hook"), []byte(hook), 0o600))
+				step("source the hook again", `source "$R/hook"`)
 			case 6:
 				step("clean", `"$DV" clean --all >/dev/null 2>&1`)
 			default:
@@ -338,18 +409,27 @@ end
 				if to == at {
 					continue
 				}
-				at = to
 				looks++
-				step("cd "+to, fmt.Sprintf(`go "$R/%s"; look "$R/look%d"`, to, looks))
-				fresh := `env -i HOME="$HOME" PATH="$OWNPATH" DV="$DV" R="$R" DIRVANA_SHELL="$DIRVANA_SHELL" XDG_CACHE_HOME="$R/fresh"`
+				oracle := sh
+				if inner := pick(r, "bash", "zsh", "fish", "", "", "", "", "", ""); inner != "" && installed(inner) {
+					step("cd "+to+" in "+inner+", opened from this shell", fmt.Sprintf(`%s %s "$R/fresh.%s" "$R/%s" "$R/look%d"`, inner, strings.Join(shellArgs[inner], " "), inner, to, looks))
+					oracle = inner
+				} else {
+					at = to
+					step("cd "+to, fmt.Sprintf(`go "$R/%s"; look "$R/look%d"`, to, looks))
+				}
+				fresh := `env -i HOME="$HOME" PATH="$OWNPATH" DV="$DV" R="$R" XDG_CACHE_HOME="$R/fresh"`
 				for name, value := range base {
 					fresh += " " + name + "='" + value + "'"
 				}
-				script += fmt.Sprintf(`%s %s %s "$R/fresh.%s" "$R/%s" "$R/look%d.fresh"`+"\n", fresh, sh, strings.Join(shellArgs[sh], " "), sh, to, looks)
+				script += fmt.Sprintf(`%s %s %s "$R/fresh.%s" "$R/%s" "$R/look%d.fresh"`+"\n", fresh, oracle, strings.Join(shellArgs[oracle], " "), oracle, to, looks)
 			}
 		}
-		argv := map[bool]string{true: "go $argv[1]; look $argv[2]\n", false: `go "$1"; look "$2"` + "\n"}[sh == "fish"]
-		require.NoError(t, os.WriteFile(filepath.Join(root, "fresh."+sh), []byte(hookSteps[sh]+look+argv+"true\n"), 0o600))
+		for other := range shellArgs {
+			argv := map[bool]string{true: "go $argv[1]; look $argv[2]\n", false: `go "$1"; look "$2"` + "\n"}[other == "fish"]
+			code := realHook(t, other, bin) + lookCode(other) + argv + "true\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "fresh."+other), []byte(code), 0o600))
+		}
 		require.NoError(t, os.WriteFile(filepath.Join(root, "script"), []byte(script+"true\n"), 0o600))
 		environ = append(environ, "OWNPATH="+os.Getenv("PATH"), "V1=u1", "LIST=/u:/v")
 		runShell(t, sh, filepath.Join(root, "script"), environ)

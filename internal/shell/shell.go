@@ -238,6 +238,9 @@ func (g *Generator) shellEnv(shellEnv map[string]string) []string {
 		// As a function, the command is read whole before any of it runs.
 		// It then runs in a subshell of its own: whatever status it ends
 		// with, even through exit, its output is the value.
+		if g.Shell == Zsh {
+			parts = append(parts, "typeset -g __dirvana_value")
+		}
 		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
 		parts = append(parts, fmt.Sprintf("if __dirvana_value=$(eval %s || exit 1; (__dirvana_sh) || :); then", code),
 			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
@@ -311,9 +314,14 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 		// The completion functions are fixed text: they find the dirvana to
 		// call here, and fall back to $PATH when sourced on their own
 		if g.Binary != "" {
-			if g.Shell == Fish {
+			switch g.Shell {
+			case Fish:
 				parts = append(parts, "set -g __dirvana_bin "+quote(Fish, g.Binary))
-			} else {
+			case Zsh:
+				// This runs inside a function, where warn_create_global
+				// complains of a plain assignment
+				parts = append(parts, "typeset -g __dirvana_bin="+quote(Zsh, g.Binary))
+			default:
 				parts = append(parts, "__dirvana_bin="+quote(g.Shell, g.Binary))
 			}
 		}
