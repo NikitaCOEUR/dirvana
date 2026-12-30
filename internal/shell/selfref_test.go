@@ -55,6 +55,30 @@ func TestResetSelfReferences(t *testing.T) {
 	}
 }
 
+func TestWithoutGiven(t *testing.T) {
+	origin := "/venv:/usr/bin"
+	for name, tt := range map[string]struct{ given, current, want string }{
+		"put in front of":           {"/x:" + origin, "/new:/x:" + origin, "/new:" + origin},
+		"deactivated":               {"/x:" + origin, "/x:/usr/bin", "/usr/bin"},
+		"deactivated, then changed": {"/x:" + origin, "/new:/x:/usr/bin", "/new:/usr/bin"},
+		"appended, deactivated":     {origin + ":/x", "/usr/bin:/x", "/usr/bin"},
+		"appended, then changed":    {origin + ":/x", "/usr/bin:/x:/new", "/usr/bin:/new"},
+		"both sides":                {"/x:" + origin + ":/y", "/x:/usr/bin:/y", "/usr/bin"},
+		"only looks like it":        {"/x:" + origin, "/a/x:/usr/bin", "/a/x:/usr/bin"},
+		"only starts like it":       {origin + ":/x", "/usr/bin:/xy", "/usr/bin:/xy"},
+		"replaced":                  {"/x:" + origin, "/mine", "/mine"},
+		"not built from it":         {"/other", "/usr/bin", "/usr/bin"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, *withoutGiven(&tt.current, tt.given, &origin))
+		})
+	}
+	assert.Nil(t, withoutGiven(nil, "/x:", nil))
+	// Nothing to tell what was added by when there was nothing before
+	current := "/mine"
+	assert.Equal(t, current, *withoutGiven(&current, "/x:", nil))
+}
+
 func TestGenerate_RecordsSelfReferencingValues(t *testing.T) {
 	for sh, want := range map[string]string{
 		Bash: `export DIRVANA_GIVEN_DV_PATH="$DV_PATH"`,

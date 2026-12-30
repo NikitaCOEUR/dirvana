@@ -135,9 +135,8 @@ func (s State) ResetSelfReferences(only ...string) (next State, reset []string, 
 	}
 }
 
-// withoutGiven returns the value the user left a variable at, with the part
-// dirvana gave it back to origin. A value no longer holding that part is
-// entirely the user's.
+// withoutGiven returns the value the user left a variable at, without what
+// dirvana added to origin to make given.
 func withoutGiven(current *string, given string, origin *string) *string {
 	if current == nil || given == "" {
 		return current
@@ -146,7 +145,24 @@ func withoutGiven(current *string, given string, origin *string) *string {
 	if origin != nil {
 		was = *origin
 	}
-	value := strings.Replace(*current, given, was, 1)
+	if strings.Contains(*current, given) {
+		value := strings.Replace(*current, given, was, 1)
+		return &value
+	}
+
+	// The rest changed too: deactivate puts back the PATH its virtualenv was
+	// activated with, where what dirvana added is in front of another value
+	before, after, ok := strings.Cut(given, was)
+	if !ok || was == "" {
+		return current
+	}
+	value := *current
+	if i := strings.Index(value, before); before != "" && (i == 0 || i > 0 && value[i-1] == before[len(before)-1]) {
+		value = value[:i] + value[i+len(before):]
+	}
+	if i := strings.LastIndex(value, after); after != "" && i >= 0 && (i+len(after) == len(value) || value[i+len(after)] == after[0]) {
+		value = value[:i] + value[i+len(after):]
+	}
 	return &value
 }
 

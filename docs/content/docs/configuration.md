@@ -169,6 +169,8 @@ env:
     sh: echo "{{.DIRVANA_DIR}}/bin:$PATH"
 ```
 
+A virtualenv activated inside the project remembers this `PATH`: deactivate it before leaving, or `deactivate` brings the project's directory back.
+
 > [!WARNING]
 > **Security Note:** Dynamic environment variables require explicit user authorization to prevent execution of untrusted code.
 

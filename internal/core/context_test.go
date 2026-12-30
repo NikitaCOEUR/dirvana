@@ -598,3 +598,34 @@ func TestEntryUpToDate_LocalOnlyHierarchy(t *testing.T) {
 	write(child, "aliases:\n  child: echo child\n")
 	assert.False(t, EntryUpToDate(entry, child, config.New(), authMgr))
 }
+
+func TestFingerprint(t *testing.T) {
+	base := Fingerprint([]string{"/a", "/b"}, "h", "dirvana")
+	assert.Equal(t, base, Fingerprint([]string{"/a", "/b"}, "h", "dirvana"))
+	for name, other := range map[string]string{
+		"directories": Fingerprint([]string{"/a"}, "h", "dirvana"),
+		"contents":    Fingerprint([]string{"/a", "/b"}, "i", "dirvana"),
+		"binary":      Fingerprint([]string{"/a", "/b"}, "h", "/opt/dirvana"),
+		"boundaries":  Fingerprint([]string{"/a\"\n\"/b"}, "h", "dirvana"),
+	} {
+		assert.NotEqual(t, base, other, name)
+	}
+}
+
+func TestShareMerged(t *testing.T) {
+	store, err := cache.New(filepath.Join(t.TempDir(), "cache.json"))
+	require.NoError(t, err)
+	require.NoError(t, StoreMerged(store, "/p", "h", NewContext(map[string]config.AliasConfig{"hi": {Command: "echo"}}, nil), true))
+
+	require.NoError(t, ShareMerged(store, "/p", "/p/other", "changed"))
+	_, found := store.Get("/p/other")
+	assert.False(t, found, "a snapshot of something else")
+
+	for range 2 { // the second finds it there
+		require.NoError(t, ShareMerged(store, "/p", "/p/sub", "h"))
+		entry, found := store.Get("/p/sub")
+		require.True(t, found)
+		assert.Contains(t, entry.MergedAliases, "hi")
+		assert.True(t, entry.LocalOnly)
+	}
+}
