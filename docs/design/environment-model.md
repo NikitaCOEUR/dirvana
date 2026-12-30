@@ -222,6 +222,32 @@ env:
   PATH: {prepend: [.bin]}
 ```
 
+## Open question: are functions needed?
+
+An alias runs in a process of its own, with its arguments at the end. A function runs in the user's shell, and
+can use `$1`. Of the 53 functions in our examples:
+
+| What they need | Count |
+|---|---|
+| Nothing an alias does not have | 20 |
+| `$1`, `$@` | 29 |
+| The user's shell, always for a `cd` | 4 |
+
+Only the last four justify code in the user's shell. The review of PR #47 showed what it can cost: a body that
+closed its own function had the rest of its text run on `cd`, without approval. That is fixed: a body is now a
+string evaluated when the function is called.
+
+`dirvana exec` already runs functions with their arguments. The proposal is to define them in the shell as aliases
+are, as a call to it:
+
+- **Gained**: no text from a config is ever code in the user's shell, `when` and `else` could apply to
+  functions, and cleaning up is the same for both.
+- **Lost**: `mkcd` and the like, which belong in the user's own rc file, functions calling each other or an alias
+  of the config, and a few milliseconds per call.
+
+Keep the `functions` key: turning 29 of them into `sh -c '...' --` inside an alias would be worse to write.
+To decide with real configurations, along with `sh:`.
+
 ## Open question: authorization does not follow the content
 
 `dirvana allow` authorizes a **directory**. Only `sh:` commands need a new consent when they change. After a
@@ -242,7 +268,8 @@ Recommended: 2, as a separate change.
 2. Point at `sh:` in `validate` and `status`; take `getHostByName` out.
 3. `prepend`.
 4. `dirvana run`, and the authorization notice once decided.
-5. Major version without `sh:`, once real configurations have moved.
+5. Major version without `sh:`, and with functions run as aliases are if that is confirmed, once real
+   configurations have moved.
 
 ## Tests that decide whether `prepend` is right
 
