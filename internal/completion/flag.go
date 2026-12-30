@@ -57,8 +57,8 @@ func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string
 	// when it is a flag: any other would be taken for an argument already
 	// given. The caller-owned slice is shared with other completers running
 	// concurrently in the engine, so never append to it in place.
-	if n := len(args); n > 0 && !strings.HasPrefix(args[n-1], "-") {
-		args = args[:n-1]
+	if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
+		args = args[:len(args)-1]
 	}
 	cmdArgs := slices.Concat(args, []string{"--generate-shell-completion"})
 
