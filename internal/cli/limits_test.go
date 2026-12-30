@@ -56,3 +56,31 @@ func TestExec_TooLongToStart(t *testing.T) {
 	err := Exec(ExecParams{CachePath: env.CachePath, AuthPath: env.AuthPath, LogLevel: "error", Alias: "a"})
 	assert.ErrorContains(t, err, "too long with its arguments")
 }
+
+func TestVariablesTheShellDoesNotTake(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("DIRVANA_SHELL", "bash")
+	env.writeConfig(t, `env:
+  A: kept
+  OPTIND: "3"
+  PROMPT_COMMAND: cmd
+  RANDOM: x[$(cmd)]
+  SRANDOM: {sh: echo 1}
+  UID: {prepend: [x]}
+`)
+	shown := env.allowShown(t)
+	assert.Contains(t, shown, "PROMPT_COMMAND is left out: bash keeps this variable for itself\n")
+	assert.Contains(t, shown, "RANDOM is left out: bash only takes a plain number there\n")
+	assert.NotContains(t, shown, "OPTIND is left out")
+
+	told := watchTerminal(t)
+	params := env.exportParams("")
+	out := captureStdout(t, func() { require.NoError(t, Export(params)) })
+	assert.Contains(t, out, "export A='kept'")
+	assert.Contains(t, out, "export OPTIND='3'")
+	message := told()
+	for _, name := range []string{"PROMPT_COMMAND", "RANDOM", "UID"} {
+		assert.Contains(t, message, "variable "+name+" left out")
+		assert.NotContains(t, out, "export "+name+"=")
+	}
+}

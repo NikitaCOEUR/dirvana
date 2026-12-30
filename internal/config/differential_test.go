@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -59,4 +60,22 @@ func TestMerge_EntryAddedAtTwoLevelsIsThereOnce(t *testing.T) {
 	child := &Config{Env: map[string]EnvVar{"P": {Prepend: []string{"/x"}}}}
 	merged := Merge(Merge(parent, child), child)
 	assert.Equal(t, "/x:/v::/v", merged.Env["P"].Value)
+}
+
+// A date is not the text it reads as, wherever it is
+func TestDefinitions_TellTypesApartInside(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".dirvana.toml")
+	read := func(content string) map[string]string {
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		definitions, err := Definitions(path)
+		require.NoError(t, err)
+		return definitions
+	}
+	for _, pair := range [][2]string{
+		{"[env.A]\nprepend = [1979-05-27]", "[env.A]\nprepend = ['1979-05-27']"},
+		{"[env.A]\nsh = 1979-05-27\nb = [1.5]", "[env.A]\nsh = '1979-05-27'\nb = [1.5]"},
+	} {
+		assert.Equal(t, []string{"~ env/A"}, Changes(read(pair[0]), read(pair[1])))
+		assert.Empty(t, Changes(read(pair[0]), read(pair[0])))
+	}
 }
