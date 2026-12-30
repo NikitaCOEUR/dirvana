@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"slices"
 )
 
@@ -14,7 +13,7 @@ import (
 // saw when allowing the directory is compared to it, wherever they are in the
 // project and whatever the templates give there.
 func Definitions(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}

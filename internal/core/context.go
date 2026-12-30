@@ -123,13 +123,10 @@ func (e *Engine) Load(dir string) (*Context, error) {
 	defer trace.Region(ctx, "core.Load")()
 
 	var cacheStore *cache.Cache
-	var err error
 	trace.WithRegion(ctx, "cache.New", func() {
-		cacheStore, err = cache.New(e.CachePath)
+		// Without one, everything is worked out again each time
+		cacheStore, _ = cache.New(e.CachePath)
 	})
-	if err != nil {
-		return nil, err
-	}
 
 	// FAST PATH: check cache TTL before loading heavy components (auth, config)
 	entry, found := cacheStore.Get(dir)

@@ -287,16 +287,18 @@ func TestExec_ShellNotFound(t *testing.T) {
 
 func TestExec_UnusableCachePath(t *testing.T) {
 	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {test: echo}\n")
+	env.allow(t)
+	call := stubExecve(t)
 
-	// A file where the cache directory is expected
+	// A file where the cache directory is expected: it only saves work
 	file := filepath.Join(env.Dir, "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	err := Exec(ExecParams{
+	_ = Exec(ExecParams{
 		CachePath: file,
 		AuthPath:  env.AuthPath,
 		LogLevel:  "error",
 		Alias:     "test",
 	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to load configuration")
+	assert.True(t, call.called)
 }

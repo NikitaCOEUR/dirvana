@@ -486,7 +486,7 @@ func TestEngine_Load_UnreadableState(t *testing.T) {
 
 	t.Run("broken cache path", func(t *testing.T) {
 		_, err := NewEngine(filepath.Join(blocker, "cache.json"), filepath.Join(tmpDir, "auth.json")).Load(tmpDir)
-		require.Error(t, err)
+		require.NoError(t, err, "a cache only saves work")
 	})
 
 	t.Run("broken auth path", func(t *testing.T) {

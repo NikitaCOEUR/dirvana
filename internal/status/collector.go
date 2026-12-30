@@ -43,10 +43,7 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 	collectSystemInfo(data)
 
 	// Initialize components
-	cacheObj, err := cache.New(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize cache: %w", err)
-	}
+	cacheObj, _ := cache.New(cachePath) // shown as empty when unusable
 
 	authMgr, err := auth.New(authPath)
 	if err != nil {

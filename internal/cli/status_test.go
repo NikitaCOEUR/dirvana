@@ -335,8 +335,7 @@ func TestStatus_InvalidCachePath(t *testing.T) {
 	require.NoError(t, err)
 
 	params := StatusParams{CachePath: cachePath, AuthPath: authPath}
-	err = Status(params)
-	require.Error(t, err)
+	captureStdout(t, func() { require.NoError(t, Status(params)) })
 }
 
 func TestStatus_InvalidAuthPath(t *testing.T) {

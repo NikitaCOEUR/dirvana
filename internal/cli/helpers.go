@@ -26,10 +26,8 @@ func initializeComponents(cachePath, authPath string) (*components, error) {
 		return nil, fmt.Errorf("failed to initialize auth: %w", err)
 	}
 
-	cacheStore, err := cache.New(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to initialize cache: %w", err)
-	}
+	// Without one, everything is worked out again each time
+	cacheStore, _ := cache.New(cachePath)
 
 	return &components{
 		auth:   authMgr,

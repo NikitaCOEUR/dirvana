@@ -61,12 +61,11 @@ type Cache struct {
 	dir string
 }
 
-// New returns the cache kept in the given directory, created if needed
+// New returns the cache kept in the given directory, created if needed. With
+// an error, which says why nothing can be kept, comes a cache that is always
+// empty: whoever only wants to save work can go on with it.
 func New(dir string) (*Cache, error) {
-	if err := os.MkdirAll(dir, fsutil.StateDirPerm); err != nil {
-		return nil, err
-	}
-	return &Cache{dir: dir}, nil
+	return &Cache{dir: dir}, os.MkdirAll(dir, fsutil.StateDirPerm)
 }
 
 // cacheKey is how a directory is identified here: the same identity auth uses,

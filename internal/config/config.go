@@ -129,7 +129,7 @@ func (l *Loader) Load(path string) (*Config, error) {
 
 	// File was modified or not cached, need to load it
 	// Read file once for both parsing and hashing
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
@@ -171,7 +171,7 @@ func (l *Loader) Hash(path string) (string, error) {
 	}
 
 	// Compute hash
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return "", err
 	}
