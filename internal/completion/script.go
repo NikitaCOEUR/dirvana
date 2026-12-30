@@ -193,7 +193,7 @@ fi
 
 # Output completions (one per line)
 for completion in "${COMPREPLY[@]}"; do
-    echo "$completion"
+    printf '%%s\n' "$completion"
 done
 `,
 		shellQuote(scriptPath),

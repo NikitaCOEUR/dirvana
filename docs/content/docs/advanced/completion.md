@@ -52,7 +52,7 @@ In zsh and fish, the completion your shell already has for the command comes fir
 
 Asking a command means running it, so dirvana reads its file first. It only asks a compiled program that contains the marks of a protocol. A script, or a program such as `make`, is never run to complete its arguments.
 
-The first tries happen in an empty temporary directory. Once a protocol has answered, it is remembered for 24 hours.
+The first tries happen in an empty temporary directory. Once a protocol has answered, it is remembered for 24 hours, for that very file: another program of the same name is looked at afresh.
 
 ### Version managers
 

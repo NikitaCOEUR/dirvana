@@ -11,6 +11,7 @@ Start with `dirvana status`. It shows the hook, the files that apply, whether th
 ## Nothing loads
 
 - **The hook is not there.** `dirvana status` says so. Run `dirvana setup`, then open a new terminal.
+- **bash on macOS** starts as a login shell, which reads `~/.bash_profile` and not `~/.bashrc`, where the hook is. Add `source ~/.bashrc` to it.
 - **The project is not allowed.** Run `dirvana allow` in the directory that holds the file.
 - **You have not moved.** The hook works when the directory changes. After an edit, `cd .. && cd -`, or `eval "$(dirvana export)"`.
 - **The file has an error.** Run `dirvana validate`.
