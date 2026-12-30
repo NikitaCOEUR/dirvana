@@ -292,3 +292,22 @@ func TestList_Empty(t *testing.T) {
 	})
 	assert.Contains(t, out, "No authorized projects")
 }
+
+func TestAllow_WarnsWhenOthersCanWrite(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: b}\n")
+	path := filepath.Join(env.Dir, ".dirvana.yml")
+	params := AllowParams{AuthPath: env.AuthPath, PathToAllow: env.Dir}
+	require.NoError(t, os.Chmod(path, 0o664))
+	require.NoError(t, os.Chmod(env.Dir, 0o775))
+
+	assert.NotContains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "can change")
+
+	// Told again on a directory authorized already
+	require.NoError(t, os.Chmod(path, 0o666))
+	assert.Contains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "can change "+path)
+
+	require.NoError(t, os.Chmod(path, 0o644))
+	require.NoError(t, os.Chmod(env.Dir, 0o777))
+	assert.Contains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "chmod o-w "+env.Dir)
+}

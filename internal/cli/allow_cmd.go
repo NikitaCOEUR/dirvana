@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
 	"github.com/NikitaCOEUR/dirvana/internal/cache"
@@ -44,6 +45,7 @@ func Allow(params AllowParams) error {
 		// or since-changed set gets approved, and what the decline message
 		// tells the user to do
 		fmt.Printf("Already authorized: %s\n", params.PathToAllow)
+		warnOthersCanWrite(params.PathToAllow)
 		return handleShellApproval(params.PathToAllow, authMgr, params.AutoApproveShell, log)
 	}
 
@@ -64,6 +66,7 @@ func Allow(params AllowParams) error {
 	}
 
 	fmt.Printf("Authorized: %s\n", params.PathToAllow)
+	warnOthersCanWrite(params.PathToAllow)
 
 	// Handle the env sh: commands consent in the same interaction instead
 	// of surprising the user with a prompt in the middle of the next cd
@@ -79,6 +82,28 @@ func Allow(params AllowParams) error {
 	}
 
 	return nil
+}
+
+// warnOthersCanWrite tells when another user of the machine could change the
+// config of dir: what is authorized is the directory, whatever it then holds
+func warnOthersCanWrite(dir string) {
+	path := config.FindConfigInDir(dir)
+	if path == "" {
+		return
+	}
+	for _, p := range []string{path, dir} {
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		// Not for the group: with a umask of 002, it is the user alone
+		if info.Mode().Perm()&0o002 != 0 {
+			fmt.Printf("⚠️  Any user of this machine can change %s, and so what runs in your shell\n   Run: chmod o-w %s\n", tui.Escape(p), tui.Escape(p))
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && stat.Uid != 0 && int(stat.Uid) != os.Getuid() {
+			fmt.Printf("⚠️  Another user (id %d) owns %s, and can change what runs in your shell\n", stat.Uid, tui.Escape(p))
+		}
+	}
 }
 
 // handleShellApproval settles the consent for the env sh: commands that
