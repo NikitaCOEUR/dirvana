@@ -119,7 +119,7 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 		// Right after the opening line, and nowhere else: the block's first
 		// "end" may close a nested if or function, and an else branch may sit
 		// before its own
-		if !insertedHook && (strings.HasPrefix(trimmed, "if status is-interactive") || strings.HasPrefix(trimmed, "if status --is-interactive")) {
+		if !insertedHook && opensInteractiveBlock(trimmed) {
 			result.WriteString("    " + DirvanaComment + "\n")
 			result.WriteString(sourceLine + "\n")
 			insertedHook = true
@@ -146,6 +146,15 @@ func (s *FishHookStrategy) insertIntoInteractiveBlock(content, sourceLine string
 	}
 
 	return result.String(), nil
+}
+
+// opensInteractiveBlock reports whether a line opens a block run by every
+// interactive shell: one with another condition would not always run the
+// hook, and one closed on the same line has no inside.
+func opensInteractiveBlock(line string) bool {
+	code := strings.TrimSpace(shellComment.ReplaceAllString(line, ""))
+	code = strings.Join(strings.Fields(strings.TrimSuffix(code, ";")), " ")
+	return code == "if status is-interactive" || code == "if status --is-interactive"
 }
 
 // Uninstall removes the hook

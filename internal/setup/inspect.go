@@ -47,6 +47,10 @@ func InspectHook(shellName string) (HookState, error) {
 		if !strategy.IsInstalled() {
 			continue
 		}
+		// Left in a directory the RC file no longer loads, it never runs
+		if dropIn, ok := strategy.(*DropInStrategy); ok && !dropIn.IsSupported() {
+			continue
+		}
 
 		state := HookState{
 			Installed: true,

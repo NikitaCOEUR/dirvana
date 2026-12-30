@@ -41,23 +41,23 @@ func TestGenerator_Generate(t *testing.T) {
 	assert.Contains(t, code, "alias gs='dirvana exec gs'")
 	assert.Contains(t, code, "Using wrapper architecture")
 
-	// Functions are now generated as real shell functions with their body inline
-	assert.Contains(t, code, "function greet {")
-	assert.Contains(t, code, "function bye {")
+	// Functions call dirvana too, their body stays out of the shell
+	assert.Contains(t, code, "dirvana exec greet \"$@\"")
+	assert.NotContains(t, code, "Goodbye")
 
 	// Static env vars are still exported directly
 	assert.Contains(t, code, "export PROJECT_NAME='myproject'")
 	assert.Contains(t, code, "export DEBUG='true'")
 
 	// Shell env vars use command substitution to execute commands
-	assert.Contains(t, code, "export GIT_BRANCH=\"$(git rev-parse --abbrev-ref HEAD)\"")
+	assert.Contains(t, code, "__dirvana_sh() {\ngit rev-parse --abbrev-ref HEAD\n}")
 }
 
 func TestGenerator_WithShell(t *testing.T) {
 	g := NewGenerator()
 
 	aliases := map[string]config.AliasConfig{
-		"test": {Command: "echo test"},
+		"tst": {Command: "echo test"},
 	}
 	cm := testCompletionMap(aliases)
 
@@ -65,19 +65,19 @@ func TestGenerator_WithShell(t *testing.T) {
 	g.WithShell("bash")
 	code := g.Generate(aliases, nil, nil, nil, cm)
 	// Bash uses simple aliases
-	assert.Contains(t, code, "alias test='dirvana exec test'")
+	assert.Contains(t, code, "alias tst='dirvana exec tst'")
 
 	// Test setting shell to zsh
 	g.WithShell("zsh")
 	code = g.Generate(aliases, nil, nil, nil, cm)
 	// Zsh uses functions
-	assert.Contains(t, code, "function test {\ndirvana exec test")
+	assert.Contains(t, code, "function tst {\ndirvana exec tst")
 
 	// Test setting shell to fish
 	g.WithShell("fish")
 	code = g.Generate(aliases, nil, nil, nil, cm)
 	// Fish uses functions
-	assert.Contains(t, code, "function test; dirvana exec test $argv; end")
+	assert.Contains(t, code, "function tst; dirvana exec tst $argv; end")
 }
 
 func TestGenerator_GenerateEmpty(t *testing.T) {
@@ -110,9 +110,7 @@ func TestGenerator_GenerateFunctionsOnly(t *testing.T) {
 	}
 
 	code := g.Generate(nil, functions, nil, nil, nil)
-	// Functions are now generated as real shell functions with their body inline
-	assert.Contains(t, code, "function greet {")
-	assert.Contains(t, code, "echo \"Hello\"")
+	assert.Contains(t, code, "function greet {\ndirvana exec greet \"$@\"\n}")
 }
 
 func TestGenerator_GenerateEnvOnly(t *testing.T) {
@@ -136,8 +134,8 @@ func TestGenerator_GenerateShellEnvOnly(t *testing.T) {
 
 	code := g.Generate(nil, nil, nil, shellEnv, nil)
 	// Shell env vars use command substitution to execute commands
-	assert.Contains(t, code, "export CURRENT_DIR=\"$(pwd)\"")
-	assert.Contains(t, code, "export GIT_BRANCH=\"$(git branch --show-current)\"")
+	assert.Contains(t, code, "__dirvana_sh() {\npwd\n}")
+	assert.Contains(t, code, "__dirvana_sh() {\ngit branch --show-current\n}")
 }
 
 func TestGenerator_EscapeQuotes(t *testing.T) {
@@ -156,19 +154,6 @@ func TestGenerator_EscapeQuotes(t *testing.T) {
 	assert.Contains(t, code, "alias test='dirvana exec test'")
 	// Env vars should escape quotes
 	assert.Contains(t, code, "export VAR='value with '\\''quotes'\\'''")
-}
-
-func TestGenerator_MultilineFunction(t *testing.T) {
-	g := NewGenerator()
-
-	functions := map[string]string{
-		"complex": "if [ -z \"$1\" ]; then\n  echo \"No args\"\nelse\n  echo \"Args: $@\"\nfi",
-	}
-
-	code := g.Generate(nil, functions, nil, nil, nil)
-	// Functions are now generated as real shell functions with their body inline
-	assert.Contains(t, code, "function complex {")
-	assert.Contains(t, code, "if [ -z \"$1\" ]")
 }
 
 func TestGenerator_SortedOutput(t *testing.T) {

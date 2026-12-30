@@ -1,0 +1,70 @@
+{{ define "menu-container" }}<!-- -->{{ end }}
+{{ define "toc-container" }}<!-- -->{{ end }}
+{{ define "breadcrumbs" }}<!-- -->{{ end }}
+{{ define "footer" }}<!-- -->{{ end }}
+{{ define "header" }}
+<nav class="top" aria-label="Main">
+  <a class="top-brand" href="{{ .RelPermalink }}"><img src="{{ "favicon.svg" | relURL }}" alt="" width="28" height="28">dirvana</a>
+  <ul>
+    <li><a href="{{ relref . "/docs/try" }}">Try it</a></li>
+    <li><a href="{{ relref . "/docs/quick-start" }}">Quick start</a></li>
+    <li><a href="{{ relref . "/docs/recipes" }}">Recipes</a></li>
+    <li><a href="{{ relref . "/docs/configuration" }}">Reference</a></li>
+    <li><a href="https://github.com/NikitaCOEUR/dirvana">GitHub</a></li>
+  </ul>
+</nav>
+{{ end }}
+
+{{ define "main" }}
+<article class="home">
+  <section class="hero">
+    <div class="hero-words">
+      <h1>Reach directory nirvana</h1>
+      <p>Step into a project and its aliases, functions, variables and completions are there. Step out, and your shell is as it was.</p>
+      <div class="install">
+        <code id="install-cmd">go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest</code>
+        <button type="button" data-copy="install-cmd">Copy</button>
+      </div>
+      <p class="hero-links"><a class="go" href="{{ relref . "/docs/quick-start" }}">Start in five minutes</a> <a href="{{ relref . "/docs/installation" }}">Other ways to install</a></p>
+      <p class="fine">For bash, zsh and fish, on Linux and macOS. MIT licensed, still in beta.</p>
+    </div>
+    <img class="gopher" src="{{ "gopher.webp" | relURL }}" width="560" height="674" alt="The dirvana gopher, eyes closed and haloed, sits in lotus position on a folder whose front is a glowing doorway">
+  </section>
+
+  <section>
+    <h2>Go on, walk through a door</h2>
+    <p class="walk-intro">This terminal is a toy, but it answers as dirvana does. Type in it, or click your way through.</p>
+    {{ partial "walk.html" . }}
+  </section>
+
+  <section class="file">
+    <div>
+      <h2>One file says it all</h2>
+      <p>Put a <code>.dirvana.yml</code> at the root of the project and commit it. Everyone who works there gets the same short commands, in the shell they already use.</p>
+      <p>Directories inside inherit it. A file deeper down adds its own, and wins where both speak.</p>
+      <p><a href="{{ relref . "/docs/configuration" }}">Everything a config can hold</a></p>
+    </div>
+    <div class="file-code">
+      <p class="file-name">~/shop/.dirvana.yml</p>
+      {{ transform.Highlight (resources.Get "home/shop.yml").Content "yaml" }}
+    </div>
+  </section>
+
+  <section class="vows">
+    <h2>Four promises</h2>
+    <dl>
+      <div><dt>Nothing remains</dt><dd>On the way out, each variable gets back the value it had. From <code>PATH</code>, only the entries dirvana added are taken: a virtualenv you activated meanwhile stays.</dd></div>
+      <div><dt>Tab still works</dt><dd><code>k get po&lt;TAB&gt;</code> completes as <code>kubectl</code> does. The tool itself is asked, with nothing to set up for most of them.</dd></div>
+      <div><dt>Arriving runs nothing</dt><dd>A <code>cd</code> works out values and stops there. Your commands run when you type them, not before. The one exception, <a href="{{ relref . "/docs/configuration" }}#sh-on-its-way-out"><code>sh</code></a>, asks for its own approval and is on its way out.</dd></div>
+      <div><dt>You are asked first</dt><dd>A cloned project loads nothing until you say <code>dirvana allow</code>, which shows what it defines. When a pull changes it, you are told what moved.</dd></div>
+    </dl>
+    <p><a href="{{ relref . "/docs/how-it-works" }}">How it works</a>, and <a href="{{ relref . "/docs/security" }}">what allow does and does not protect you from</a>.</p>
+  </section>
+
+  <section class="path">
+    <h2>The path is short</h2>
+    {{ transform.Highlight (resources.Get "home/start.sh").Content "console" }}
+    <p class="hero-links"><a class="go" href="{{ relref . "/docs/quick-start" }}">Take the first step</a> <a href="{{ relref . "/docs/recipes" }}">Recipes for Python, Node, Go, Kubernetes and more</a></p>
+  </section>
+</article>
+{{ end }}

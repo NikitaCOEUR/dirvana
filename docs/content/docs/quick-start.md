@@ -1,176 +1,81 @@
 ---
-title: "Quick Start"
+title: "Quick start"
+description: "From nothing to a project that brings its own commands, in five minutes."
 weight: 20
 ---
 
-# Quick Start Guide
+# Quick start
 
-Get started with Dirvana in 5 minutes!
+Five minutes from nothing to a project that brings its own commands. Dirvana must be [installed and hooked to your shell](../installation).
 
----
+{{% steps %}}
+1. ### Open a file in your project
 
-## Step 1: Create a Project Configuration
+   ```bash
+   cd ~/shop
+   dirvana init
+   dirvana edit
+   ```
 
-Navigate to your project directory:
+   `init` writes a commented `.dirvana.yml`, and `edit` opens it in your `$EDITOR`.
 
-```bash
-cd ~/projects/myproject
-```
+2. ### Say what the project needs
 
-Initialize Dirvana (creates `.dirvana.yml`):
+   Replace its content with this:
 
-```bash
-dirvana init
-```
+   ```yaml {filename=".dirvana.yml"}
+   aliases:
+     up: docker compose up -d
+     g: git
 
----
+   functions:
+     hello: echo "Hello, $1, from $COMPOSE_PROJECT_NAME"
 
-## Step 2: Edit Configuration
+   env:
+     COMPOSE_PROJECT_NAME: shop
+     PATH:
+       prepend: [bin]
+   ```
 
-Open the configuration file:
+3. ### Let it in
 
-```bash
-dirvana edit
-```
+   Nothing loads before you agree to it:
 
-Or edit `.dirvana.yml` manually:
+   ```console
+   $ dirvana allow
+   Authorized: /home/you/shop
+     aliases    g, up
+     functions  hello
+     variables  COMPOSE_PROJECT_NAME, PATH
+     ⚠️  PATH gets in front: /home/you/shop/bin
+   ```
 
-```yaml
-# Simple aliases
-aliases:
-  ll: ls -lah
-  gs: git status
-  build: go build -o bin/app ./cmd
+4. ### Walk in
 
-  # Alias with auto-completion
-  k:
-    command: kubectl
-    completion: kubectl  # Now 'k <TAB>' works!
+   ```console
+   $ cd .. && cd shop
+   $ hello Ada
+   Hello, Ada, from shop
+   $ g che<TAB>
+   checkout  cherry  cherry-pick
+   ```
 
-# Functions
-functions:
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+   `g` completes as `git` does, and scripts in `bin/` answer by their name.
 
-# Environment variables
-env:
-  PROJECT_NAME: myproject
-  LOG_LEVEL: debug
+5. ### Walk out
 
-  # Dynamic values
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-```
+   ```console
+   $ cd ..
+   $ hello Ada
+   bash: hello: command not found
+   ```
 
----
+   `PATH` and `COMPOSE_PROJECT_NAME` are as they were too.
+{{% /steps %}}
 
-## Step 3: Authorize the Project
+## What to do next
 
-For security, you must authorize each project:
-
-```bash
-dirvana allow
-```
-
----
-
-## Step 4: Load the Configuration
-
-Reload by changing directories:
-```bash
-cd .. && cd -
-```
-
-Or manually:
-```bash
-eval "$(dirvana export)"
-```
-
----
-
-## Step 5: Test Your Configuration
-
-```bash
-# Test alias
-ll
-
-# Test function
-mkcd test_dir
-
-# Test auto-completion
-k get <TAB>
-# Shows: pods, services, deployments, ...
-
-# Check environment variable
-echo $PROJECT_NAME
-# Output: myproject
-```
-
----
-
-## Common Use Cases
-
-{{< tabs "examples" >}}
-
-{{< tab "Kubernetes" >}}
-```yaml
-aliases:
-  k:
-    command: kubectl
-    completion: kubectl
-  kns: kubens
-  kctx: kubectx
-
-env:
-  KUBECONFIG:
-    sh: echo "$HOME/.kube/$(basename $(pwd))-config"
-```
-{{< /tab >}}
-
-{{< tab "Docker" >}}
-```yaml
-aliases:
-  dc: docker compose
-  up: docker compose up -d
-  down: docker compose down
-  logs: docker compose logs -f
-
-env:
-  COMPOSE_PROJECT_NAME: myproject
-```
-{{< /tab >}}
-
-{{< tab "Terraform" >}}
-```yaml
-aliases:
-  tf:
-    command: terraform
-    completion: terraform
-  plan: terraform plan
-  apply: terraform apply
-
-env:
-  TF_LOG: debug
-  TF_VAR_environment: dev
-```
-{{< /tab >}}
-
-{{< tab "Node.js" >}}
-```yaml
-aliases:
-  dev: npm run dev
-  build: npm run build
-  test: npm test
-
-env:
-  NODE_ENV: development
-```
-{{< /tab >}}
-{{< /tabs >}}
-
----
-
-## Next Steps
-
-{{< button relref="/docs/configuration" >}}Configuration Guide{{< /button >}}
-{{< button relref="/docs/advanced" >}}Advanced Features{{< /button >}}
+- Commit `.dirvana.yml`: your colleagues get the same commands, whatever their shell. Each of them runs `dirvana allow` once.
+- Put what you want in every project in the global config: `dirvana edit --global`.
+- Find your stack in the [recipes](../recipes).
+- Run `dirvana validate` when a config does not do what you expect. It names what is wrong in it.

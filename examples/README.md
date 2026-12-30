@@ -1,8 +1,8 @@
 # Dirvana Examples
 
-This directory contains real-world configuration examples for different development environments and use cases.
+Configs to copy from. The [recipes](https://nikitacoeur.github.io/dirvana/docs/recipes/) are shorter and explained.
 
-## 📁 Available Examples
+## Available Examples
 
 ### General Purpose
 - **[.dirvana.yml](./.dirvana.yml)** - Basic example showing all core features
@@ -61,7 +61,7 @@ Kubernetes development including:
 - Context switching
 - Helm integration
 
-## 🚀 Usage
+## Usage
 
 ### Copy an Example
 
@@ -98,7 +98,7 @@ You can combine multiple examples using Dirvana's hierarchy feature:
 
 The configurations will merge automatically, with the child overriding parent values.
 
-## 📝 Format Reference
+## Format Reference
 
 Dirvana supports three configuration formats:
 
@@ -113,8 +113,7 @@ functions:
 
 env:
   LOG_LEVEL: debug
-  GIT_BRANCH:
-    sh: git branch --show-current
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 ```
 
 ### JSON
@@ -144,7 +143,7 @@ deploy = "echo 'Deploying...'"
 LOG_LEVEL = "debug"
 ```
 
-## 🎯 Advanced Features Showcase
+## Advanced Features Showcase
 
 ### [Templating](./templating/)
 Template variables and Sprig functions for dynamic configurations:
@@ -173,20 +172,16 @@ aliases:
     completion: false
 ```
 
-### Dynamic Environment Variables
+### Environment Variables
 
 ```yaml
 env:
   # Static value
   PROJECT_NAME: myproject
 
-  # Execute shell command
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-
-  # Compose commands
-  VERSION:
-    sh: cat VERSION || echo "0.1.0"
+  # Computed, without running any command
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
+  PROJECT_ID: "{{ .DIRVANA_DIR | sha256sum | trunc 8 }}"
 ```
 
 ### Configuration Flags
@@ -199,7 +194,7 @@ local_only: true
 ignore_global: true
 ```
 
-## 💡 Tips
+## Tips
 
 1. **Start Simple**: Begin with a few aliases and expand as needed
 2. **Use Comments**: Document complex functions and non-obvious shortcuts
@@ -207,13 +202,13 @@ ignore_global: true
 4. **Version Control**: Commit your `.dirvana.yml` to share with your team
 5. **IDE Support**: Add `# yaml-language-server: $schema=...` for autocomplete
 
-## 📚 More Resources
+## More Resources
 
 - [Main Documentation](../README.md)
 - [Configuration Schema](../schema/dirvana.schema.json)
 - [Installation Guide](https://nikitacoeur.github.io/dirvana/docs/installation/)
 
-## 🤝 Contributing Examples
+## Contributing Examples
 
 Have a great example? Share it!
 

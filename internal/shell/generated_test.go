@@ -2,7 +2,10 @@ package shell
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
@@ -26,7 +29,7 @@ func TestGenerated_ReplacesUserAliases(t *testing.T) {
 			code := NewGenerator().WithShell(sh).Generate(aliases, functions, nil, nil, testCompletionMap(aliases))
 			stdout, stderr := runGenerated(t, sh, userAliases[sh], code, "gst x\nll")
 			assert.Empty(t, stderr)
-			assert.Equal(t, "dirvana exec gst x\ndirvana-ll\n", stdout)
+			assert.Equal(t, "dirvana exec gst x\ndirvana exec ll\n", stdout)
 		})
 	}
 }
@@ -111,7 +114,7 @@ func TestGenerated_UnknownShellLoadsInBash(t *testing.T) {
 	assert.Empty(t, stderr)
 	// nosort only exists from bash 4.4; the bash 3.2 of macOS registers
 	// the completion without it
-	assert.Regexp(t, `^dirvana exec k get\nf\ncomplete (-o nosort )?-F __dirvana_complete k\n$`, stdout)
+	assert.Regexp(t, `^dirvana exec k get\ndirvana exec f\ncomplete (-o nosort )?-F __dirvana_complete k\n$`, stdout)
 }
 
 // The generated code calls back the dirvana that produced it, the one the
@@ -136,26 +139,6 @@ func TestGenerated_CallsBackItsOwnBinary(t *testing.T) {
 			assert.Equal(t, "own exec k get\n"+bin+"\n", stdout)
 		})
 	}
-}
-
-// A function body runs as written: indenting it hid the end of its
-// here-documents, a syntax error that lost the whole generated code.
-func TestGenerated_FunctionBodyVerbatim(t *testing.T) {
-	functions := map[string]string{"doc": "cat <<EOF\nline\nEOF\n"}
-	for _, sh := range []string{Bash, Zsh} {
-		t.Run(sh, func(t *testing.T) {
-			code := NewGenerator().WithShell(sh).Generate(nil, functions, nil, nil, nil)
-			stdout, stderr := runGenerated(t, sh, "", code, "doc")
-			assert.Empty(t, stderr)
-			assert.Equal(t, "line\n", stdout)
-		})
-	}
-	t.Run(Fish, func(t *testing.T) {
-		code := NewGenerator().WithShell(Fish).Generate(nil, map[string]string{"doc": "echo 'a\nb'"}, nil, nil, nil)
-		stdout, stderr := runGenerated(t, Fish, "", code, "doc")
-		assert.Empty(t, stderr)
-		assert.Equal(t, "a\nb\n", stdout)
-	})
 }
 
 // A comment ending a sh: command must not swallow the end of the substitution
@@ -189,4 +172,26 @@ func TestHook_BashKeepsExitStatus(t *testing.T) {
 	require.NoError(t, err)
 	stdout, _ := runGenerated(t, Bash, "", code, "(exit 3)\n__dirvana_hook\necho $?")
 	assert.Equal(t, "3\n", stdout)
+}
+
+// fish keeps some names for itself, with an error on every load
+func TestGenerated_LeavesOutWhatFishRefuses(t *testing.T) {
+	aliases := map[string]config.AliasConfig{"test": {Command: "x"}, "k": {Command: "x"}}
+	code := NewGenerator().WithShell(Fish).Generate(aliases, map[string]string{"read": "x", "f": "x"}, nil, nil, testCompletionMap(aliases))
+	stdout, stderr := runGenerated(t, Fish, "", code, "k; f; test a = a; and echo test is a test")
+	assert.Empty(t, stderr)
+	assert.Equal(t, "dirvana exec k\ndirvana exec f\ntest is a test\n", stdout)
+	assert.Contains(t, NewGenerator().WithShell(Bash).Generate(aliases, nil, nil, nil, nil), "alias test=")
+}
+
+// The list is what this fish refuses, no more and no less
+func TestFishReserved(t *testing.T) {
+	bin, err := exec.LookPath(Fish)
+	if err != nil {
+		t.Skip("fish is not installed")
+	}
+	for _, name := range append(slices.Clone(fishReserved), builtins...) {
+		out, _ := exec.Command(bin, "--no-config", "-c", "function "+name+"; end").CombinedOutput()
+		assert.Equal(t, strings.Contains(string(out), "reserved"), Refuses(Fish, name), name)
+	}
 }

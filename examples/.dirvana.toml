@@ -19,8 +19,8 @@ dev = "npm run dev"
 
 # Shell functions - reusable command sequences
 [functions]
-mkcd = """
-mkdir -p "$1" && cd "$1"
+backup = """
+tar -czf "$1.tar.gz" "$1"
 """
 
 gcm = """
@@ -40,13 +40,5 @@ LOG_LEVEL = "debug"
 API_URL = "http://localhost:3000"
 API_KEY = "dev-key-12345"
 
-# Dynamic values from shell commands (like Taskfile)
-# Use 'sh' field to execute shell command at load time
-[env.GIT_BRANCH]
-sh = "git rev-parse --abbrev-ref HEAD"
-
-[env.GIT_COMMIT]
-sh = "git rev-parse --short HEAD"
-
-[env.PROJECT_ROOT]
-sh = "pwd"
+# Computed values, without running any command
+PROJECT_ROOT = "{{ .DIRVANA_DIR }}"

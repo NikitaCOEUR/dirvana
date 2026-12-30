@@ -184,7 +184,7 @@ The tests run in Docker, making them suitable for CI/CD:
 The Dockerfile uses a configurable Go version via ARG:
 
 ```dockerfile
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ```
 
 `task` passes the version of `go.mod`; the default only serves a plain `docker build`.

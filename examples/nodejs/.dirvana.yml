@@ -94,17 +94,7 @@ env:
   # Redis
   REDIS_URL: redis://localhost:6379
 
-  # Dynamic values
-  NODE_VERSION:
-    sh: node --version
-
-  NPM_VERSION:
-    sh: npm --version
-
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-
-  PROJECT_ROOT:
-    sh: pwd
+  # Computed values, without running any command
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 
 local_only: false

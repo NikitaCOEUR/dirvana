@@ -117,6 +117,14 @@
               "description": "Alternative: static value (use the value directly instead)"
             }
           ]
+        },
+        "prepend": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "minItems": 1,
+          "description": "Entries to put in front of the variable such as PATH; relative ones start from the directory of this file"
         }
       },
       "type": "object"
@@ -149,6 +157,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Shell aliases - shortcuts for common commands"
         },
@@ -159,6 +172,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Shell functions - reusable command sequences"
         },
@@ -169,6 +187,11 @@
             }
           },
           "additionalProperties": false,
+          "propertyNames": {
+            "not": {
+              "pattern": "^(DIRVANA_|__dirvana)"
+            }
+          },
           "type": "object",
           "description": "Environment variables (static or dynamic via shell commands)"
         },

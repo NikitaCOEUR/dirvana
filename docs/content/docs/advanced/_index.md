@@ -1,25 +1,13 @@
 ---
-title: "Advanced Features"
-weight: 40
-bookCollapseSection: true
+title: "Go deeper"
+description: "Conditional aliases, templates and completion."
+weight: 32
+bookCollapseSection: false
+bookFlatSection: true
 ---
 
-# Advanced Features
+# Go deeper
 
-Explore Dirvana's advanced capabilities:
-
-- [Conditional Aliases](conditional-aliases) - Execute commands based on runtime conditions
-- [Template Variables](templates) - Go templates with Sprig functions for dynamic paths
-- [Auto-Completion](completion) - Custom completion registry
-
----
-
-## Examples
-
-Check out real-world examples in the [GitHub repository](https://github.com/NikitaCOEUR/dirvana/tree/main/examples):
-
-- **Conditional aliases** - Runtime condition checks
-- **Templating** - Dynamic path references
-- **Hierarchical configs** - Multi-level configuration merging
-- **Kubernetes** - Project-specific kubeconfigs
-- **Terraform** - Environment-specific configurations
+- [Conditional aliases](conditional-aliases): a guard or a fallback in front of a command
+- [Templates](templates): values worked out from where you are
+- [Completion](completion): how <kbd>Tab</kbd> keeps working, and what to do when it does not

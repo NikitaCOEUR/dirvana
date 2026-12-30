@@ -61,6 +61,8 @@ type EnvValue struct {
 type EnvConfig struct {
 	Sh    string `json:"sh,omitempty" jsonschema:"minLength=1,description=Shell command to execute (output becomes env var value)"`
 	Value string `json:"value,omitempty"`
+	// Entries of a list such as PATH
+	Prepend []string `json:"prepend,omitempty" jsonschema:"minItems=1,description=Entries to put in front of the variable such as PATH; relative ones start from the directory of this file"`
 }
 
 // envScalarSchemas describes a static env value: a string, or an unquoted
@@ -166,12 +168,15 @@ func main() {
 
 	// Customize SchemaConfig to use patternProperties for aliases, functions, and env
 	if schemaConfig, ok := schema.Definitions["SchemaConfig"]; ok {
+		notReserved := &jsonschema.Schema{Not: &jsonschema.Schema{Pattern: config.ReservedPattern}}
+
 		// Convert aliases from additionalProperties to patternProperties
 		if aliases, ok := schemaConfig.Properties.Get("aliases"); ok {
 			aliases.PatternProperties = map[string]*jsonschema.Schema{
 				config.NamePattern: aliases.AdditionalProperties,
 			}
 			aliases.AdditionalProperties = jsonschema.FalseSchema
+			aliases.PropertyNames = notReserved
 		}
 
 		// Convert functions from additionalProperties to patternProperties
@@ -180,6 +185,7 @@ func main() {
 				config.NamePattern: functions.AdditionalProperties,
 			}
 			functions.AdditionalProperties = jsonschema.FalseSchema
+			functions.PropertyNames = notReserved
 		}
 
 		// Convert env from additionalProperties to patternProperties
@@ -188,6 +194,7 @@ func main() {
 				config.EnvNamePattern: env.AdditionalProperties,
 			}
 			env.AdditionalProperties = jsonschema.FalseSchema
+			env.PropertyNames = notReserved
 		}
 	}
 

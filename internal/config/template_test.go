@@ -1,9 +1,12 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,7 +15,7 @@ import (
 func TestExpandTemplate_DirvanaDir(t *testing.T) {
 	vars := templateVars("/tmp/test/project")
 
-	result := expandTemplate("{{.DIRVANA_DIR}}", vars)
+	result := expand(t, "{{.DIRVANA_DIR}}", vars)
 	assert.Equal(t, "/tmp/test/project", result)
 }
 
@@ -22,14 +25,14 @@ func TestExpandTemplate_UserWorkingDir(t *testing.T) {
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 
-	result := expandTemplate("{{.USER_WORKING_DIR}}", vars)
+	result := expand(t, "{{.USER_WORKING_DIR}}", vars)
 	assert.Equal(t, cwd, result)
 }
 
 func TestExpandTemplate_CombinedVariables(t *testing.T) {
 	vars := templateVars("/tmp/test/project")
 
-	result := expandTemplate("Project: {{.DIRVANA_DIR}}, CWD: {{.USER_WORKING_DIR}}", vars)
+	result := expand(t, "Project: {{.DIRVANA_DIR}}, CWD: {{.USER_WORKING_DIR}}", vars)
 	assert.Contains(t, result, "Project: /tmp/test/project")
 	assert.Contains(t, result, "CWD: ")
 }
@@ -66,7 +69,7 @@ func TestExpandTemplate_WithSprigFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, vars)
+			result := expand(t, tt.template, vars)
 			if tt.expected != "" {
 				assert.Equal(t, tt.expected, result)
 			} else {
@@ -81,7 +84,7 @@ func TestExpandTemplate_InvalidTemplate(t *testing.T) {
 	vars := templateVars("/tmp/test/project")
 
 	// Invalid template syntax should return original string
-	result := expandTemplate("{{.INVALID", vars)
+	result := expand(t, "{{.INVALID", vars)
 	assert.Equal(t, "{{.INVALID", result)
 }
 
@@ -89,7 +92,7 @@ func TestExpandTemplate_NoTemplate(t *testing.T) {
 	vars := templateVars("/tmp/test/project")
 
 	// Plain text should pass through unchanged
-	result := expandTemplate("plain text without templates", vars)
+	result := expand(t, "plain text without templates", vars)
 	assert.Equal(t, "plain text without templates", result)
 }
 
@@ -198,7 +201,7 @@ func TestExpandTemplate_WithPathFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, vars)
+			result := expand(t, tt.template, vars)
 			tt.check(t, result)
 		})
 	}
@@ -208,7 +211,7 @@ func TestExpandTemplate_MultipleNesting(t *testing.T) {
 	vars := templateVars("/home/user/projects/myapp")
 
 	// Test nested directory structure
-	result := expandTemplate("{{.DIRVANA_DIR | dir | dir | base}}", vars)
+	result := expand(t, "{{.DIRVANA_DIR | dir | dir | base}}", vars)
 	assert.Equal(t, "user", result)
 }
 
@@ -216,7 +219,7 @@ func TestExpandTemplate_ConditionalLogic(t *testing.T) {
 	vars := templateVars("/tmp/test/project")
 
 	// Test with Sprig's conditional functions
-	result := expandTemplate(`{{if .DIRVANA_DIR}}has dir{{else}}no dir{{end}}`, vars)
+	result := expand(t, `{{if .DIRVANA_DIR}}has dir{{else}}no dir{{end}}`, vars)
 	assert.Equal(t, "has dir", result)
 }
 
@@ -242,7 +245,7 @@ func TestExpandTemplate_WithStringFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := expandTemplate(tt.template, vars)
+			result := expand(t, tt.template, vars)
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -259,8 +262,66 @@ func TestExpandTemplate_ForeignTemplatesPassThrough(t *testing.T) {
 		`kubectl get pods -o go-template="{{range .items}}{{.metadata.name}}{{end}}"`,
 		`echo {{if .MISSING}}yes{{end}}`,
 	} {
-		assert.Equal(t, s, expandTemplate(s, vars))
+		assert.Equal(t, s, expand(t, s, vars))
 	}
 
-	assert.Equal(t, "cd /tmp/test/project", expandTemplate("cd {{.DIRVANA_DIR}}", vars))
+	assert.Equal(t, "cd /tmp/test/project", expand(t, "cd {{.DIRVANA_DIR}}", vars))
+}
+
+// expand is expandTemplate for what must not be refused
+func expand(t *testing.T, tmplStr string, vars map[string]string) string {
+	t.Helper()
+	result, err := expandTemplate(tmplStr, vars)
+	require.NoError(t, err)
+	return result
+}
+
+// A cd must not hang, eat the memory or use the network
+func TestExpandTemplate_Limits(t *testing.T) {
+	for _, tmpl := range []string{
+		`{{ getHostByName "localhost" }}`,
+		`{{ until 2000000000 }}`,
+		`{{ untilStep 0 2000000000 1 }}`,
+		`{{ seq 2000000000 }}`,
+		`{{ repeat 2000000000 "x" }}`,
+		`{{ repeat 1000000 "long" }}`,
+		`{{ repeat -1 "x" }}`,
+		`{{ indent 2000000000 "x" }}`,
+		`{{ randAlpha 2000000000 }}`,
+		`{{ range until 9999 }}{{ repeat 1000 "x" }}{{ end }}`,
+	} {
+		_, err := expandTemplate(tmpl, nil)
+		assert.ErrorIs(t, err, errTemplateLimit, tmpl)
+	}
+
+	for tmpl, want := range map[string]string{
+		`{{ range until 3 }}{{ . }}{{ end }}`: "012",
+		`{{ untilStep 0 6 2 }}`:               "[0 2 4]",
+		`{{ seq 1 3 }}`:                       "1 2 3",
+		`{{ repeat 3 "ab" }}`:                 "ababab",
+		`{{ indent 2 "a" }}`:                  "  a",
+		`{{ randAlpha 5 | len }}`:             "5",
+	} {
+		assert.Equal(t, want, expand(t, tmpl, nil), tmpl)
+	}
+}
+
+// Neither templates nor YAML aliases that multiply can hold a cd
+func TestParse_Endless(t *testing.T) {
+	bomb := "a0: &a0 [x,x,x,x,x,x,x,x,x,x]\n"
+	for i := 1; i < 10; i++ {
+		bomb += fmt.Sprintf("a%d: &a%d [%s*a%d]\n", i, i, strings.Repeat(fmt.Sprintf("*a%d, ", i-1), 9), i-1)
+	}
+	for name, content := range map[string]string{
+		"template": `env: {A: "{{ range until 9999 }}{{ range until 9999 }}{{ end }}{{ end }}"}`,
+		"aliases":  bomb,
+	} {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			cfg, _, err := parse("c.yml", []byte(content))
+			require.ErrorIs(t, err, errTooSlow)
+			assert.Nil(t, cfg)
+			assert.Less(t, time.Since(start), 3*parseTimeout)
+		})
+	}
 }

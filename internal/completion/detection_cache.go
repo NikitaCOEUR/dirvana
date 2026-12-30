@@ -3,7 +3,9 @@ package completion
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
@@ -15,6 +17,25 @@ import (
 type CacheEntry struct {
 	CompleterType string    `json:"completer_type"`
 	Timestamp     time.Time `json:"timestamp"`
+	// File is what the tool's name led to. The same name is another program
+	// in another project, maybe a script that must not be run on a TAB
+	File string `json:"file,omitempty"`
+}
+
+// toolFile identifies the file a tool runs, "" when there is none
+func toolFile(tool string) string {
+	path, err := exec.LookPath(tool)
+	if err != nil {
+		return ""
+	}
+	if path, err = filepath.Abs(path); err != nil {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %d %d", path, info.Size(), info.ModTime().UnixNano())
 }
 
 // DetectionCache persists which completer type works for each tool
@@ -60,8 +81,8 @@ func (c *DetectionCache) Get(tool string) string {
 		return ""
 	}
 
-	// Check if entry is expired
-	if time.Since(entry.Timestamp) > c.ttl {
+	// Check if entry is expired, or about another file
+	if time.Since(entry.Timestamp) > c.ttl || entry.File != toolFile(tool) {
 		return ""
 	}
 
@@ -76,7 +97,8 @@ func (c *DetectionCache) Set(tool string, completerType string) {
 	// Setting what is already known renews the entry, so that a detection
 	// in use never ages out - but only past half its TTL, which keeps it
 	// alive without writing the file on every completion
-	if existing, ok := c.cache[tool]; ok && existing.CompleterType == completerType &&
+	file := toolFile(tool)
+	if existing, ok := c.cache[tool]; ok && existing.CompleterType == completerType && existing.File == file &&
 		time.Since(existing.Timestamp) < c.ttl/2 {
 		return
 	}
@@ -84,6 +106,7 @@ func (c *DetectionCache) Set(tool string, completerType string) {
 	c.cache[tool] = CacheEntry{
 		CompleterType: completerType,
 		Timestamp:     time.Now(),
+		File:          file,
 	}
 	c.modified = true
 }

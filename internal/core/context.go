@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +96,11 @@ func (c *Context) CompletionMap() map[string]string {
 type Engine struct {
 	CachePath string
 	AuthPath  string
+	// Changed is set by Load when a config is not what the cache had
+	Changed bool
+	// LeaveChanged keeps a changed config out of the cache, for whoever tells
+	// the user of the change to find it
+	LeaveChanged bool
 }
 
 // NewEngine creates an Engine using the given state file paths
@@ -147,6 +155,7 @@ func (e *Engine) Load(dir string) (*Context, error) {
 			return NewContext(entry.MergedAliases, entry.MergedFunctions), nil
 		}
 		trace.Log(ctx, "cache", "invalid")
+		e.Changed = true
 	} else {
 		trace.Log(ctx, "cache", "miss")
 	}
@@ -166,7 +175,9 @@ func (e *Engine) Load(dir string) (*Context, error) {
 
 	// Write the refreshed snapshot back so the next exec/completion hits
 	// the fast path
-	e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
+	if !e.Changed || !e.LeaveChanged {
+		e.writeBack(cacheStore, loader, authMgr, dir, c, merged.LocalOnly)
+	}
 
 	return c, nil
 }
@@ -199,6 +210,32 @@ func StoreMerged(cacheStore *cache.Cache, dir, hierarchyHash string, c *Context,
 		MergedFunctions: c.Functions,
 		HierarchyHash:   hierarchyHash,
 	})
+}
+
+// Fingerprint identifies the configuration that applies in a directory: the
+// authorized directories above it, for templates and sibling projects with
+// the same files, the content of their configs, and the dirvana reading them.
+// Two directories with the same one are given the same definitions.
+func Fingerprint(configDirs []string, hierarchyHash, binary string) string {
+	sum := sha256.New()
+	for _, part := range append([]string{version.Version, binary, hierarchyHash}, configDirs...) {
+		// Quoted, so no two lists of parts read the same
+		sum.Write([]byte(strconv.Quote(part) + "\n"))
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:16])
+}
+
+// ShareMerged gives dir the snapshot cached for from, which the same
+// configuration applies to, so the first exec there need not build it
+func ShareMerged(cacheStore *cache.Cache, from, dir, hierarchyHash string) error {
+	if entry, found := cacheStore.Get(dir); found && entry.Version == version.Version && entry.HierarchyHash == hierarchyHash {
+		return nil
+	}
+	entry, found := cacheStore.Get(from)
+	if !found || entry.HierarchyHash != hierarchyHash || entry.MergedAliases == nil {
+		return nil
+	}
+	return StoreMerged(cacheStore, dir, hierarchyHash, NewContext(entry.MergedAliases, entry.MergedFunctions), entry.LocalOnly)
 }
 
 // writeBack refreshes the cached merged snapshot for dir

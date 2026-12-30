@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -16,9 +17,11 @@ import (
 // ExportParams contains parameters for the Export command
 type ExportParams struct {
 	LogLevel string
-	// PrevDir is the directory the shell left. Installed hooks pass it, but
-	// it is only logged: what to undo comes from the session state, which
-	// knows what was actually defined.
+	// PrevDir is the directory the shell left, which installed hooks pass.
+	// None means a shell that has nothing yet - its environment may still
+	// carry the records of the one it was started from - or a manual reload.
+	// What to undo comes from the session state, which knows what was
+	// actually defined.
 	PrevDir   string
 	CachePath string
 	AuthPath  string
@@ -35,12 +38,12 @@ func detectTargetShell() string {
 // config that is not authorized. The message goes straight to /dev/tty:
 // the hook captures stdout and discards stderr, so a regular log line
 // would never be seen.
-func checkUnauthorizedConfig(currentDir string, currentActiveChain []string, log *logger.Logger) {
+func checkUnauthorizedConfig(currentDir string, authorizedDirs []string, log *logger.Logger) {
 	if !config.HasLocalConfig(currentDir) {
 		return
 	}
 
-	if !slices.Contains(currentActiveChain, currentDir) {
+	if !slices.Contains(authorizedDirs, currentDir) {
 		// Current directory has local config but is not authorized
 		notifyUser("dirvana: config found in " + tui.Escape(currentDir) + " but not authorized. Run: dirvana allow\n")
 		log.Debug().
@@ -65,7 +68,8 @@ func stateFromConfig(prevDir string, comps *components) shell.State {
 	}
 	staticEnv, shellEnv := cfg.GetEnvVars()
 	return shell.NextState(shell.State{}, mapKeys(cfg.Aliases), mapKeys(cfg.Functions), nil).
-		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv))
+		WithUnknownOrigins(mergeTwoKeyLists(staticEnv, shellEnv)).
+		WithLists(cfg.Lists())
 }
 
 // cacheMergedConfig caches the merged configuration of the current directory
@@ -74,6 +78,109 @@ func cacheMergedConfig(currentDir string, hierarchyHash string, mergedConfig *co
 	if err := core.StoreMerged(comps.cache, currentDir, hierarchyHash, dctx, mergedConfig.LocalOnly); err != nil {
 		log.Debug().Err(err).Str("dir", currentDir).Msg("Failed to cache merged config")
 	}
+}
+
+// approveShellEnv asks for the consent the env commands need, unless they
+// have it. False means that they must not run, and only that: failing the
+// export instead would leave the hook with nothing to eval. What the session
+// had would stay defined, and since the hook does not record the move, bash
+// would ask again at every prompt.
+func approveShellEnv(approvalDir string, shellEnv map[string]string, comps *components) bool {
+	if !comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
+		return true
+	}
+	displayShellCommandsForApproval(shellEnv)
+	if approved, err := promptShellApproval(); err != nil || !approved {
+		notifyUser("⚠️  Shell commands not approved - skipped; you will be asked again on the next cd\n")
+		return false
+	}
+	if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
+		// Approved all the same, this once
+		notifyUser("⚠️  Approval not saved, you will be asked again on the next cd: " + tui.Escape(err.Error()) + "\n")
+		return true
+	}
+	notifyUser("\n✓ Shell commands approved and cached\n\n")
+	return true
+}
+
+// location is a directory and the configuration that applies there, told
+// without reading what the config files mean
+type location struct {
+	dir           string
+	configDirs    []string // authorized, from root to leaf
+	hierarchyHash string
+	loaded        shell.Loaded // what a session given it all has
+}
+
+func locate(dir string, comps *components, log *logger.Logger) location {
+	at := location{dir: dir, configDirs: core.AuthorizedConfigDirs(dir, comps.auth, comps.config)}
+	// Hashed over the same directories exec and completion check it against
+	hash, err := core.HierarchyHash(at.configDirs, comps.config)
+	if err != nil {
+		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
+		return at
+	}
+	at.hierarchyHash = hash
+	at.loaded.Fingerprint = core.Fingerprint(at.configDirs, hash, shell.BinaryPath())
+	return at
+}
+
+// moveWithin generates the code for a cd to a place the same configuration
+// applies to, which the session has already. It reports false when
+// everything must be loaded, or undone: where no config applies nothing is
+// ever skipped, and a cd to the same place asks for a reload.
+func moveWithin(prevDir string, to location, state shell.State, targetShell string, comps *components, log *logger.Logger) (string, bool) {
+	session := shell.SessionLoaded()
+	if len(to.configDirs) == 0 || !session.Has(to.loaded) || !state.Recorded() || prevDir == "" || prevDir == to.dir {
+		return "", false
+	}
+	code, ok := recompute(to.dir, session, state, targetShell, comps)
+	if !ok {
+		return "", false
+	}
+	if err := core.ShareMerged(comps.cache, prevDir, to.dir, to.hierarchyHash); err != nil {
+		log.Debug().Err(err).Msg("Failed to share the merged config")
+	}
+	return code, true
+}
+
+// recompute generates the code for a cd that changed no config file: it runs
+// the env commands again, whose result may depend on the directory. It
+// reports false when that is not enough: the templates now give something
+// else, or the commands need a consent they do not have.
+func recompute(currentDir string, session shell.Loaded, state shell.State, targetShell string, comps *components) (string, bool) {
+	if session.Digest == "" {
+		return "", true
+	}
+
+	// Loaded as for a full load, from the environment before dirvana, which
+	// a full load must then find as the session has it
+	_, undoLists := state.TakeBackLists(targetShell)
+	next, reset, undo := state.ResetSelfReferences()
+	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
+	undo()
+	undoLists()
+	if err != nil || cfg == nil || cfg.Digest() != session.Digest {
+		return "", false
+	}
+
+	_, shellEnv := cfg.GetEnvVars()
+	if len(shellEnv) == 0 {
+		return "", true
+	}
+	approvalDir := core.ShellApprovalDir(core.ActiveConfigChain(currentDir, comps.auth, comps.config))
+	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
+		return "", false
+	}
+
+	// Templates have their value already: only the commands start over
+	again := slices.Sorted(maps.Keys(shellEnv))
+	if len(reset) > 0 {
+		next, reset, _ = state.ResetSelfReferences(again...)
+	}
+	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv()).WithShPrefixes(cfg.ShPrefixes())
+	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
+		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
 
 // Export generates and outputs shell code for the current directory
@@ -118,16 +225,26 @@ func Export(params ExportParams) error {
 		prevState = stateFromConfig(params.PrevDir, comps)
 	}
 
+	place := locate(currentDir, comps, log)
+
+	// Check if current directory has a local config but is not authorized.
+	// Must run before the early returns below: the most common case (nothing
+	// authorized yet) is exactly a directory where nothing applies.
+	checkUnauthorizedConfig(currentDir, place.configDirs, log)
+
+	if code, ok := moveWithin(params.PrevDir, place, prevState, targetShell, comps, log); ok {
+		log.Debug().Dur("total_ms", timer.Elapsed()).Msg("Configuration already loaded")
+		fmt.Print(code)
+		return nil
+	}
+
 	// Before any config is loaded: templates read the environment
-	selfReset := shell.GenerateSelfReferenceReset(prevState, prevState.ResetSelfReferences(), targetShell)
+	prevState, reset, _ := prevState.ResetSelfReferences()
+	takenBack, _ := prevState.TakeBackLists(targetShell)
+	takenBack += shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")
-
-	// Check if current directory has a local config but is not in the
-	// active chain. Must run before the empty-chain early return: the most
-	// common case (nothing authorized yet) is exactly an empty chain.
-	checkUnauthorizedConfig(currentDir, activeChain, log)
 
 	var mergedConfig *config.Config
 	if len(activeChain) > 0 {
@@ -141,7 +258,7 @@ func Export(params ExportParams) error {
 	}
 	if mergedConfig == nil {
 		// Nothing applies here: undo whatever the session still has
-		fmt.Print(selfReset + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
+		fmt.Print(shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, shell.State{}, targetShell))
 		return nil
 	}
 	timer.Mark("load_configs")
@@ -149,38 +266,18 @@ func Export(params ExportParams) error {
 	// Cache the merged configuration for fast completion/exec access
 	dctx := core.NewContext(mergedConfig.Aliases, mergedConfig.Functions)
 
-	// Hashed over the same directories exec and completion check it against
-	hierarchyHash, err := core.HierarchyHash(core.AuthorizedConfigDirs(currentDir, comps.auth, comps.config), comps.config)
-	if err != nil {
-		log.Debug().Err(err).Msg("Failed to compute hierarchy hash")
-	}
-
 	// Cache the merged result for the current directory
-	cacheMergedConfig(currentDir, hierarchyHash, mergedConfig, dctx, comps, log)
+	cacheMergedConfig(currentDir, place.hierarchyHash, mergedConfig, dctx, comps, log)
 	timer.Mark("cache_merged")
+
+	tellChanges(place.configDirs, comps.auth, comps.config, log)
 
 	// Get environment variables and aliases
 	staticEnv, shellEnv := mergedConfig.GetEnvVars()
 
-	// Shell command approval logic
-	approvalDir := core.ShellApprovalDir(activeChain)
-	if comps.auth.RequiresShellApproval(approvalDir, shellEnv) {
-		// Show shell commands for approval
-		displayShellCommandsForApproval(shellEnv)
-		approved, err := promptShellApproval()
-		if err != nil || !approved {
-			// Only the commands are withheld. Failing the export instead
-			// would leave the hook with nothing to eval: what the session
-			// had would stay defined, and since the hook does not record
-			// the move, bash would ask again at every prompt
-			notifyUser("⚠️  Shell commands not approved - skipped; you will be asked again on the next cd\n")
-			shellEnv = nil
-		} else {
-			if err := comps.auth.ApproveShellCommands(approvalDir, shellEnv); err != nil {
-				return err
-			}
-			notifyUser("\n✓ Shell commands approved and cached\n\n")
-		}
+	if !approveShellEnv(core.ShellApprovalDir(activeChain), shellEnv, comps) {
+		shellEnv = nil
+		place.loaded = shell.Loaded{} // for the next cd to ask again
 	}
 
 	// Configure shell generator
@@ -188,14 +285,21 @@ func Export(params ExportParams) error {
 		comps.shell.WithShell(targetShell)
 	}
 	comps.shell.WithBinary(shell.BinaryPath())
-	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv())
+	comps.shell.WithSelfReferencing(mergedConfig.SelfReferencingEnv()).WithShPrefixes(mergedConfig.ShPrefixes())
 
 	// The cleanup comes first and records the new state before anything is
 	// defined: interrupted halfway, the session still knows everything it
 	// may have been given
-	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv))
-	shellCode := selfReset + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+	nextState := shell.NextState(prevState, mapKeys(dctx.Aliases), mapKeys(dctx.Functions), mergeTwoKeyLists(staticEnv, shellEnv)).WithLists(mergedConfig.Lists())
+	shellCode := shell.GenerateUnloaded(targetShell) + takenBack + shell.GenerateCleanupCode(prevState, nextState, targetShell) +
+		shell.GenerateLists(prevState, nextState.Lists, targetShell) +
 		comps.shell.Generate(dctx.Aliases, dctx.Functions, staticEnv, shellEnv, dctx.CompletionMap())
+	if loaded := place.loaded; loaded.Fingerprint != "" {
+		if mergedConfig.Templated || len(shellEnv) > 0 {
+			loaded.Digest = mergedConfig.Digest()
+		}
+		shellCode += shell.GenerateLoaded(loaded, targetShell)
+	}
 	timer.Mark("generate_shell")
 
 	// Log timing information in debug mode

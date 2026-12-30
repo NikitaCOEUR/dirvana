@@ -19,9 +19,19 @@ expected=$2
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
+case $shell in
+fish) rc=$HOME/.config/fish/config.fish ;;
+*) rc=$HOME/.${shell}rc ;;
+esac
+
 cat >"$out/input" <<EOF
 cd /test/project
 testcmd >$out/inside 2>&1
+cd /test/project/hook-sub
+testcmd >$out/sub 2>&1
+alias testcmd='echo from the rc file'
+. $rc
+testcmd >$out/sourced 2>&1
 cd /
 type testcmd >$out/type 2>&1 || echo gone >$out/gone
 exit
@@ -33,6 +43,8 @@ case $shell in
 fish) session="env fish_features=no-query-term fish -i" ;;
 *) session="$shell -i" ;;
 esac
+
+mkdir -p /test/project/hook-sub
 
 # Started outside the project, so only the cd can load its aliases
 cd /
@@ -50,6 +62,12 @@ fail() {
 grep -qF "$expected" "$out/inside" 2>/dev/null ||
     fail "alias not run after cd into the project (got: $(cat "$out/inside" 2>/dev/null))"
 echo "✓ cd into the project loaded the alias through the installed hook"
+grep -qF "$expected" "$out/sub" 2>/dev/null ||
+    fail "alias lost in a subdirectory of the project (got: $(cat "$out/sub" 2>/dev/null))"
+echo "✓ cd within the project kept it"
+grep -qF "$expected" "$out/sourced" 2>/dev/null ||
+    fail "alias not restored by sourcing $rc again (got: $(cat "$out/sourced" 2>/dev/null))"
+echo "✓ sourcing the rc file again loaded it back"
 [ -f "$out/gone" ] ||
     fail "alias still defined after leaving the project (got: $(cat "$out/type"))"
 echo "✓ cd out of the project unloaded it"

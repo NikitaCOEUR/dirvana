@@ -25,9 +25,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
         with:
-          aqua_version: v2.66.1
+          aqua_version: v2.66.7
 
       - name: Run linter
         run: task lint
@@ -71,9 +71,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
         with:
-          aqua_version: v2.66.1
+          aqua_version: v2.66.7
 
       - name: Build with version injection
         run: task build
@@ -101,9 +101,9 @@ jobs:
           go-version-file: go.mod
 
       - name: Set up aqua
-        uses: aquaproj/aqua-installer@afd632322d771b37a0aff8aaa66842e2c57c17fb # v4.1.2
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
         with:
-          aqua_version: v2.66.1
+          aqua_version: v2.66.7
 
       - name: Regenerate schema and fail on drift
         run: |

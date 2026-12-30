@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"os"
 
 	dircli "github.com/NikitaCOEUR/dirvana/internal/cli"
 	"github.com/urfave/cli/v3"
@@ -21,6 +23,13 @@ func newAllowCmd(paths appPaths) *cli.Command {
 			pathToAllow, err := targetPathOrCwd(cmd.Args().Get(0))
 			if err != nil {
 				return err
+			}
+
+			// Whatever turns up there later would be authorized unseen
+			if info, err := os.Stat(pathToAllow); err != nil {
+				return fmt.Errorf("nothing to authorize: %w", err)
+			} else if !info.IsDir() {
+				return fmt.Errorf("%s is not a directory: authorize the one it is in", pathToAllow)
 			}
 
 			return dircli.Allow(dircli.AllowParams{

@@ -1,258 +1,96 @@
 ---
-title: "Conditional Aliases"
+title: "Conditional aliases"
+description: "Check something before a command runs, and say what to do otherwise."
 weight: 41
 ---
 
-# Conditional Aliases
+# Conditional aliases
 
-Execute different commands based on runtime conditions.
-
----
-
-## Why Use Conditional Aliases?
-
-Conditional aliases are useful for:
-- Checking if required files or directories exist before running commands
-- Verifying environment variables are set
-- Ensuring required tools are installed
-- Providing fallback commands when conditions aren't met
-
----
-
-## Basic Conditions
-
-### File Condition
-
-Check if a file exists:
+Check something before a command runs, and say what to do otherwise.
 
 ```yaml
 aliases:
   dev:
-    when:
-      file: "package.json"
     command: npm run dev
-    else: "echo 'Error: package.json not found'"
-```
-
-### Variable Condition
-
-Check if environment variable is set:
-
-```yaml
-aliases:
-  aws-deploy:
     when:
-      var: "AWS_PROFILE"
-    command: aws deploy push
-    else: "echo 'Error: AWS_PROFILE not set. Run: export AWS_PROFILE=...'"
+      dir: node_modules
+    else: npm install && npm run dev
 ```
 
-### Directory Condition
+The condition is checked each time you type the alias. What you type after it goes to whichever command runs.
 
-Check if directory exists:
+## Conditions
 
-```yaml
-aliases:
-  test:
-    when:
-      dir: "node_modules"
-    command: npm test
-    else: "echo 'Run npm install first'"
-```
+| Condition | Holds when |
+|---|---|
+| `file: package.json` | the file exists |
+| `dir: node_modules` | the directory exists |
+| `var: AWS_PROFILE` | the variable is set and not empty |
+| `command: docker` | the command is in `PATH` |
 
-### Command Condition
+Paths can use variables (`file: "$KUBECONFIG"`) and [templates](../templates). A relative path starts from where you are, so write `{{ .DIRVANA_DIR }}/package.json` to check at the root of the project.
 
-Check if command exists in PATH:
+A key that is not in this table is an error, not a condition ignored: the alias refuses to run.
 
-```yaml
-aliases:
-  dc:
-    when:
-      command: "docker"
-    command: docker compose
-    else: "echo 'Docker not installed'"
-```
+## Several at once
 
----
-
-## Multiple Conditions
-
-### All Conditions (AND)
-
-All conditions must be true:
-
-```yaml
-aliases:
-  k:
-    when:
-      all:
-        - var: "KUBECONFIG"       # Env var is set
-        - file: "$KUBECONFIG"     # File exists
-    command: kubectl --kubeconfig "$KUBECONFIG"
-    else: kubectl  # Fallback
-```
-
-### Any Condition (OR)
-
-At least one condition must be true:
-
-```yaml
-aliases:
-  config-edit:
-    when:
-      any:
-        - file: ".env.local"
-        - file: ".env"
-        - file: ".env.example"
-    command: vim $(ls .env.local .env .env.example 2>/dev/null | head -1)
-    else: "echo 'No config file found'"
-```
-
-### Nested Conditions
-
-Complex logic with nested conditions:
+With `all`, each must hold. With `any`, one is enough. They nest:
 
 ```yaml
 aliases:
   deploy:
+    command: ./deploy.sh
     when:
       all:
-        - var: "AWS_PROFILE"
-        - command: "aws"
+        - var: AWS_PROFILE
+        - command: aws
         - any:
-            - file: ".env.production"
-            - file: ".env"
-    command: ./deploy.sh
-    else: "echo 'Prerequisites not met'"
+            - file: .env.production
+            - file: .env
 ```
 
----
+## Without an else
 
-## Reusing Conditions with YAML Anchors
+The alias does not run, and says why:
 
-Define conditions once and reuse them:
+```console
+$ deploy
+Error: condition not met for alias 'deploy':
+  - environment variable 'AWS_PROFILE' is not set or empty
+```
+
+## Create what is missing
+
+`else` can prepare the ground, then run the command:
 
 ```yaml
-# Define reusable conditions
-conditions: # This section is not mandatory but helps organize
-  kubeconfig:
-    when: &kubeconfig
-      all:
-        - var: "KUBECONFIG"
-        - file: "$KUBECONFIG"
+env:
+  KUBECONFIG: '{{ env "HOME" }}/.kube/{{ base .DIRVANA_DIR }}'
 
-  talosconfig:
-    when: &talosconfig
-      file: "$TALOSCONFIG"
-
-# Reuse across aliases
 aliases:
   k:
-    when: *kubeconfig
     command: kubectl
-    completion: kubectl
-
-  h:
-    when: *kubeconfig
-    command: helm
-
-  t:
-    when: *talosconfig
-    command: talosctl
-    completion: talosctl
-```
-
-You can also use anchors to define multiple names for the same alias:
-
-```yaml
-conditions:
-  no_kubeconfig: &no_kubeconfig
     when:
       file: "$KUBECONFIG"
-    else: |-
-      echo No context selected, select a context and relaunch your command
-      kubie ctx -f {{.DIRVANA_DIR}}/.kubeconfig
-      # Add a comment here if you want to prevent command errors when parameters are passed to the alias
-
-# Shell aliases
-aliases:
-  kubecolor: &kubecolor
-    command: kubecolor
-    completion: kubectl
-    <<: *no_kubeconfig
-
-  k: *kubecolor
-
-  kubectl:
-    command: kubectl
-    completion: kubectl
-    <<: *no_kubeconfig
-
+    else: ./scripts/kubeconfig.sh > "$KUBECONFIG" && kubectl
 ```
 
----
+Your arguments go at the end of `else`, so end it with the command that takes them.
 
-## Environment Variable Expansion
+## Say it once
 
-File and directory paths support environment variable expansion:
+YAML anchors share a condition between aliases. Dirvana ignores top-level keys it does not know, so you can keep them in one, here `conditions`:
 
 ```yaml
-aliases:
-  kconfig:
-    when:
-      file: "$HOME/.kube/config"  # $HOME is expanded
-    command: kubectl --kubeconfig "$HOME/.kube/config"
-```
-
----
-
-## Error Messages
-
-If conditions fail and no `else` is specified, a descriptive error is shown:
-
-```bash
-$ k get pods
-Error: condition not met for alias 'k':
-All conditions must be met:
-  ✓ environment variable 'PROJECT_KUBECONFIG' is set
-  ✗ file '/home/user/.kube/myproject-config' does not exist
-  ✓ command 'kubectl' exists in PATH
-```
-
----
-
-## Real-World Example
-
-```yaml
-# Dynamic environment variables
-env:
-  PROJECT_KUBECONFIG:
-    sh: echo "$HOME/.kube/$(basename $(pwd))-config"
-
-# Define conditions
 conditions:
-  kube_ready:
-    when: &kube_ready
-      all:
-        - var: "PROJECT_KUBECONFIG"
-        - file: "$PROJECT_KUBECONFIG"
-        - command: "kubectl"
+  ready: &ready
+    file: "$KUBECONFIG"
 
-# Use in aliases
 aliases:
   k:
-    when: *kube_ready
-    command: kubectl --kubeconfig "$PROJECT_KUBECONFIG"
-    else: "echo 'Generate kubeconfig first: task bootstrap'"
-    completion: kubectl
-
-  deploy:
-    when: *kube_ready
-    command: task deploy
-    else: "echo 'Kubernetes config not ready'"
+    command: kubectl
+    when: *ready
+  h:
+    command: helm
+    when: *ready
 ```
-
----
-
-> [!NOTE]
-> See `examples/conditional-aliases/` in the repository for more examples.

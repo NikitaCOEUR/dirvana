@@ -119,11 +119,39 @@ func TestExec_RunsFunctionBody(t *testing.T) {
 	_ = Exec(env.execParams("greet", "world"))
 
 	require.True(t, call.called)
-	// The body runs as the script itself, with the arguments as its
-	// positional parameters - not appended to it, which would print
-	// "hello world world"
-	assert.Equal(t, "echo hello $1\n", call.script())
+	// The body runs with the arguments as its positional parameters - not
+	// appended to it, which would print "hello world world"
+	assert.Contains(t, call.script(), "echo hello $1\n")
 	assert.Equal(t, "world", call.argv[len(call.argv)-1])
+}
+
+// A function runs in a shell that has none of the user's definitions: it is
+// given those of the config that it names
+func TestExec_FunctionUsesOtherNames(t *testing.T) {
+	t.Setenv("DIRVANA_SHELL", "bash")
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {hi: echo hi, other: echo other, test: echo t}\nfunctions: {greet: \"test -n a \u0026\u0026 hi you; return 3\"}\n")
+	env.allow(t)
+
+	call := stubExecve(t)
+	_ = Exec(env.execParams("greet"))
+	assert.Contains(t, call.script(), "exec hi \"$@\"")
+	assert.NotContains(t, call.script(), "exec other")
+	assert.NotContains(t, call.script(), "exec test", "in a script, test is the one of the shell")
+}
+
+func TestExec_StopsEndlessCalls(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: b}\n")
+	env.allow(t)
+
+	call := stubExecve(t)
+	t.Setenv(depthVar, "49")
+	_ = Exec(env.execParams("a"))
+	assert.True(t, call.called)
+	call.called = false
+	assert.ErrorContains(t, Exec(env.execParams("a")), "calls itself")
+	assert.False(t, call.called)
 }
 
 func TestExec_FunctionRunsInRealShell(t *testing.T) {
@@ -183,7 +211,7 @@ func TestExec_Conditions(t *testing.T) {
   cond:
     command: echo "condition-met"
     when:
-      var: DIRVANA_TEST_UNSET_VAR
+      var: DV_TEST_UNSET_VAR
 `)
 		env.allow(t)
 
@@ -193,7 +221,7 @@ func TestExec_Conditions(t *testing.T) {
 		// The condition guards the command: it must not run anyway
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "condition not met for alias 'cond'")
-		assert.Contains(t, err.Error(), "DIRVANA_TEST_UNSET_VAR", "the error must say which condition failed")
+		assert.Contains(t, err.Error(), "DV_TEST_UNSET_VAR", "the error must say which condition failed")
 		assert.False(t, call.called)
 	})
 

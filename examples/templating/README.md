@@ -120,15 +120,17 @@ aliases:
     else: "echo 'No tests directory found'"
 ```
 
-### 5. Return to Original Directory
+### 5. Run Something Elsewhere
+
+A function runs in a process of its own: it can `cd`, and leaves you where you were.
 
 ```yaml
 functions:
-  # Jump to project root
-  goto: "cd {{.DIRVANA_DIR}}"
+  # Run any command from the project root
+  at-root: cd "{{.DIRVANA_DIR}}" && "$@"
 
-  # Return to where you were
-  back: "cd {{.USER_WORKING_DIR}}"
+  # Copy a file of the project to where you are
+  grab: cp "{{.DIRVANA_DIR}}/$1" "{{.USER_WORKING_DIR}}"
 ```
 
 ## 🚀 Try It Out
@@ -170,7 +172,7 @@ env:
   MONOREPO_ROOT: "{{.DIRVANA_DIR}}"
 
 functions:
-  goto_root: "cd {{.DIRVANA_DIR}}"
+  at-root: cd "{{.DIRVANA_DIR}}" && "$@"
 
 ---
 

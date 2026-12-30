@@ -17,12 +17,12 @@ __dirvana_hook() {
 # Export DIRVANA_SHELL for reliable shell detection
 export DIRVANA_SHELL=bash
 
-# Add to PROMPT_COMMAND
 if [[ -z "${PROMPT_COMMAND:-}" ]]; then
   PROMPT_COMMAND="__dirvana_hook"
 elif [[ ! "${PROMPT_COMMAND}" =~ __dirvana_hook ]]; then
   PROMPT_COMMAND="__dirvana_hook;${PROMPT_COMMAND}"
 fi
 
-# Run on startup
+# Run on startup; ~/.bashrc sourced again may have redefined things: load all
+[[ -n "${DIRVANA_STATE:-}" ]] && DIRVANA_PREV_DIR=
 __dirvana_hook

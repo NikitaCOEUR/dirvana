@@ -12,6 +12,7 @@ aliases:
   kgd: kubectl get deployments
   kctx: kubectl config use-context
   kns: kubectl config set-context --current --namespace
+  kwhere: kubectl config get-contexts
 
   # Helm alias
   h: helm
@@ -42,14 +43,6 @@ env:
   # Kubernetes context
   # (values are set as written: the shell would not expand ~ or $HOME)
   KUBECONFIG: '{{ env "HOME" }}/.kube/config'
-
-  # Current context (dynamic)
-  K8S_CONTEXT:
-    sh: kubectl config current-context
-
-  # Current namespace
-  K8S_NAMESPACE:
-    sh: kubectl config view --minify --output 'jsonpath={..namespace}'
 
   # Helm settings
   HELM_EXPERIMENTAL_OCI: "1"

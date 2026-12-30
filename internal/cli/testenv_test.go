@@ -5,10 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
 
 	"github.com/NikitaCOEUR/dirvana/internal/auth"
+	"github.com/NikitaCOEUR/dirvana/internal/cache"
 	"github.com/NikitaCOEUR/dirvana/internal/logger"
 	"github.com/stretchr/testify/require"
 )
@@ -46,6 +48,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	// until an export gives it something. Without one, export would take
 	// the shell for one opened before dirvana kept a state.
 	t.Setenv(shell.StateVar, shell.State{}.Value())
+	t.Setenv(depthVar, "")
 
 	return env
 }
@@ -62,6 +65,18 @@ func (e *testEnv) writeConfigIn(t *testing.T, dir, content string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".dirvana.yml"), []byte(content), 0o644))
+}
+
+// ageCache has the next command check that the cache is still right, which
+// exec does not within seconds of the last time
+func (e *testEnv) ageCache(t *testing.T) {
+	t.Helper()
+	store, err := cache.New(e.CachePath)
+	require.NoError(t, err)
+	entry, found := store.Get(e.Dir)
+	require.True(t, found)
+	entry.Timestamp = time.Now().Add(-time.Hour)
+	require.NoError(t, store.Set(entry))
 }
 
 // allow authorizes the work directory so its config is actually loaded

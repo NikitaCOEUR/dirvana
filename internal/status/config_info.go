@@ -93,6 +93,7 @@ type DetailsInfo struct {
 	Functions []string
 	EnvStatic map[string]string
 	EnvShell  map[string]EnvShellInfo
+	EnvLists  map[string][]string
 	Flags     []string
 }
 
@@ -126,6 +127,7 @@ func GetConfigDetails(merged *config.Config, authMgr *auth.Auth, approvalDir str
 	// Get environment variables
 	staticEnv, shellEnv := merged.GetEnvVars()
 	details.EnvStatic = staticEnv
+	details.EnvLists = merged.Lists()
 
 	// Approved only for the very commands the export would run: a consent
 	// given before they changed does not count, the export asks again

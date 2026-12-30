@@ -209,7 +209,7 @@ func TestEngine_Complete_AquaTool(t *testing.T) {
 		wd := enterTempDir(t)
 		require.NoError(t, os.WriteFile(filepath.Join(wd, "aqua.yaml"), nil, 0o644))
 		cacheDir := t.TempDir()
-		data, err := json.Marshal(map[string]CacheEntry{"faketool": {CompleterType: "Cobra", Timestamp: time.Now()}})
+		data, err := json.Marshal(map[string]CacheEntry{"faketool": {CompleterType: "Cobra", Timestamp: time.Now(), File: toolFile("faketool")}})
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(detectionCachePath(cacheDir), data, 0o600))
 
@@ -219,6 +219,26 @@ func TestEngine_Complete_AquaTool(t *testing.T) {
 		assert.Equal(t, "Cobra (cached)", result.Source)
 		assert.Empty(t, aquaCalls(t, log))
 	})
+}
+
+// ./run may be a program of one project and a script of the next: what was
+// learned about the first must not have the second run on a TAB
+func TestEngine_Complete_SameNameAnotherFile(t *testing.T) {
+	program := installTestTool(t, "run", "cobra")
+	script := enterTempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(script, "run"), []byte("#!/bin/sh\ntouch "+ranFile+"\n"), 0o755))
+	cacheDir := t.TempDir()
+
+	t.Chdir(program)
+	result, err := NewEngine(cacheDir).Complete("./run", []string{""})
+	require.NoError(t, err)
+	require.Equal(t, "Cobra", result.Source)
+
+	t.Chdir(script)
+	result, err = NewEngine(cacheDir).Complete("./run", []string{""})
+	require.NoError(t, err)
+	assert.Empty(t, result.Suggestions)
+	assert.NoFileExists(t, filepath.Join(script, ranFile))
 }
 
 func TestScanMarkers(t *testing.T) {

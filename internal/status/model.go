@@ -43,6 +43,7 @@ type Data struct {
 	Functions []string
 	EnvStatic map[string]string
 	EnvShell  map[string]EnvShellInfo
+	EnvLists  map[string][]string // entries put in front of a variable
 	Flags     []string
 
 	// Cache

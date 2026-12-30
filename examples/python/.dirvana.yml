@@ -7,10 +7,6 @@ aliases:
   py: python3
   pip: pip3
 
-  # Virtual environment
-  activate: source venv/bin/activate
-  deactivate: deactivate
-
   # Package management
   pipi: pip install
   pipu: pip uninstall
@@ -43,10 +39,9 @@ aliases:
   flask: flask
 
 functions:
-  # Create and activate virtual environment
+  # Create the virtual environment
   mkvenv: |
-    python3 -m venv "${1:-venv}"
-    source "${1:-venv}/bin/activate"
+    python3 -m venv "$VIRTUAL_ENV"
     pip install --upgrade pip
 
   # Install package and add to requirements
@@ -87,8 +82,11 @@ env:
   PYTHONDONTWRITEBYTECODE: "1"
   PYTHONUNBUFFERED: "1"
 
-  # Virtual environment
-  VIRTUAL_ENV: ./venv
+  # Virtual environment: on when entering the project, off when leaving it,
+  # with no activate to run
+  VIRTUAL_ENV: "{{ .DIRVANA_DIR }}/venv"
+  PATH:
+    prepend: [venv/bin]
 
   # Application settings
   APP_NAME: myapp
@@ -117,18 +115,5 @@ env:
 
   # Testing
   PYTEST_ADDOPTS: -v --tb=short
-
-  # Dynamic values
-  PYTHON_VERSION:
-    sh: python3 --version | awk '{print $2}'
-
-  PIP_VERSION:
-    sh: pip3 --version | awk '{print $2}'
-
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-
-  VENV_ACTIVE:
-    sh: '[ -n "$VIRTUAL_ENV" ] && echo "yes" || echo "no"'
 
 local_only: false

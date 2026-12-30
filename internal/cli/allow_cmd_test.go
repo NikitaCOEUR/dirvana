@@ -106,7 +106,7 @@ func TestAllowWithParams_AlreadyAuthorizedIsIdempotent(t *testing.T) {
 	})
 
 	// Second authorization changes nothing, but says so
-	assert.Equal(t, "Already authorized: "+env.Dir+"\n", out)
+	assert.Contains(t, out, "Already authorized: "+env.Dir+"\n")
 }
 
 func TestAllowWithParams_AlreadyAuthorizedSettlesShellCommands(t *testing.T) {
@@ -291,4 +291,46 @@ func TestList_Empty(t *testing.T) {
 		require.NoError(t, List(env.AuthPath))
 	})
 	assert.Contains(t, out, "No authorized projects")
+}
+
+func TestAllow_WarnsWhenOthersCanWrite(t *testing.T) {
+	env := newTestEnv(t)
+	env.writeConfig(t, "aliases: {a: b}\n")
+	path := filepath.Join(env.Dir, ".dirvana.yml")
+	params := AllowParams{AuthPath: env.AuthPath, PathToAllow: env.Dir}
+	require.NoError(t, os.Chmod(path, 0o664))
+	require.NoError(t, os.Chmod(env.Dir, 0o775))
+
+	assert.NotContains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "can change")
+
+	// Told again on a directory authorized already
+	require.NoError(t, os.Chmod(path, 0o666))
+	assert.Contains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "can change "+path)
+
+	require.NoError(t, os.Chmod(path, 0o644))
+	require.NoError(t, os.Chmod(env.Dir, 0o777))
+	assert.Contains(t, captureStdout(t, func() { require.NoError(t, Allow(params)) }), "chmod o-w "+env.Dir)
+}
+
+// Below the config, allow and revoke have nothing to act on: they point at
+// the directory that has
+func TestAllowAndRevoke_BelowTheConfig(t *testing.T) {
+	env := newTestEnv(t)
+	sub := filepath.Join(env.Dir, "sub")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(env.Dir, ".dirvana.yml"), []byte("aliases: {a: echo}\n"), 0o644))
+
+	out := captureStdout(t, func() {
+		require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: sub}))
+	})
+	assert.Contains(t, out, "no config in this directory")
+	assert.Contains(t, out, "dirvana allow "+env.Dir+"\n")
+
+	require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: sub}))
+	require.NoError(t, Allow(AllowParams{AuthPath: env.AuthPath, PathToAllow: env.Dir}))
+	out = captureStdout(t, func() {
+		require.NoError(t, Revoke(RevokeParams{AuthPath: env.AuthPath, PathToRevoke: sub}))
+	})
+	assert.Contains(t, out, "Nothing to revoke")
+	assert.Contains(t, out, "dirvana revoke "+env.Dir+"\n")
 }

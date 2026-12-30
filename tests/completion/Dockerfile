@@ -3,7 +3,7 @@ FROM debian:trixie-slim
 # =====================
 # Build variables
 # =====================
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG KUBECTL_VERSION=stable
 ARG TERRAFORM_VERSION=1.17.3
 ARG AQUA_VERSION=2.66.1

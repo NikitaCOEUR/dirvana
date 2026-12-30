@@ -7,7 +7,7 @@ import (
 func BenchmarkExpandTemplate_SingleCall(b *testing.B) {
 	vars := templateVars("/tmp/test")
 	for b.Loop() {
-		expandTemplate("hello {{.DIRVANA_DIR}}", vars)
+		_, _ = expandTemplate("hello {{.DIRVANA_DIR}}", vars)
 	}
 }
 

@@ -23,9 +23,12 @@ env:
   # Static values
   # PROJECT_NAME: myproject
 
-  # Dynamic values from shell commands (evaluated on load)
-  # CURRENT_USER:
-  #	  sh: whoami
+  # Computed values
+  # PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
+
+  # Directories of the project whose commands come first
+  # PATH:
+  #   prepend: [bin]
 
 # Configuration flags
 # Set to true to ignore parent configs (only use this directory's config)

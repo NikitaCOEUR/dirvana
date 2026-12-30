@@ -20,6 +20,8 @@ type Generator struct {
 	// SelfReferencing holds the variables defined from their own value; what
 	// they are given is recorded for the next export (see ResetSelfReferences)
 	SelfReferencing map[string]bool
+	// ShPrefixes holds what goes in front of the output of commands
+	ShPrefixes map[string]string
 }
 
 // NewGenerator creates a new shell code generator
@@ -42,6 +44,12 @@ func (g *Generator) WithBinary(path string) *Generator {
 // WithSelfReferencing sets the variables defined from their own value
 func (g *Generator) WithSelfReferencing(names map[string]bool) *Generator {
 	g.SelfReferencing = names
+	return g
+}
+
+// WithShPrefixes sets what goes in front of the output of commands
+func (g *Generator) WithShPrefixes(prefixes map[string]string) *Generator {
+	g.ShPrefixes = prefixes
 	return g
 }
 
@@ -77,6 +85,11 @@ func quote(shell, s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// definable returns the names the shell lets one define, sorted
+func definable[V any](shell string, m map[string]V) []string {
+	return slices.DeleteFunc(sortedKeys(m), func(name string) bool { return Refuses(shell, name) })
+}
+
 // sortedKeys returns sorted keys from a map for deterministic output
 func sortedKeys[V any](m map[string]V) []string {
 	return slices.Sorted(maps.Keys(m))
@@ -88,7 +101,7 @@ func sortedKeys[V any](m map[string]V) []string {
 func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, completionMap map[string]string) ([]string, map[string]string) {
 	var parts []string
 	aliasCommands := make(map[string]string)
-	keys := sortedKeys(aliases)
+	keys := definable(g.Shell, aliases)
 
 	// For zsh and fish, we need to use functions instead of aliases for completion to work
 	// For bash, aliases work fine
@@ -97,15 +110,10 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 	if useShellFunctions {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper as functions)")
 		for _, key := range keys {
-			if g.Shell == Fish {
-				// Fish uses a different function syntax
-				parts = append(parts, fmt.Sprintf("function %s; %s exec %s $argv; end", key, g.binary(), key))
-			} else {
-				// No complete -r here: zsh has no such builtin, so the call
-				// only went through command_not_found_handler, which
-				// distributions hook to a slow package lookup
-				parts = append(parts, aliasProofFunction(key, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), key)))
-			}
+			// No complete -r here: zsh has no such builtin, so the call only
+			// went through command_not_found_handler, which distributions
+			// hook to a slow package lookup
+			parts = append(parts, g.Wrapper(key))
 			if cmd, ok := completionMap[key]; ok {
 				aliasCommands[key] = baseCommand(cmd)
 			}
@@ -187,6 +195,72 @@ func isCommandName(s string) bool {
 	return true
 }
 
+// CallFunction returns the script defining a function and calling it with the
+// arguments of the script
+func (g *Generator) CallFunction(name, body string) string {
+	if g.Shell == Fish {
+		return fmt.Sprintf("function %s\n%s\nend\n%s $argv", name, body, name)
+	}
+	return aliasProofFunction(name, body) + "\n" + name + " \"$@\""
+}
+
+// Wrapper returns the code defining name as a function that has dirvana run
+// what the config calls so, in a process of its own: no text of a config is
+// ever code in the user's shell.
+func (g *Generator) Wrapper(name string) string {
+	if g.Shell == Fish {
+		return fmt.Sprintf("function %s; %s exec %s $argv; end", name, g.binary(), name)
+	}
+	return aliasProofFunction(name, fmt.Sprintf("%s exec %s \"$@\"", g.binary(), name))
+}
+
+// shellEnv returns the code setting variables from the output of commands.
+//
+// Each command is a string given to eval, so that a syntax error costs its
+// variable alone, which keeps the value it had: written out, it would be a
+// syntax error of the whole generated code.
+func (g *Generator) shellEnv(shellEnv map[string]string) []string {
+	var parts []string
+	for _, name := range sortedKeys(shellEnv) {
+		failed := fmt.Sprintf("echo 'dirvana: variable %s not set: syntax error in its command' >&2", name)
+		given := strings.Join(g.recordGiven(name), "\n")
+		if g.Shell == Fish {
+			// A bare substitution splits the output into a list, one
+			// element per line; string collect keeps it one value like
+			// "$(...)" does. begin/end makes it collect every statement
+			// of the command (a && b), on lines of their own so a
+			// trailing comment cannot swallow the end. The final true tells
+			// a command that failed from one that could not be read.
+			code := fmt.Sprintf("set -gx %s %s(begin\n%s\nend | string collect --allow-empty)\n%s\ntrue", name, g.shPrefix(name), shellEnv[name], given)
+			parts = append(parts, "eval "+quote(Fish, code)+"; or "+failed)
+			continue
+		}
+		// As a function, the command is read whole before any of it runs.
+		// It then runs in a subshell of its own: whatever status it ends
+		// with, even through exit, its output is the value.
+		code := quote(g.Shell, "__dirvana_sh() {\n"+shellEnv[name]+"\n}")
+		parts = append(parts, fmt.Sprintf("if __dirvana_value=$(eval %s || exit 1; (__dirvana_sh) || :); then", code),
+			fmt.Sprintf("export %s=%s\"$__dirvana_value\"", name, g.shPrefix(name)))
+		if given != "" {
+			parts = append(parts, given)
+		}
+		parts = append(parts, "else "+failed, "fi", "unset __dirvana_value")
+	}
+	return parts
+}
+
+func (g *Generator) shPrefix(name string) string {
+	if prefix := g.ShPrefixes[name]; prefix != "" {
+		return quote(g.Shell, prefix)
+	}
+	return ""
+}
+
+// GenerateShellEnv creates the code setting only these variables again
+func (g *Generator) GenerateShellEnv(shellEnv map[string]string) string {
+	return strings.Join(g.shellEnv(shellEnv), "\n") + "\n"
+}
+
 // Generate creates shell code for aliases, functions, and environment variables.
 // Aliases are thin wrappers around dirvana exec.
 // completionMap maps alias names to their completion commands (core.Context.CompletionMap).
@@ -207,21 +281,10 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 		maps.Copy(aliasCommands, cmds)
 	}
 
-	// Generate real shell functions
-	// Functions contain actual shell code and must be defined directly (not via dirvana exec)
 	if len(functions) > 0 {
 		parts = append(parts, "\n# Functions")
-		for _, key := range sortedKeys(functions) {
-			// The body goes in as written: indenting it would change its
-			// multi-line strings and hide the end of its here-documents,
-			// which makes the whole generated code a syntax error
-			body := functions[key]
-			if g.Shell == Fish {
-				// Fish syntax: function name; ...; end
-				parts = append(parts, fmt.Sprintf("function %s\n%s\nend", key, body))
-			} else {
-				parts = append(parts, aliasProofFunction(key, body))
-			}
+		for _, key := range definable(g.Shell, functions) {
+			parts = append(parts, g.Wrapper(key))
 			// Functions have no underlying command
 			aliasCommands[key] = ""
 		}
@@ -239,26 +302,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	// Generate dynamic environment variables (shell commands that get executed)
 	if len(shellEnv) > 0 {
 		parts = append(parts, "\n# Dynamic Environment Variables")
-		for _, key := range sortedKeys(shellEnv) {
-			shellCmd := shellEnv[key]
-			if g.Shell == Fish {
-				// A bare substitution splits the output into a list, one
-				// element per line; string collect keeps it one value like
-				// "$(...)" does. begin/end makes it collect every statement
-				// of the command (a && b), on lines of their own so a
-				// trailing comment cannot swallow the end.
-				parts = append(parts, fmt.Sprintf("set -gx %s (begin\n%s\nend | string collect)", key, shellCmd))
-			} else {
-				// Bash/Zsh syntax: export VAR="$(command)". A trailing comment
-				// would swallow the closing parenthesis, and so would the
-				// last line of a here-document.
-				if strings.ContainsAny(shellCmd, "#\n") {
-					shellCmd += "\n"
-				}
-				parts = append(parts, fmt.Sprintf("export %s=\"$(%s)\"", key, shellCmd))
-			}
-			parts = append(parts, g.recordGiven(key)...)
-		}
+		parts = append(parts, g.shellEnv(shellEnv)...)
 	}
 
 	// Generate smart completion function for bash, zsh, and fish

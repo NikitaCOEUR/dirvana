@@ -31,6 +31,13 @@ func Validate(configPath string) error {
 		return err
 	}
 
+	for _, hint := range result.Hints {
+		fmt.Printf("💡 [%s] %s\n", hint.Field, hint.Message)
+	}
+	if len(result.Hints) > 0 {
+		fmt.Println()
+	}
+
 	if result.Valid {
 		fmt.Println("✅ Configuration is valid!")
 		return nil

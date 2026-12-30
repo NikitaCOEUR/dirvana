@@ -84,6 +84,7 @@ func CollectAll(cachePath, authPath string) (*Data, error) {
 			data.Functions = details.Functions
 			data.EnvStatic = details.EnvStatic
 			data.EnvShell = details.EnvShell
+			data.EnvLists = details.EnvLists
 			data.Flags = details.Flags
 
 			// Get completion overrides

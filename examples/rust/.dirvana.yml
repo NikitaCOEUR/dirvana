@@ -40,15 +40,13 @@ aliases:
   audit: cargo audit
 
 functions:
-  # Create new binary project
+  # Create a new binary project, and check that it builds
   newbin: |
-    cargo new "$1"
-    cd "$1"
+    cargo new "$1" && cd "$1" && cargo check
 
-  # Create new library project
+  # Create a new library project, and check that it builds
   newlib: |
-    cargo new --lib "$1"
-    cd "$1"
+    cargo new --lib "$1" && cd "$1" && cargo test
 
   # Run with specific features
   runf: |
@@ -117,21 +115,5 @@ env:
 
   # Logging
   RUST_LOG_STYLE: always
-
-  # Dynamic values
-  RUST_VERSION:
-    sh: rustc --version | awk '{print $2}'
-
-  CARGO_VERSION:
-    sh: cargo --version | awk '{print $2}'
-
-  GIT_HASH:
-    sh: git rev-parse --short HEAD
-
-  BUILD_DATE:
-    sh: date -u +%Y-%m-%d
-
-  TARGET_TRIPLE:
-    sh: rustc -vV | grep host | awk '{print $2}'
 
 local_only: false

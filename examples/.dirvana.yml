@@ -21,9 +21,9 @@ aliases:
 
 # Shell functions - reusable command sequences
 functions:
-  # Create directory and cd into it
-  mkcd: |
-    mkdir -p "$1" && cd "$1"
+  # Archive a file or directory
+  backup: |
+    tar -czf "$1.tar.gz" "$1"
 
   # Git commit with message
   gcm: |
@@ -48,18 +48,8 @@ env:
   DB_PORT: "5432"
   DB_NAME: myproject_dev
 
-  # Dynamic values from shell commands (like Taskfile)
-  # Use 'sh' field to execute shell command at load time
-  GIT_BRANCH:
-    sh: git rev-parse --abbrev-ref HEAD
-  GIT_COMMIT:
-    sh: git rev-parse --short HEAD
-  PROJECT_ROOT:
-    sh: pwd
-  CURRENT_USER:
-    sh: whoami
-  BUILD_TIME:
-    sh: date +%s
+  # Computed values, without running any command
+  PROJECT_ROOT: "{{ .DIRVANA_DIR }}"
 
 # Set to true to prevent merging with parent directory configs
 # When true, only this config file will be used

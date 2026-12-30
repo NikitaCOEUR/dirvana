@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -22,13 +23,50 @@ type syntaxError struct {
 func (e *syntaxError) Error() string { return fmt.Sprintf("Invalid %s syntax: %v", e.format, e.err) }
 func (e *syntaxError) Unwrap() error { return e.err }
 
+// parseTimeout bounds what a config file can hold a cd for: a few lines of
+// YAML aliases or of template loops are enough to take minutes. Real files
+// take milliseconds.
+const parseTimeout = 2 * time.Second
+
+var errTooSlow = fmt.Errorf("refused: reading it takes more than %s", parseTimeout)
+
 // parse reads the content of a config file into a Config, along with the
 // problems found in it. Those come even with an error, when there are any.
 func parse(path string, data []byte) (*Config, []ValidationError, error) {
-	var raw map[string]any
-	var err error
-	var format string
+	type result struct {
+		cfg      *Config
+		problems []ValidationError
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		cfg, problems, err := parseContent(path, data)
+		done <- result{cfg, problems, err}
+	}()
 
+	timeout := time.NewTimer(parseTimeout)
+	defer timeout.Stop()
+	select {
+	case r := <-done:
+		return r.cfg, r.problems, r.err
+	case <-timeout.C:
+		// Nothing can stop the parser, but this process ends soon
+		return nil, nil, errTooSlow
+	}
+}
+
+func parseContent(path string, data []byte) (*Config, []ValidationError, error) {
+	raw, format, err := unmarshal(path, data)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
+	cfg, err := d.decode(raw)
+	return cfg, d.problems, err
+}
+
+// unmarshal reads a config file in the format its name tells
+func unmarshal(path string, data []byte) (raw map[string]any, format string, err error) {
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
 	case ".yml", ".yaml":
 		format, err = "YAML", yaml.Unmarshal(data, &raw)
@@ -37,18 +75,15 @@ func parse(path string, data []byte) (*Config, []ValidationError, error) {
 	case ".json":
 		format, err = "JSON", json.Unmarshal(data, &raw)
 	default:
-		return nil, nil, fmt.Errorf("unsupported config format: %s", ext)
+		return nil, "", fmt.Errorf("unsupported config format: %s", ext)
 	}
 	if err != nil {
-		return nil, nil, &syntaxError{format: format, err: err}
+		return nil, "", &syntaxError{format: format, err: err}
 	}
 	if format == "YAML" {
 		keepEnvLiterals(data, raw)
 	}
-
-	d := &decoder{vars: templateVars(filepath.Dir(path)), jsonNumbers: format == "JSON"}
-	cfg, err := d.decode(raw)
-	return cfg, d.problems, err
+	return raw, format, nil
 }
 
 // keepEnvLiterals gives the unquoted numbers and booleans of env the text

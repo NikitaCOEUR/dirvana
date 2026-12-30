@@ -105,6 +105,11 @@ type DirAuth struct {
 	AllowedAt         time.Time `json:"allowed_at,omitempty"`
 	ShellCommandsHash string    `json:"shell_commands_hash,omitempty"`
 	ShellApprovedAt   time.Time `json:"shell_approved_at,omitempty"`
+	// SeenFile identifies the content of the config the user was last told
+	// about, and Seen what it defines (config.Definitions). Empty for a
+	// directory allowed by a dirvana that kept none.
+	SeenFile string            `json:"seen_file,omitempty"`
+	Seen     map[string]string `json:"seen,omitempty"`
 }
 
 // File represents the v2 auth file structure with version metadata
@@ -197,6 +202,18 @@ func (a *Auth) IsAllowed(path string) (bool, error) {
 
 	auth, _ := a.lookup(path)
 	return auth != nil && auth.Allowed, nil
+}
+
+// RecordSeen saves what the user was told the config of a directory defines
+func (a *Auth) RecordSeen(dir, file string, definitions map[string]string) error {
+	return a.update(func() (bool, error) {
+		entry, _ := a.lookup(dir)
+		if entry == nil {
+			return false, nil // revoked meanwhile
+		}
+		entry.SeenFile, entry.Seen = file, definitions
+		return true, nil
+	})
 }
 
 // Revoke removes a directory from the authorized list

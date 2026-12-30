@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -28,6 +29,8 @@ type State struct {
 	Aliases   []string           `json:"aliases,omitempty"`
 	Functions []string           `json:"functions,omitempty"`
 	Env       map[string]*string `json:"env,omitempty"`
+	// Lists has the entries put in front of variables such as PATH
+	Lists map[string][]string `json:"lists,omitempty"`
 	// recorded says the session carried a state at all. Every export
 	// leaves one, empty or not, so only a session whose hook ran an older
 	// dirvana - or that lost its environment - has none.
@@ -73,10 +76,8 @@ func NextState(prev State, aliases, functions, envVars []string) State {
 	for _, name := range envVars {
 		if origin, ok := prev.Env[name]; ok {
 			next.Env[name] = origin
-		} else if value, ok := os.LookupEnv(name); ok {
-			next.Env[name] = &value
 		} else {
-			next.Env[name] = nil
+			next.Env[name] = lookupEnv(name)
 		}
 	}
 	return next
@@ -101,48 +102,132 @@ func (s State) WithUnknownOrigins(envVars []string) State {
 
 // Empty reports whether the session holds nothing from dirvana
 func (s State) Empty() bool {
-	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0
+	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0 && len(s.Lists) == 0
 }
 
-// ResetSelfReferences puts the self-referencing variables of the session
-// back, in this process, to the value they had before dirvana, and returns
-// their names. PATH: {sh: echo "/x:$PATH"} is evaluated on every cd: applied
-// to its own result, it would grow each time. A variable changed since
-// dirvana set it (an activated virtualenv) is left alone, so as not to undo
-// the change.
-func (s State) ResetSelfReferences() []string {
-	var reset []string
+// ResetSelfReferences takes back, in this process, what dirvana added to the
+// self-referencing variables of the session: all of them, or only those
+// given. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied to
+// its own result, it would grow each time.
+//
+// What the user changed since is kept, and is from then on the value to go
+// back to: with an activated virtualenv, /venv:/x:/usr/bin becomes
+// /venv:/usr/bin. Returned are the state saying so, the names of the
+// variables, and what puts them back as they were in this process.
+func (s State) ResetSelfReferences(only ...string) (next State, reset []string, undo func()) {
+	next = s
+	next.Env = maps.Clone(s.Env)
+	before := make(map[string]*string)
 	for _, name := range sortedKeys(s.Env) {
 		given, ok := os.LookupEnv(givenPrefix + name)
-		if !ok || os.Getenv(name) != given {
+		if !ok || (len(only) > 0 && !slices.Contains(only, name)) {
 			continue
 		}
-		if origin := s.Env[name]; origin != nil {
-			_ = os.Setenv(name, *origin)
-		} else {
-			_ = os.Unsetenv(name)
-		}
 		reset = append(reset, name)
+		before[name] = lookupEnv(name)
+		if current := before[name]; current == nil || *current != given {
+			next.Env[name] = withoutGiven(current, given, s.Env[name])
+		}
+		setEnv(name, next.Env[name])
 	}
-	return reset
+	return next, reset, func() {
+		for name, value := range before {
+			setEnv(name, value)
+		}
+	}
+}
+
+// withoutGiven returns the value the user left a variable at, without what
+// dirvana added to origin to make given.
+func withoutGiven(current *string, given string, origin *string) *string {
+	if current == nil || given == "" {
+		return current
+	}
+	was := ""
+	if origin != nil {
+		was = *origin
+	}
+	// What was added ends or starts with what separates the entries. It
+	// cannot be told apart without an original value next to it: these are
+	// the separators in use then.
+	before, after, separators := "", "", ": "
+	if was != "" {
+		var ok bool
+		if before, ok = strings.CutSuffix(given, was); !ok {
+			if before, after, ok = strings.Cut(given, was); !ok {
+				before, after = "", ""
+			}
+		}
+		if before != "" {
+			separators = before[len(before)-1:]
+		} else if after != "" {
+			separators = after[:1]
+		}
+	}
+
+	value, found := replaceEntries(*current, given, was, separators)
+	if !found && was != "" {
+		// The rest changed too: deactivate puts back the PATH its virtualenv
+		// was activated with, where what dirvana added is in front of
+		// another value
+		value, _ = replaceEntries(value, before, "", separators)
+		value, _ = replaceEntries(value, after, "", separators)
+	}
+	return &value
+}
+
+// replaceEntries replaces the first occurrence of old in a list that starts
+// and ends at the edge of an entry: /a:/b is not in /home/a:/b. Any character
+// of separators separates two entries.
+func replaceEntries(list, old, replacement, separators string) (string, bool) {
+	if old == "" {
+		return list, false
+	}
+	separates := func(c byte) bool { return strings.IndexByte(separators, c) >= 0 }
+	for from := 0; ; from++ {
+		i := strings.Index(list[from:], old)
+		if i < 0 {
+			return list, false
+		}
+		from += i
+		end := from + len(old)
+		starts := from == 0 || separates(old[0]) || separates(list[from-1])
+		ends := end == len(list) || separates(old[len(old)-1]) || separates(list[end])
+		if starts && ends {
+			return list[:from] + replacement + list[end:], true
+		}
+	}
+}
+
+// lookupEnv returns a variable of this process, nil when it is not set
+func lookupEnv(name string) *string {
+	if value, ok := os.LookupEnv(name); ok {
+		return &value
+	}
+	return nil
+}
+
+// setEnv sets a variable of this process, or unsets it for nil
+func setEnv(name string, value *string) {
+	if value != nil {
+		_ = os.Setenv(name, *value)
+	} else {
+		_ = os.Unsetenv(name)
+	}
 }
 
 // GenerateSelfReferenceReset generates the code doing in the session what
-// ResetSelfReferences did here for reset, and dropping the recorded values.
-// It goes before the code defining the variables again.
-func GenerateSelfReferenceReset(prev State, reset []string, shell string) string {
+// ResetSelfReferences, which returned these, did here, and dropping the
+// recorded values. It goes before the code defining the variables again.
+func GenerateSelfReferenceReset(next State, reset []string, shell string) string {
 	var out strings.Builder
 	for _, name := range reset {
-		if origin := prev.Env[name]; origin != nil {
+		if origin := next.Env[name]; origin != nil {
 			out.WriteString(exportLine(shell, name, *origin) + "\n")
 		} else {
 			out.WriteString(unsetLine(shell, name) + "\n")
 		}
-	}
-	for _, name := range sortedKeys(prev.Env) {
-		if _, ok := os.LookupEnv(givenPrefix + name); ok {
-			out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
-		}
+		out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
 	}
 	return out.String()
 }

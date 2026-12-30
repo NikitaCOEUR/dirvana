@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,12 +28,18 @@ const (
 	// EnvNamePattern is what every shell accepts as a variable name
 	EnvNamePattern = "^[A-Za-z_][A-Za-z0-9_]*$"
 
+	// ReservedPattern is what dirvana calls its own variables and functions.
+	// DIRVANA_ENABLED set by a config would turn dirvana off in the session,
+	// project loaded for good, and DIRVANA_STATE is what undoes the project.
+	ReservedPattern = "^(DIRVANA_|__dirvana)"
+
 	unquotable = "\\s\\x00-\\x1f\\x7f\"'`$\\\\;&|<>(){}\\[\\]*?!#=/~^"
 )
 
 var (
 	validName    = regexp.MustCompile(NamePattern)
 	validEnvName = regexp.MustCompile(EnvNamePattern)
+	reservedName = regexp.MustCompile(ReservedPattern)
 )
 
 // decoder turns the parsed form of a config file into a Config
@@ -79,7 +86,25 @@ func (d *decoder) decode(raw map[string]any) (*Config, error) {
 
 	cfg.LocalOnly = d.flag(raw, "local_only")
 	cfg.IgnoreGlobal = d.flag(raw, "ignore_global")
+	cfg.Templated = holdsTemplate(raw)
 	return cfg, d.broken
+}
+
+// holdsTemplate reports whether a string anywhere in value may be a template
+func holdsTemplate(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.Contains(v, "{{")
+	case []any:
+		return slices.ContainsFunc(v, holdsTemplate)
+	case map[string]any:
+		for _, item := range v {
+			if holdsTemplate(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (d *decoder) problem(field, format string, args ...any) {
@@ -141,6 +166,10 @@ func (d *decoder) flag(raw map[string]any, key string) bool {
 
 // name checks what a definition is called
 func (d *decoder) name(at, name string, valid *regexp.Regexp) bool {
+	if reservedName.MatchString(name) {
+		d.problem(at, "%q is reserved: names starting with DIRVANA_ or __dirvana are dirvana's own", name)
+		return false
+	}
 	if valid.MatchString(name) {
 		return true
 	}
@@ -164,7 +193,20 @@ func (d *decoder) text(at string, m map[string]any, key string) string {
 		d.problem(at+"/"+key, "Must be a string, not %s", kindOf(v))
 		return ""
 	}
-	return expandTemplate(s, d.vars)
+	return d.expand(at+"/"+key, s)
+}
+
+// expand expands the templates of a string. One that asks for too much makes
+// the file unusable: those after it are not even tried.
+func (d *decoder) expand(at, s string) string {
+	if d.broken != nil {
+		return s
+	}
+	expanded, err := expandTemplate(s, d.vars)
+	if err != nil {
+		d.breaks(at, "%s", err)
+	}
+	return expanded
 }
 
 // alias decodes one alias. An alias without a usable command is kept: running
@@ -175,7 +217,7 @@ func (d *decoder) alias(at string, value any) (AliasConfig, bool) {
 
 	switch v := value.(type) {
 	case string:
-		alias.Command = expandTemplate(v, d.vars)
+		alias.Command = d.expand(at, v)
 	case map[string]any:
 		alias.Command = d.text(at, v, "command")
 		alias.Else = d.text(at, v, "else")
@@ -229,13 +271,13 @@ func (d *decoder) when(at string, value any) *When {
 		at := at + "/" + key
 		switch key {
 		case "file":
-			w.File = d.condition(at, m[key], d.vars)
+			w.File = d.condition(at, m[key], true)
 		case "dir":
-			w.Dir = d.condition(at, m[key], d.vars)
+			w.Dir = d.condition(at, m[key], true)
 		case "var":
-			w.Var = d.condition(at, m[key], nil)
+			w.Var = d.condition(at, m[key], false)
 		case "command":
-			w.Command = d.condition(at, m[key], nil)
+			w.Command = d.condition(at, m[key], false)
 		case "all":
 			w.All = d.whens(at, m[key])
 		case "any":
@@ -257,8 +299,8 @@ func (d *decoder) when(at string, value any) *When {
 	return w
 }
 
-// condition decodes what a condition tests, a template where vars are given
-func (d *decoder) condition(at string, value any, vars map[string]string) string {
+// condition decodes what a condition tests, which some take as a template
+func (d *decoder) condition(at string, value any, template bool) string {
 	s, ok := value.(string)
 	switch {
 	case !ok:
@@ -268,10 +310,10 @@ func (d *decoder) condition(at string, value any, vars map[string]string) string
 		// Left out, it would leave a weaker guard than the one written
 		d.problem(at, "Is empty")
 		return ""
-	case vars == nil:
+	case !template:
 		return s
 	}
-	return expandTemplate(s, vars)
+	return d.expand(at, s)
 }
 
 func (d *decoder) whens(at string, value any) []When {
@@ -296,7 +338,7 @@ func (d *decoder) function(at string, value any) (string, bool) {
 		d.problem(at, "Must be a string, not %s", kindOf(value))
 		return "", false
 	}
-	body = expandTemplate(body, d.vars)
+	body = d.expand(at, body)
 	for _, line := range strings.Split(body, "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
 			return body, true
@@ -313,10 +355,18 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 	m, isMap := value.(map[string]any)
 	if !isMap {
 		s, ok := d.scalar(at, value)
-		v.set(&v.Value, name, s, d.vars)
+		v.Value = d.envText(at, name, s, &v)
 		return v, ok
 	}
 
+	if prepend, present := m["prepend"]; present {
+		if len(m) > 1 {
+			d.problem(at, "prepend adds to the variable, and cannot go with value or sh")
+			return v, false
+		}
+		v.Prepend = d.entries(at+"/prepend", prepend)
+		return v, len(v.Prepend) > 0
+	}
 	if sh, present := m["sh"]; present {
 		s, ok := sh.(string)
 		switch {
@@ -325,27 +375,63 @@ func (d *decoder) envVar(at, name string, value any) (EnvVar, bool) {
 		case strings.TrimSpace(s) == "":
 			d.problem(at+"/sh", "Shell command is empty")
 		default:
-			v.set(&v.Sh, name, s, d.vars)
+			v.Sh = d.envText(at+"/sh", name, s, &v)
 			v.SelfReferencing = v.SelfReferencing || mentions(v.Sh, name)
 			return v, true
 		}
 	}
 	if static, present := m["value"]; present {
 		s, ok := d.scalar(at, static)
-		v.set(&v.Value, name, s, d.vars)
+		v.Value = d.envText(at, name, s, &v)
 		return v, ok
 	}
 	if _, present := m["sh"]; !present {
-		d.problem(at, "Must have a value or a sh command")
+		d.problem(at, "Must have a value, entries to prepend or a sh command")
 	}
 	return v, false
 }
 
-// set expands text into one of v's fields, noting whether its template reads
-// the variable itself, which no longer shows once expanded
-func (v *EnvVar) set(field *string, name, text string, vars map[string]string) {
-	*field = expandTemplate(text, vars)
+// entries decodes what to put in front of a list such as PATH. A relative
+// entry starts from the directory of the config: in PATH, it would otherwise
+// be looked for in whatever directory the user is.
+func (d *decoder) entries(at string, value any) []string {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		d.problem(at, "Must be a list of entries, with at least one")
+		return nil
+	}
+	entries := make([]string, len(items))
+	for i, item := range items {
+		at := at + "/" + strconv.Itoa(i)
+		s, ok := item.(string)
+		if !ok {
+			d.problem(at, "Must be a string, not %s", kindOf(item))
+			return nil
+		}
+		entry := d.expand(at, s)
+		switch {
+		case strings.TrimSpace(entry) == "":
+			d.problem(at, "Is empty, which would mean the current directory")
+			return nil
+		case strings.Contains(entry, ListSeparator):
+			d.problem(at, "Holds %q, which separates entries: write them apart", ListSeparator)
+			return nil
+		case strings.HasPrefix(entry, "~"):
+			d.problem(at, `~ is not expanded: use {{ env "HOME" }}`)
+			return nil
+		case !filepath.IsAbs(entry):
+			entry = filepath.Join(d.vars["DIRVANA_DIR"], entry)
+		}
+		entries[i] = entry
+	}
+	return unique(entries)
+}
+
+// envText expands the definition of a variable, noting in v whether its
+// template reads the variable itself, which no longer shows once expanded
+func (d *decoder) envText(at, name, text string, v *EnvVar) string {
 	v.SelfReferencing = strings.Contains(text, "{{") && mentions(text, name)
+	return d.expand(at, text)
 }
 
 // mentions reports whether text holds name as a whole word

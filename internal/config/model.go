@@ -1,6 +1,13 @@
 package config
 
-import "maps"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+)
 
 // Config is a dirvana configuration as the rest of dirvana uses it: every
 // value has its final type, templates are expanded, and what no shell could
@@ -11,6 +18,9 @@ type Config struct {
 	Env          map[string]EnvVar
 	LocalOnly    bool
 	IgnoreGlobal bool
+	// Templated says a template was expanded: the same files can give
+	// something else from another directory or with another environment
+	Templated bool
 }
 
 // AliasConfig is an alias. The persistent cache stores it as is.
@@ -24,11 +34,13 @@ type AliasConfig struct {
 	Else         string // Fallback command if conditions are not met
 }
 
-// EnvVar is an environment variable: a static value, or a shell command
-// whose output is the value
+// EnvVar is an environment variable: a static value, a shell command whose
+// output is the value, or entries to put in front of whatever the session
+// has. Merging can leave entries to put in front of a command's output.
 type EnvVar struct {
-	Value string
-	Sh    string
+	Value   string
+	Sh      string
+	Prepend []string
 	// SelfReferencing says the definition reads the variable itself, such as
 	// a PATH that puts a directory in front of $PATH
 	SelfReferencing bool
@@ -44,17 +56,89 @@ func newConfig() *Config {
 }
 
 // GetEnvVars returns the environment variables apart: name to value for the
-// static ones, name to shell command for the others
+// static ones, name to shell command for the others. Lists has those that
+// only add entries to what the session has.
 func (c *Config) GetEnvVars() (static, shell map[string]string) {
 	static, shell = make(map[string]string), make(map[string]string)
 	for name, v := range c.Env {
-		if v.Sh != "" {
+		switch {
+		case v.Sh != "":
 			shell[name] = v.Sh
-		} else {
+		case len(v.Prepend) == 0:
 			static[name] = v.Value
 		}
 	}
 	return static, shell
+}
+
+// Lists returns the entries to put in front of what the session has, by
+// variable
+func (c *Config) Lists() map[string][]string {
+	lists := make(map[string][]string)
+	for name, v := range c.Env {
+		if v.Sh == "" && len(v.Prepend) > 0 {
+			lists[name] = v.Prepend
+		}
+	}
+	return lists
+}
+
+// ShPrefixes returns what goes in front of the output of commands, for the
+// variables a parent sets with one and a child adds entries to
+func (c *Config) ShPrefixes() map[string]string {
+	prefixes := make(map[string]string)
+	for name, v := range c.Env {
+		if v.Sh != "" && len(v.Prepend) > 0 {
+			prefixes[name] = strings.Join(v.Prepend, ListSeparator) + ListSeparator
+		}
+	}
+	return prefixes
+}
+
+// over returns v as a child defines it where the parent has another. Only
+// entries add up: anything else replaces the variable.
+func (v EnvVar) over(parent EnvVar) EnvVar {
+	if len(v.Prepend) == 0 {
+		return v
+	}
+	if parent.Sh == "" && len(parent.Prepend) == 0 {
+		parent.Value = JoinList(v.Prepend, parent.Value)
+		return parent
+	}
+	parent.Prepend = unique(append(slices.Clone(v.Prepend), parent.Prepend...))
+	return parent
+}
+
+// ListSeparator separates the entries of PATH and its like
+const ListSeparator = ":"
+
+// JoinList puts entries in front of a list, which may be empty
+func JoinList(entries []string, list string) string {
+	joined := strings.Join(entries, ListSeparator)
+	if list == "" {
+		// Nothing after a separator would mean the current directory
+		return joined
+	}
+	return joined + ListSeparator + list
+}
+
+// unique drops the entries already seen
+func unique(entries []string) []string {
+	var kept []string
+	for _, entry := range entries {
+		if !slices.Contains(kept, entry) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
+// Digest identifies everything the configuration defines, templates expanded
+func (c *Config) Digest() string {
+	// Marshalling strings, booleans and maps cannot fail; map keys come sorted
+	data, _ := json.Marshal([]any{c.Aliases, c.Functions, c.Env})
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16])
 }
 
 // SelfReferencingEnv returns the variables defined from their own value
@@ -79,6 +163,7 @@ func Merge(parent, child *Config) *Config {
 	merged := newConfig()
 	merged.LocalOnly = child.LocalOnly
 	merged.IgnoreGlobal = child.IgnoreGlobal
+	merged.Templated = parent.Templated || child.Templated
 
 	// Parent first, child overrides
 	maps.Copy(merged.Aliases, parent.Aliases)
@@ -92,7 +177,12 @@ func Merge(parent, child *Config) *Config {
 	}
 	maps.Copy(merged.Aliases, child.Aliases)
 	maps.Copy(merged.Functions, child.Functions)
-	maps.Copy(merged.Env, child.Env)
+	for name, v := range child.Env {
+		if inherited, ok := parent.Env[name]; ok {
+			v = v.over(inherited)
+		}
+		merged.Env[name] = v
+	}
 
 	return merged
 }
