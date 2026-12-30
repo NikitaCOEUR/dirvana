@@ -57,11 +57,11 @@ Also: configs that [inherit and override](https://nikitacoeur.github.io/dirvana/
 ## Install
 
 ```bash
-go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest
+curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | sh
 dirvana setup      # adds one line to your shell's rc file: open a new terminal after it
 ```
 
-No Go? There are [binaries and an aqua package](https://nikitacoeur.github.io/dirvana/docs/installation/) for Linux and macOS.
+The [script](docs/static/install.sh) puts the latest binary in `~/.local/bin`, for Linux and macOS, after checking it against the release's checksums. You can also [download it yourself, use aqua or `go install`](https://nikitacoeur.github.io/dirvana/docs/installation/).
 
 Then, in a project:
 

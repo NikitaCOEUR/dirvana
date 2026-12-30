@@ -13,6 +13,19 @@ You need bash, zsh or fish on Linux, macOS or WSL. The bash that macOS ships, 3.
 ## Get the binary
 
 {{< tabs "install" >}}
+{{< tab "Script" >}}
+```bash
+curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | sh
+```
+
+It puts the latest version in `~/.local/bin`, after checking it against the checksums of the release. Run it again to update. [Read it first](https://nikitacoeur.github.io/dirvana/install.sh) if you like: it is short.
+
+To choose the version or the directory:
+
+```bash
+curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | DIRVANA_VERSION=0.13.0 DIRVANA_BIN_DIR=~/bin sh
+```
+{{< /tab >}}
 {{< tab "Download" >}}
 Pick your platform: `Linux` or `Darwin` (macOS), then `x86_64` or `arm64` (Apple Silicon). The latest version is on the [releases page](https://github.com/NikitaCOEUR/dirvana/releases).
 
@@ -24,7 +37,7 @@ curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}
 ```
 {{< /tab >}}
 {{< tab "Go" >}}
-With Go 1.21 or later, which fetches a newer toolchain by itself when dirvana needs it.
+For those who have Go already, 1.21 or later, which fetches a newer toolchain by itself when dirvana needs it.
 
 ```bash
 go install github.com/NikitaCOEUR/dirvana/cmd/dirvana@latest
