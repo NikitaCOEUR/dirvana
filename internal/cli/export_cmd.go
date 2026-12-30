@@ -156,7 +156,7 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 	// Loaded as for a full load, from the environment before dirvana, which
 	// a full load must then find as the session has it
 	_, undoLists := state.TakeBackLists(targetShell)
-	next, reset, undo := state.ResetSelfReferences()
+	next, reset, undo := state.ResetEnv()
 	cfg, _, err := comps.config.LoadHierarchyWithAuth(currentDir, comps.auth)
 	undo()
 	undoLists()
@@ -176,10 +176,10 @@ func recompute(currentDir string, session shell.Loaded, state shell.State, targe
 	// Templates have their value already: only the commands start over
 	again := slices.Sorted(maps.Keys(shellEnv))
 	if len(reset) > 0 {
-		next, reset, _ = state.ResetSelfReferences(again...)
+		next, reset, _ = state.ResetEnv(again...)
 	}
 	comps.shell.WithShell(targetShell).WithSelfReferencing(cfg.SelfReferencingEnv()).WithShPrefixes(cfg.ShPrefixes())
-	return shell.GenerateSelfReferenceReset(next, reset, targetShell) +
+	return shell.GenerateEnvReset(next, reset, targetShell) +
 		shell.GenerateCleanupCode(state, next, targetShell) + comps.shell.GenerateShellEnv(shellEnv), true
 }
 
@@ -239,9 +239,9 @@ func Export(params ExportParams) error {
 	}
 
 	// Before any config is loaded: templates read the environment
-	prevState, reset, _ := prevState.ResetSelfReferences()
+	prevState, reset, _ := prevState.ResetEnv()
 	takenBack, _ := prevState.TakeBackLists(targetShell)
-	takenBack += shell.GenerateSelfReferenceReset(prevState, reset, targetShell)
+	takenBack += shell.GenerateEnvReset(prevState, reset, targetShell)
 
 	activeChain := core.ActiveConfigChain(currentDir, comps.auth, comps.config)
 	timer.Mark("calc_chain")

@@ -192,6 +192,6 @@ func TestFishReserved(t *testing.T) {
 	}
 	for _, name := range append(slices.Clone(fishReserved), builtins...) {
 		out, _ := exec.Command(bin, "--no-config", "-c", "function "+name+"; end").CombinedOutput()
-		assert.Equal(t, strings.Contains(string(out), "reserved"), Refuses(Fish, name), name)
+		assert.Equal(t, strings.Contains(string(out), "reserved"), slices.Contains(fishReserved, name), name)
 	}
 }

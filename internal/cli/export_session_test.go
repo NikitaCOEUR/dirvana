@@ -136,8 +136,7 @@ func TestExport_RestoresTheValueFromBeforeTheFirstProject(t *testing.T) {
 	// Going straight from one project to another that sets it too: the
 	// value to come back to is still the user's, not the first project's
 	out := session.cd(t, second)
-	assert.Contains(t, out, "export EDITOR='emacs'")
-	assert.NotContains(t, out, "export EDITOR='vim'")
+	assert.Greater(t, strings.Index(out, "export EDITOR='emacs'"), strings.Index(out, "export EDITOR='vim'"), "from the user's value, not the first project's")
 	t.Setenv("EDITOR", "emacs")
 
 	out = session.cd(t, third)

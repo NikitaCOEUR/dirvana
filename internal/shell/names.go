@@ -22,8 +22,25 @@ var fishReserved = []string{
 	"time", "while",
 }
 
-// Refuses reports whether the shell keeps name for itself, so that nothing
-// can be defined under it
+// shellWords are what bash and zsh code is made of, dirvana's own included. As
+// an alias, "if" breaks every line the shell reads from then on; "cd" or
+// "unset" could no longer do their work, leaving the project being one.
+var shellWords = []string{
+	"alias", "autoload", "builtin", "case", "cd", "command", "compdef", "complete", "declare", "do", "done", "elif",
+	"else", "end", "esac", "eval", "exit", "export", "fi", "for", "foreach", "function", "if", "in", "local", "printf",
+	"repeat", "return", "select", "set", "shift", "source", "then", "true", "typeset", "unalias", "unset", "until",
+	"while",
+}
+
+// fishWords are the functions and builtins fish itself, and dirvana in it,
+// would stop working without
+var fishWords = []string{"cd", "commandline", "complete", "contains", "count", "echo", "emit", "exit", "false", "functions", "printf", "source", "true", "type"}
+
+// Refuses reports whether the shell needs name for itself, so that nothing
+// is defined under it
 func Refuses(shell, name string) bool {
-	return shell == Fish && slices.Contains(fishReserved, name)
+	if shell == Fish {
+		return slices.Contains(fishReserved, name) || slices.Contains(fishWords, name)
+	}
+	return slices.Contains(shellWords, name)
 }

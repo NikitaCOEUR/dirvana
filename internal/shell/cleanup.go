@@ -105,27 +105,29 @@ func (s State) Empty() bool {
 	return len(s.Aliases) == 0 && len(s.Functions) == 0 && len(s.Env) == 0 && len(s.Lists) == 0
 }
 
-// ResetSelfReferences takes back, in this process, what dirvana added to the
-// self-referencing variables of the session: all of them, or only those
-// given. PATH: {sh: echo "/x:$PATH"} is evaluated on every load: applied to
-// its own result, it would grow each time.
+// ResetEnv gives back, in this process, the value they had before dirvana to
+// the variables of the session: all of them, or only those given. A config
+// is evaluated from there. PATH: {sh: echo "/x:$PATH"}, applied to its own
+// result, would grow each time, and a template must not read what the project
+// one comes from had set.
 //
-// What the user changed since is kept, and is from then on the value to go
-// back to: with an activated virtualenv, /venv:/x:/usr/bin becomes
-// /venv:/usr/bin. Returned are the state saying so, the names of the
-// variables, and what puts them back as they were in this process.
-func (s State) ResetSelfReferences(only ...string) (next State, reset []string, undo func()) {
+// In a variable defined from its own value, what the user changed since is
+// kept, and is from then on the value to go back to: with an activated
+// virtualenv, /venv:/x:/usr/bin becomes /venv:/usr/bin. Returned are the
+// state saying so, the names of the variables, and what puts them back as
+// they were in this process.
+func (s State) ResetEnv(only ...string) (next State, reset []string, undo func()) {
 	next = s
 	next.Env = maps.Clone(s.Env)
 	before := make(map[string]*string)
 	for _, name := range sortedKeys(s.Env) {
-		given, ok := os.LookupEnv(givenPrefix + name)
-		if !ok || (len(only) > 0 && !slices.Contains(only, name)) {
+		if len(only) > 0 && !slices.Contains(only, name) {
 			continue
 		}
 		reset = append(reset, name)
 		before[name] = lookupEnv(name)
-		if current := before[name]; current == nil || *current != given {
+		given, ok := os.LookupEnv(givenPrefix + name)
+		if current := before[name]; ok && (current == nil || *current != given) {
 			next.Env[name] = withoutGiven(current, given, s.Env[name])
 		}
 		setEnv(name, next.Env[name])
@@ -216,10 +218,9 @@ func setEnv(name string, value *string) {
 	}
 }
 
-// GenerateSelfReferenceReset generates the code doing in the session what
-// ResetSelfReferences, which returned these, did here, and dropping the
+// GenerateEnvReset generates the code doing in the session what ResetEnv, which returned these, did here, and dropping the
 // recorded values. It goes before the code defining the variables again.
-func GenerateSelfReferenceReset(next State, reset []string, shell string) string {
+func GenerateEnvReset(next State, reset []string, shell string) string {
 	var out strings.Builder
 	for _, name := range reset {
 		if origin := next.Env[name]; origin != nil {
@@ -227,7 +228,9 @@ func GenerateSelfReferenceReset(next State, reset []string, shell string) string
 		} else {
 			out.WriteString(unsetLine(shell, name) + "\n")
 		}
-		out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
+		if _, ok := os.LookupEnv(givenPrefix + name); ok {
+			out.WriteString(unsetLine(shell, givenPrefix+name) + "\n")
+		}
 	}
 	return out.String()
 }
@@ -257,8 +260,12 @@ func sortedNames(names []string) []string {
 // be "bash", "zsh" or "fish"; anything else gets bash syntax.
 func GenerateCleanupCode(prev, next State, shell string) string {
 	var lines []string
-	lines = append(lines, generateAliasCleanup(missing(prev.Aliases, next.Aliases), shell)...)
-	lines = append(lines, generateFunctionCleanup(missing(prev.Functions, next.Functions), shell)...)
+	// Names left out were never defined: fish would lose its own cd
+	defined := func(names []string) []string {
+		return slices.DeleteFunc(names, func(name string) bool { return Refuses(shell, name) })
+	}
+	lines = append(lines, generateAliasCleanup(defined(missing(prev.Aliases, next.Aliases)), shell)...)
+	lines = append(lines, generateFunctionCleanup(defined(missing(prev.Functions, next.Functions)), shell)...)
 	lines = append(lines, generateEnvRestore(prev.Env, next.Env, shell)...)
 	if len(lines) > 0 {
 		lines = append([]string{"# Dirvana cleanup"}, lines...)

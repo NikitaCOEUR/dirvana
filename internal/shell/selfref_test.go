@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResetSelfReferences(t *testing.T) {
+func TestResetEnv(t *testing.T) {
 	origin := "/user"
 	state := State{Env: map[string]*string{"DV_PATH": &origin, "DV_NEW": nil, "DV_VENV": &origin, "DV_OWN": &origin, "DV_PLAIN": &origin}}
 	for name, value := range map[string]string{
@@ -23,15 +23,15 @@ func TestResetSelfReferences(t *testing.T) {
 	}
 
 	// Undone, or limited to some, the others are as they were
-	_, reset, undo := state.ResetSelfReferences("DV_VENV")
+	_, reset, undo := state.ResetEnv("DV_VENV")
 	assert.Equal(t, []string{"DV_VENV"}, reset)
 	assert.Equal(t, "/venv:/user", os.Getenv("DV_VENV"))
 	assert.Equal(t, "/proj:/user", os.Getenv("DV_PATH"))
 	undo()
 	assert.Equal(t, "/venv:/proj:/user", os.Getenv("DV_VENV"))
 
-	next, reset, _ := state.ResetSelfReferences()
-	assert.Equal(t, []string{"DV_NEW", "DV_OWN", "DV_PATH", "DV_VENV"}, reset)
+	next, reset, _ := state.ResetEnv()
+	assert.Equal(t, []string{"DV_NEW", "DV_OWN", "DV_PATH", "DV_PLAIN", "DV_VENV"}, reset)
 	assert.Equal(t, "/user", os.Getenv("DV_PATH"))
 	_, set := os.LookupEnv("DV_NEW")
 	assert.False(t, set)
@@ -39,17 +39,18 @@ func TestResetSelfReferences(t *testing.T) {
 	assert.Equal(t, "/mine", os.Getenv("DV_OWN"))
 	assert.Equal(t, "/venv:/user", *next.Env["DV_VENV"], "what leaving goes back to")
 	assert.Equal(t, "/user", *state.Env["DV_VENV"], "the state given is left alone")
-	assert.Equal(t, "value", os.Getenv("DV_PLAIN"))
+	assert.Equal(t, "/user", os.Getenv("DV_PLAIN"), "nothing dirvana set is read by the next config")
 
 	// The session gets the same, and forgets every recorded value
 	for _, sh := range []string{Bash, Zsh, Fish} {
 		t.Run(sh, func(t *testing.T) {
-			code := GenerateSelfReferenceReset(next, reset, sh)
+			code := GenerateEnvReset(next, reset, sh)
 			assert.Contains(t, code, exportLine(sh, "DV_PATH", "/user")+"\n")
 			for _, name := range []string{"DV_NEW", givenPrefix + "DV_PATH", givenPrefix + "DV_NEW", givenPrefix + "DV_VENV"} {
 				assert.Contains(t, code, unsetLine(sh, name)+"\n")
 			}
-			assert.NotContains(t, code, "DV_PLAIN")
+			assert.Contains(t, code, exportLine(sh, "DV_PLAIN", "/user")+"\n")
+			assert.NotContains(t, code, givenPrefix+"DV_PLAIN")
 			assert.Contains(t, code, exportLine(sh, "DV_VENV", "/venv:/user")+"\n")
 		})
 	}

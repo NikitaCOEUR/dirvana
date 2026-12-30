@@ -18,7 +18,7 @@ type Generator struct {
 	// off $PATH and reads the cache it writes.
 	Binary string
 	// SelfReferencing holds the variables defined from their own value; what
-	// they are given is recorded for the next export (see ResetSelfReferences)
+	// they are given is recorded for the next export (see ResetEnv)
 	SelfReferencing map[string]bool
 	// ShPrefixes holds what goes in front of the output of commands
 	ShPrefixes map[string]string
