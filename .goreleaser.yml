@@ -60,7 +60,8 @@ release:
   prerelease: auto
   mode: replace
   name_template: "🧘 Dirvana {{ .Tag }} - Reach Directory Nirvana"
+  # Notes written by hand, .github/releases/<tag>.md, come with their own titles.
   header: |
-    ## What's Changed
+    {{ if not (isEnvSet "RELEASE_NOTES") }}## What's Changed{{ end }}
   footer: |
     **Full Changelog**: https://github.com/NikitaCOEUR/dirvana/compare/{{ .PreviousTag }}...{{ .Tag }}
