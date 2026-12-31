@@ -210,6 +210,13 @@ tasks:
         -e TEST_SHELL={{.SHELL_TYPE}}
         {{.IMAGE_TEST_COMPLETION}}
 
+  test-completion-native:
+    desc: Compare completion with that of the tools on this machine (SHELLS="bash zsh fish")
+    cmds:
+      - go test -count=1 ./tests/completion -run TestNativeCompletion -v
+    env:
+      DIRVANA_NATIVE_SHELLS: '{{.SHELLS | default "bash zsh fish"}}'
+
   test-completion-shell:
     desc: Open interactive shell in completion test container
     deps: [build, build-completion-image]

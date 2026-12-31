@@ -65,7 +65,7 @@ end
 
 # __dirvana_fish_answers asks dirvana to complete the command line. It
 # succeeds with the suggestions, "value<tab>description", in
-# __dirvana_fish_answer, or fails when it has none.
+# __dirvana_fish_answer, or fails when it has none and file names will do.
 function __dirvana_fish_answers
   set -g __dirvana_fish_answer
 
@@ -104,29 +104,45 @@ function __dirvana_fish_answers
   # Call dirvana completion with all words from command line
   set -l bin dirvana
   set -q __dirvana_bin; and set bin $__dirvana_bin
-  set -g __dirvana_fish_answer (DIRVANA_SHELL=fish DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
-  test (count $__dirvana_fish_answer) -gt 0
+  set -g __dirvana_fish_answer (DIRVANA_SHELL=fish DIRVANA_COMP_DIRECTIVE=1 DIRVANA_COMP_CWORD=$cword $bin completion -- $words 2>/dev/null)
+  # The last line says what to do with the others: 4 for no file names when
+  # there is none
+  set -l directive 0
+  if string match -q -r '^:[0-9]$' -- "$__dirvana_fish_answer[-1]"
+    set directive (string sub -s 2 -- $__dirvana_fish_answer[-1])
+    set -e __dirvana_fish_answer[-1]
+  end
+  test (count $__dirvana_fish_answer) -gt 0; or contains -- $directive 4 6
 end
 
-# Registers the completion of aliases that run the given command, "" for none
-function __dirvana_register_completion -a cmd
+# Registers the completion of aliases that run the given command, "" for none,
+# with the arguments they give it: gco=checkout
+function __dirvana_register_completion -a tool
   # Fish keeps every rule it is given: one per load would pile up
   set -l all "$argv"
   contains -- $all $__dirvana_fish_registered_all; and return 0
   set -g -a __dirvana_fish_registered_all $all
+  set -l plain
   set -l names
-  for name in $argv[2..]
-    contains -- "$name $cmd" $__dirvana_fish_registered; or set -a names $name
+  for alias in $argv[2..]
+    contains -- "$alias $tool" $__dirvana_fish_registered; and continue
+    set -g -a __dirvana_fish_registered "$alias $tool"
+    set -l parts (string split -m 1 = -- $alias)
+    set -a names $parts[1]
+    # Wrapping gives an alias all that fish knows about its command, with the
+    # arguments the alias gives it. A command wrapped in an alias of its own
+    # name has that already.
+    if test -z "$tool"; or test "$parts[1]" = "$tool"
+      continue
+    else if set -q parts[2]
+      complete -c $parts[1] -w "$tool $parts[2]"
+    else
+      set -a plain $alias
+    end
   end
   set -q names[1]; or return 0
-  set -g -a __dirvana_fish_registered $names" $cmd"
-  # Wrapping gives an alias all that fish knows about its command. A command
-  # wrapped in an alias of its own name has that already.
-  if test -n "$cmd"
-    set -l others (string match -v -- $cmd $names)
-    set -q others[1]; and complete -c$others -w $cmd
-  end
+  set -q plain[1]; and complete -c$plain -w $tool
   # The condition asks dirvana, once: with an answer, it is offered and file
   # names are not; without one, fish goes on as for any command.
-  complete -c$names -f -n "__dirvana_fish_answers $cmd" -a '$__dirvana_fish_answer'
+  complete -c$names -f -n "__dirvana_fish_answers $tool" -a '$__dirvana_fish_answer'
 end

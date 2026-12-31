@@ -23,6 +23,23 @@ type CompletionParams struct {
 	LogLevel  string
 	Words     []string // Words in the command line (COMP_WORDS)
 	CWord     int      // Index of word being completed (COMP_CWORD)
+	// Directive has a last line tell the shell what to do with the
+	// suggestions. Functions loaded before an update do not ask for it.
+	Directive bool
+}
+
+// directive is the last line of the suggestions for a shell, in the way of
+// Cobra: a colon and the sum of 2, for no space after a suggestion, and 4, for
+// no file names when there is none
+func directive(noSpace, noFiles bool) string {
+	sum := 0
+	if noSpace {
+		sum += completion.ShellCompDirectiveNoSpace
+	}
+	if noFiles {
+		sum += completion.ShellCompDirectiveNoFileComp
+	}
+	return fmt.Sprintf(":%d", sum)
 }
 
 // resolveCompletionCommand looks up the actual command for an alias and its completion override
@@ -155,10 +172,18 @@ func Completion(params CompletionParams) error {
 		return nil
 	}
 
-	// Parse the base command
-	cmdParts := strings.Fields(completionCmd)
+	// Find the command the arguments go to
+	env, cmdParts := shell.ParseCommand(completionCmd)
 	if len(cmdParts) == 0 {
 		return nil
+	}
+	// The tool answers for what it will run on: another KUBECONFIG has other
+	// pods. Those that can run code only do when the alias itself runs.
+	for _, assignment := range env {
+		name, value, _ := strings.Cut(assignment, "=")
+		if !slices.Contains(runsCode, name) {
+			_ = os.Setenv(name, value)
+		}
 	}
 
 	baseCmd := cmdParts[0]
@@ -218,6 +243,7 @@ func Completion(params CompletionParams) error {
 		Msg("Filtered completions")
 
 	// Output suggestions
+	noSpace := len(filtered) > 0
 	for _, suggestion := range filtered {
 		suggestion.Value = typed.Reply(detectTargetShell(), suggestion.Value)
 		if suggestion.Description != "" {
@@ -225,6 +251,10 @@ func Completion(params CompletionParams) error {
 		} else {
 			fmt.Println(suggestion.Value)
 		}
+		noSpace = noSpace && suggestion.NoSpace
+	}
+	if params.Directive {
+		fmt.Println(directive(noSpace, result.NoFiles))
 	}
 
 	return nil

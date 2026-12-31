@@ -54,6 +54,16 @@ TEST_SHELL=bash task test-completion-shell
 TEST_SHELL=zsh task test-completion-shell
 ```
 
+### Against the tools' own completion
+
+```bash
+task test-completion-native SHELLS="bash fish"
+```
+
+`native_test.go` types the same lines twice in real terminals, <kbd>Tab</kbd> included: once with the completion a tool ships for bash, once with a dirvana alias. What is left on the line and the candidates must be the same. It covers about forty tools and skips those that are not installed. `DIRVANA_NATIVE_TOOL=git` runs one of them.
+
+A case where dirvana should differ says why, in its `differs` field.
+
 ## Adding New Tools
 
 To add a new tool to test:

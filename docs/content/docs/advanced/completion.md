@@ -16,6 +16,10 @@ aliases:
 
 `k get po` completes pods, and `gco` completes branches, in bash, zsh and fish.
 
+Variables, `sudo` and pipes in front do not get in the way: `KUBECONFIG=~/.kube/prod kubectl` completes with the pods of that cluster, and `cd app && npm run` with the scripts npm finds where you are. Only a command with a `$(…)`, a redirection or a subshell needs a `completion` of its own.
+
+When you leave the project, a command that had the name of an alias gets its own completion back.
+
 ## When the command is a wrapper
 
 Name the command whose completion you want:
@@ -47,10 +51,12 @@ In your global config (`dirvana edit --global`), that works in every project. It
 
 In zsh and fish, the completion your shell already has for the command comes first. Otherwise, and always in bash, dirvana finds them, in this order:
 
-1. a bash completion script installed on the system, or one from dirvana's [registry](https://github.com/NikitaCOEUR/dirvana/tree/main/registry);
-2. the command itself, through the protocol it speaks: Cobra (`kubectl`, `helm`), urfave/cli v3, or `COMP_LINE` (`terraform`, `vault`).
+1. the command itself, through the protocol it speaks: Cobra (`kubectl`, `helm`, `docker`), urfave/cli, or `COMP_LINE` (`terraform`, `vault`);
+2. a bash completion script installed on the system or in your home;
+3. the script the command prints, for those known to have one: `aws`, `bat`, `black`, `bun`, `cargo`, `delta`, `deno`, `fd`, `flask`, `gcloud`, `gsutil`, `just`, `mise`, `node`, `npm`, `pip`, `pnpm`, `poetry`, `rg`, `rustup`, `starship`, `task`, `uv`, `uvx`;
+4. dirvana's [registry](https://github.com/NikitaCOEUR/dirvana/tree/main/registry) of scripts.
 
-Asking a command means running it, so dirvana reads its file first. It only asks a compiled program that contains the marks of a protocol. A script, or a program such as `make`, is never run to complete its arguments.
+Asking a command means running it, so dirvana reads its file first. It only asks a compiled program that contains the marks of a protocol. A program such as `make` is never run to complete its arguments, nor is a script of a project. The commands of the third line are asked for their script once per version, and only when they are the ones you have outside of the project.
 
 The first tries happen in an empty temporary directory. Once a protocol has answered, it is remembered for 24 hours, for that very file: another program of the same name is looked at afresh.
 

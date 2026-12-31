@@ -50,7 +50,7 @@ func TestNewEngine(t *testing.T) {
 		names = append(names, c.name)
 	}
 	// Persisted in the detection cache: renaming one forgets every detection
-	assert.Equal(t, []string{"Cobra", "Flag", "Env", "Script"}, names)
+	assert.Equal(t, []string{"Cobra", "Flag", "FlagV2", "Env", "Script"}, names)
 	assert.NotNil(t, engine.detectionCache)
 }
 
@@ -305,7 +305,7 @@ func TestEngine_Complete_UseKeepsDetectionAlive(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cacheDir := t.TempDir()
 			detected := time.Now().Add(-23 * time.Hour)
-			data, err := json.Marshal(map[string]CacheEntry{"tool": {CompleterType: "Mock", Timestamp: detected}})
+			data, err := json.Marshal(map[string]CacheEntry{"tool": {Version: detectionVersion, CompleterType: "Mock", Timestamp: detected}})
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "completion-detection.json"), data, 0o600))
 

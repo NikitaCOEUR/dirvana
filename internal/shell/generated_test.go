@@ -98,12 +98,12 @@ func TestGenerated_CompletionCommandNotAName(t *testing.T) {
 	}
 }
 
-func TestBaseCommand_OnlyCommandNames(t *testing.T) {
-	assert.Equal(t, "kubectl", baseCommand("kubectl get pods"))
-	assert.Equal(t, "./deploy.sh", baseCommand("./deploy.sh prod"))
-	assert.Equal(t, "", baseCommand("(cd sub && make)"))
-	assert.Equal(t, "", baseCommand(`"/opt/My App/tool" x`))
-	assert.Equal(t, "", baseCommand("$EDITOR file"))
+func TestNativeCommand_OnlyPlainWords(t *testing.T) {
+	assert.Equal(t, "kubectl get pods", nativeCommand("kubectl get pods"))
+	assert.Equal(t, "./deploy.sh prod", nativeCommand("./deploy.sh prod"))
+	assert.Equal(t, "", nativeCommand("(cd sub && make)"))
+	assert.Equal(t, "", nativeCommand(`"/opt/My App/tool" x`))
+	assert.Equal(t, "", nativeCommand("$EDITOR file"))
 }
 
 // With no shell identified, the generator writes bash: completion code for

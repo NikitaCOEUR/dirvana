@@ -392,13 +392,18 @@ func missing(prev, next []string) []string {
 
 // generateAliasCleanup generates the command removing aliases: real ones in
 // bash, functions elsewhere (see Generate). A bash function the user has under
-// the same name stays. Completions are left in place: once the alias is gone,
-// its completion is no longer reached through it.
+// the same name stays. A command of the same name gets the completion it had
+// back: dirvana, which has none for it outside of the project, would still be
+// asked. In fish, both apply together.
 func generateAliasCleanup(aliases []string, shell string) []string {
-	if len(aliases) == 0 || shell == Fish || shell == Zsh {
+	if len(aliases) == 0 || shell == Fish {
 		return generateFunctionCleanup(aliases, shell)
 	}
-	return []string{unalias(aliases...)}
+	restore := fmt.Sprintf("if typeset -f __dirvana_restore_completion >/dev/null; then __dirvana_restore_completion %s; fi", strings.Join(aliases, " "))
+	if shell == Zsh {
+		return append(generateFunctionCleanup(aliases, shell), restore)
+	}
+	return []string{unalias(aliases...), restore}
 }
 
 // generateFunctionCleanup generates the command removing functions, without

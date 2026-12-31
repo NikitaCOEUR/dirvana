@@ -64,37 +64,47 @@ func (c *CobraCompleter) probeMarker() string { return "__complete" }
 
 // Complete executes the tool's __complete command and parses the output
 func (c *CobraCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
+	got, err := c.answer(ctx, tool, args)
+	return got.suggestions, err
+}
+
+func (c *CobraCompleter) answer(ctx context.Context, tool string, args []string) (answer, error) {
 	// Build the __complete command
 	// tool __complete <args...>
 	completeArgs := append([]string{"__complete"}, args...)
 
 	output, err := execWithTimeout(ctx, tool, completeArgs...)
 	if err != nil {
-		return nil, err
+		return answer{}, err
 	}
 
 	suggestions, directive := parseCobraOutput(output)
 
 	// Cobra's own scripts drop everything that comes with an error
 	if directive&ShellCompDirectiveError != 0 {
-		return nil, nil
+		return answer{}, nil
 	}
 
 	// Handle directives that require file/directory completion
 	if directive&ShellCompDirectiveFilterFileExt != 0 {
 		// Suggestions are file extensions, list files matching those extensions
-		return c.completeFilesWithExtensions(suggestions, args)
+		return answer{suggestions: c.completeFilesWithExtensions(suggestions, args)}, nil
 	}
 
 	if directive&ShellCompDirectiveFilterDirs != 0 {
 		// Only show directories
-		return c.completeDirectories(args)
+		return answer{suggestions: c.completeDirectories(args), noFiles: true}, nil
 	}
 
 	if directive&ShellCompDirectiveKeepOrder == 0 {
 		sortSuggestions(suggestions)
 	}
-	return suggestions, nil
+	if directive&ShellCompDirectiveNoSpace != 0 {
+		for i := range suggestions {
+			suggestions[i].NoSpace = true
+		}
+	}
+	return answer{suggestions: suggestions, noFiles: directive&ShellCompDirectiveNoFileComp != 0}, nil
 }
 
 // parseCobraOutput parses Cobra completion output format:
@@ -136,7 +146,7 @@ func parseCobraOutput(output []byte) ([]Suggestion, int) {
 
 // completeFilesWithExtensions lists files matching the given extensions
 // extensions are provided as suggestions (e.g., "json", "yaml", "yml")
-func (c *CobraCompleter) completeFilesWithExtensions(extensionSuggestions []Suggestion, args []string) ([]Suggestion, error) {
+func (c *CobraCompleter) completeFilesWithExtensions(extensionSuggestions []Suggestion, args []string) []Suggestion {
 	// Extract extensions from suggestions
 	extensions := make([]string, 0, len(extensionSuggestions))
 	for _, s := range extensionSuggestions {
@@ -150,12 +160,12 @@ func (c *CobraCompleter) completeFilesWithExtensions(extensionSuggestions []Sugg
 	// Directories are always kept, so the user can navigate into them
 	return listPathCandidates(args, func(entry os.DirEntry) bool {
 		return entry.IsDir() || slices.Contains(extensions, filepath.Ext(entry.Name()))
-	}), nil
+	})
 }
 
 // completeDirectories lists only directories
-func (c *CobraCompleter) completeDirectories(args []string) ([]Suggestion, error) {
-	return listPathCandidates(args, os.DirEntry.IsDir), nil
+func (c *CobraCompleter) completeDirectories(args []string) []Suggestion {
+	return listPathCandidates(args, os.DirEntry.IsDir)
 }
 
 // listPathCandidates lists the entries of the directory the word being
@@ -178,11 +188,7 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	if searchDir == "" {
 		searchDir = "."
 	}
-	if below, ok := strings.CutPrefix(searchDir, "~/"); ok {
-		if home, err := os.UserHomeDir(); err == nil {
-			searchDir = filepath.Join(home, below)
-		}
-	}
+	searchDir = expandHome(searchDir)
 
 	entries, err := os.ReadDir(searchDir)
 	if err != nil {
@@ -213,6 +219,16 @@ func listPathCandidates(args []string, keep func(os.DirEntry) bool) []Suggestion
 	}
 
 	return suggestions
+}
+
+// expandHome returns the path ~/ stands for, as typed otherwise
+func expandHome(path string) string {
+	if below, ok := strings.CutPrefix(path, "~/"); ok {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, below)
+		}
+	}
+	return path
 }
 
 // linkedEntry is a symlink that answers IsDir for its target

@@ -3,8 +3,10 @@ package completion
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/trace"
 )
@@ -22,12 +24,19 @@ type namedCompleter struct {
 	Completer
 }
 
-// NewEngine creates a new completion engine with all strategies
+// preferredGrace is how long an answer waits for that of a completer listed
+// before its own. Only the first completion of a tool pays it.
+const preferredGrace = 500 * time.Millisecond
+
+// NewEngine creates a new completion engine with all strategies, the
+// preferred ones first: a tool that answers for itself describes what it
+// suggests, which the scripts of docker and others do not
 func NewEngine(cacheDir string) *Engine {
 	return &Engine{
 		completers: []namedCompleter{
 			{"Cobra", NewCobraCompleter()},           // kubectl, helm, etc. - most specific
 			{"Flag", NewFlagCompleter()},             // dirvana, and other Go CLI tools
+			{"FlagV2", newFlagV2Completer()},         // the same, built with older versions
 			{"Env", NewEnvCompleter()},               // terraform, consul, vault, nomad, etc.
 			{"Script", NewScriptCompleter(cacheDir)}, // git, docker, systemctl, etc.
 		},
@@ -45,13 +54,17 @@ func (e *Engine) completerNamed(name string) (Completer, bool) {
 	return nil, false
 }
 
-// completerResult holds the result of a parallel completer attempt
+// completerResult holds what the completer at index has to say, if it
+// supports the tool
 type completerResult struct {
-	source      string
-	suggestions []Suggestion
+	index    int
+	answered bool
+	answer   answer
 }
 
-// Complete tries all completers in parallel and returns the first successful result
+// Complete asks the completer known for the tool, or else tries all of them
+// together and returns the answer of the first one, in their order, that has
+// suggestions
 func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	ctx := context.Background()
 	defer trace.Region(ctx, "Engine.Complete")()
@@ -59,29 +72,26 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 	// Check if we already know which completer works for this tool
 	if cachedType := e.detectionCache.Get(tool); cachedType != "" {
 		if completer, ok := e.completerNamed(cachedType); ok {
-			var suggestions []Suggestion
+			var got answer
 			var err error
 			trace.WithRegion(ctx, "completer.Complete(cached:"+cachedType+")", func() {
-				suggestions, err = completer.Complete(ctx, tool, args)
+				got, err = ask(ctx, completer, tool, args)
 			})
 			if err == nil {
 				// An answer confirms the detection: keep it from expiring
 				// while the tool is in use
-				if len(suggestions) > 0 {
+				if len(got.suggestions) > 0 {
 					e.detectionCache.Set(tool, cachedType)
 					_ = e.detectionCache.Save()
 				}
 				// Return immediately, even with empty suggestions
-				return &Result{
-					Suggestions: suggestions,
-					Source:      cachedType + " (cached)",
-				}, nil
+				return got.result(cachedType + " (cached)"), nil
 			}
 		}
 	}
 
 	// Launch all completers in parallel. Cancelling kills the tool runs of
-	// the probes that lost the race once one of them has answered.
+	// the probes still going once there is an answer.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -100,91 +110,94 @@ func (e *Engine) Complete(tool string, args []string) (*Result, error) {
 		}
 	}
 
-	resultChan := make(chan completerResult, len(e.completers))
+	// The buffer holds one result per completer, so sending never blocks
+	results := make(chan completerResult, len(e.completers))
 	var wg sync.WaitGroup
+	// Tool runs are over, and their files closed, before Complete returns
+	defer wg.Wait()
+	defer cancel()
 
-	// Start a goroutine for each completer
-	for _, completer := range e.completers {
+	for i, completer := range e.completers {
 		supportsCtx, supportsTool := ctx, tool
 		if p, ok := completer.Completer.(prober); ok {
 			if !markers[p.probeMarker()] {
+				results <- completerResult{index: i}
 				continue
 			}
 			supportsCtx, supportsTool = probeCtx, probeTool
 		}
 
 		wg.Add(1)
-		go func(c namedCompleter) {
+		go func(i int, c namedCompleter) {
 			defer wg.Done()
-
-			// Check if this completer supports the tool
-			if !c.Supports(supportsCtx, supportsTool, args) {
-				return
+			result := completerResult{index: i}
+			if c.Supports(supportsCtx, supportsTool, args) {
+				got, err := ask(ctx, c.Completer, tool, args)
+				result.answered, result.answer = err == nil, got
 			}
-
-			// Try to complete
-			suggestions, err := c.Complete(ctx, tool, args)
-			if err != nil {
-				return
-			}
-
-			// The buffer holds one result per completer, so this never
-			// blocks; racing it against the deadline in a select dropped
-			// late answers at random
-			resultChan <- completerResult{source: c.name, suggestions: suggestions}
-		}(completer)
+			results <- result
+		}(i, completer)
 	}
 
-	// Close channel when all goroutines are done
-	go func() {
-		wg.Wait()
-		close(resultChan)
-	}()
-
-	// Wait for the first completer that actually produced suggestions.
-	// An empty result must not shadow a slower but richer completer
-	// (e.g. a stub bash-completion script racing ahead of kubectl's own
-	// __complete protocol), so empty results only win when every
-	// completer came back empty — and they are never cached, since they
-	// prove nothing about which protocol the tool speaks.
-	var emptySource string
-	for result := range resultChan {
-		if len(result.suggestions) == 0 {
-			if emptySource == "" {
-				emptySource = result.source
-			}
-			continue
-		}
-
-		source := result.source
+	best, empty := e.collect(results)
+	switch {
+	case best != nil:
+		source := e.completers[best.index].name
 		e.detectionCache.Set(tool, source)
 		_ = e.detectionCache.Save()
-
-		cancel()
-
-		// Wait for all goroutines to finish cleanup
-		// This ensures subprocesses are terminated and files are closed
-		// before we return, preventing test cleanup issues
-		wg.Wait()
-
-		return &Result{
-			Suggestions: result.suggestions,
-			Source:      source,
-		}, nil
+		return best.answer.result(source), nil
+	case empty != nil:
+		return empty.answer.result(e.completers[empty.index].name), nil
+	default:
+		// No completer supported this tool
+		return answer{}.result("none"), nil
 	}
+}
 
-	if emptySource != "" {
-		return &Result{
-			Suggestions: []Suggestion{},
-			Source:      emptySource,
-		}, nil
+// collect returns the result to use among those of all the completers: the
+// first in their order that has suggestions, without waiting much for those
+// before it once there is one. An empty result must not shadow a slower but
+// richer completer (a stub bash-completion script ahead of the tool's own
+// protocol), so it only wins when every completer came back empty. It is
+// never cached, since it proves nothing about which protocol the tool speaks.
+func (e *Engine) collect(results <-chan completerResult) (best, empty *completerResult) {
+	pending := make([]bool, len(e.completers))
+	for i := range pending {
+		pending[i] = true
 	}
+	var grace <-chan time.Time
+	for range e.completers {
+		if best != nil && !slices.Contains(pending[:best.index], true) {
+			break
+		}
+		select {
+		case result := <-results:
+			pending[result.index] = false
+			switch {
+			case !result.answered:
+			case len(result.answer.suggestions) == 0:
+				if empty == nil || result.index < empty.index {
+					empty = &result
+				}
+			case best == nil || result.index < best.index:
+				best = &result
+				if grace == nil {
+					grace = time.After(preferredGrace)
+				}
+			}
+		case <-grace:
+			return best, empty
+		}
+	}
+	return best, empty
+}
 
-	// No completer supported this tool
-	return &Result{
-		Suggestions: []Suggestion{},
-		Source:      "none",
-	}, nil
+// result is the answer as Complete returns it
+func (a answer) result(source string) *Result {
+	if a.suggestions == nil {
+		a.suggestions = []Suggestion{}
+	}
+	return &Result{Suggestions: a.suggestions, NoFiles: a.noFiles, Source: source}
 }
 
 // probeMarkers lists the markers of the completers that run the tool to

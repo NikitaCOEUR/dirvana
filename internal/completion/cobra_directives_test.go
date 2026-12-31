@@ -110,9 +110,8 @@ func TestCobraCompleter_CompleteFilesWithExtensions(t *testing.T) {
 		{Value: "yml", Description: ""},
 	}
 
-	suggestions, err := c.completeFilesWithExtensions(extensionSuggestions, []string{})
+	suggestions := c.completeFilesWithExtensions(extensionSuggestions, []string{})
 
-	assert.NoError(t, err)
 	assert.NotEmpty(t, suggestions)
 
 	// Should include all matching files
@@ -149,9 +148,8 @@ func TestCobraCompleter_CompleteDirectories(t *testing.T) {
 	defer func() { _ = os.Chdir(oldWd) }()
 
 	c := NewCobraCompleter()
-	suggestions, err := c.completeDirectories([]string{})
+	suggestions := c.completeDirectories([]string{})
 
-	assert.NoError(t, err)
 	assert.NotEmpty(t, suggestions)
 
 	// Should only include directories
@@ -182,9 +180,7 @@ func TestCobraCompleter_CompleteFilesWithPrefix(t *testing.T) {
 	extensionSuggestions := []Suggestion{{Value: "json", Description: ""}}
 
 	// Complete with prefix "test"
-	suggestions, err := c.completeFilesWithExtensions(extensionSuggestions, []string{"test"})
-
-	assert.NoError(t, err)
+	suggestions := c.completeFilesWithExtensions(extensionSuggestions, []string{"test"})
 
 	values := make([]string, len(suggestions))
 	for i, s := range suggestions {
@@ -213,9 +209,7 @@ func TestCobraCompleter_SkipsHiddenFiles(t *testing.T) {
 	c := NewCobraCompleter()
 	extensionSuggestions := []Suggestion{{Value: "json", Description: ""}}
 
-	suggestions, err := c.completeFilesWithExtensions(extensionSuggestions, []string{})
-
-	assert.NoError(t, err)
+	suggestions := c.completeFilesWithExtensions(extensionSuggestions, []string{})
 
 	values := make([]string, len(suggestions))
 	for i, s := range suggestions {
@@ -242,10 +236,9 @@ func TestCobraCompleter_HandlesInvalidDirectory(t *testing.T) {
 	extensionSuggestions := []Suggestion{{Value: "json", Description: ""}}
 
 	// Try to complete in non-existent directory
-	suggestions, err := c.completeFilesWithExtensions(extensionSuggestions, []string{"/non/existent/path/file"})
+	suggestions := c.completeFilesWithExtensions(extensionSuggestions, []string{"/non/existent/path/file"})
 
 	// Should return empty, not error (graceful degradation)
-	assert.NoError(t, err)
 	assert.Empty(t, suggestions)
 }
 
@@ -266,9 +259,8 @@ func TestCobraCompleter_NavigatesSubdirectories(t *testing.T) {
 	extensionSuggestions := []Suggestion{{Value: "json", Description: ""}}
 
 	// Complete with subdirectory path
-	suggestions, err := c.completeFilesWithExtensions(extensionSuggestions, []string{"subdir/"})
+	suggestions := c.completeFilesWithExtensions(extensionSuggestions, []string{"subdir/"})
 
-	assert.NoError(t, err)
 	assert.NotEmpty(t, suggestions)
 
 	values := make([]string, len(suggestions))

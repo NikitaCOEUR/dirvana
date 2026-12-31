@@ -159,7 +159,7 @@ func TestDetectionCache_SetRenewsOnlyPastHalfTTL(t *testing.T) {
 
 	// An older one is renewed, so a tool in use never ages out
 	old := time.Now().Add(-cache.ttl/2 - time.Minute)
-	cache.cache["kubectl"] = CacheEntry{CompleterType: "Cobra", Timestamp: old}
+	cache.cache["kubectl"] = CacheEntry{Version: detectionVersion, CompleterType: "Cobra", Timestamp: old}
 	cache.Set("kubectl", "Cobra")
 	assert.True(t, cache.modified)
 	assert.WithinDuration(t, time.Now(), cache.cache["kubectl"].Timestamp, time.Minute)

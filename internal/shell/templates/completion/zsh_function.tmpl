@@ -5,7 +5,7 @@ __dirvana_complete_zsh() {
   local -a completions
   local -a suggestions
   local -a words_array
-  local cword
+  local cword directive=0
 
   # In zsh, CURRENT is 1-based and points to the word being completed
   # For dirvana completion, we need COMP_CWORD to be 0-based and point to the position where we want completions
@@ -29,13 +29,22 @@ __dirvana_complete_zsh() {
 
   # Call dirvana completion with all words from command line
   local IFS=$'\n'
-  suggestions=(${(f)"$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words_array[@]}" 2>/dev/null)"})
+  suggestions=(${(f)"$(DIRVANA_COMP_DIRECTIVE=1 DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words_array[@]}" 2>/dev/null)"})
+
+  # The last line says what to do with the others: 2 for no space after a
+  # suggestion, 4 for no file names when there is none
+  if [[ "${suggestions[-1]-}" == :[0-9] ]]; then
+    directive="${suggestions[-1]#:}"
+    suggestions[-1]=()
+  fi
 
   # Check if we got any suggestions
   if (( ${#suggestions[@]} == 0 )); then
-    # Fallback to file completion
+    (( directive & 4 )) && return 1
+    # Fallback to file completion: in --file=./x, of what follows the =
+    [[ "${words[CURRENT]}" == -*=* ]] && compset -P 1 '*='
     _files
-    return 0
+    return
   fi
 
   # Parse suggestions (format: value\tdescription)
@@ -43,42 +52,93 @@ __dirvana_complete_zsh() {
   # the value itself (nginx:latest) must be escaped or it becomes the start
   # of the description
   local suggestion value desc
+  # More is typed right after those: --output=, src/
+  local -a open
 
   for suggestion in "${suggestions[@]}"; do
     value="${suggestion%%$'\t'*}"
     value="${value//\\/\\\\}"
     value="${value//:/\\:}"
-    if [[ "$suggestion" == *$'\t'* ]]; then
-      desc="${suggestion#*$'\t'}"
-      completions+=("${value}:${desc}")
+    desc="$value"
+    [[ "$suggestion" == *$'\t'* ]] && desc+=":${suggestion#*$'\t'}"
+    if (( directive & 2 )) || [[ "$value" == *[=/] ]]; then
+      open+=("$desc")
     else
-      completions+=("${value}")
+      completions+=("$desc")
     fi
   done
 
   # Use _describe which automatically handles prefix matching in zsh
   # The -V option disables sorting to preserve kubectl's order
-  if _describe -V 'completions' completions; then
-    return 0
-  fi
+  local found=1
+  (( ${#completions} )) && _describe -V 'completions' completions && found=0
+  (( ${#open} )) && _describe -V 'completions' open -S '' && found=0
 
   # If _describe didn't find matches, return error to trigger other matchers
-  return 1
+  return found
 }
 
-# Registers the completion of aliases that run the given command, "" for none.
-# All at once: calls add up on each load.
+# Completes an alias as zsh completes the command it runs, which the line then
+# reads as starting with, arguments included: gco fi as git checkout fi
+__dirvana_complete_native() {
+  local -a command
+  command=(${=__dirvana_native[$service]-})
+  (( ${#command} )) || return 1
+  words=("${command[@]}" "${(@)words[2,-1]}")
+  (( CURRENT += ${#command} - 1 ))
+  curcontext="${curcontext%:*:*}:${command[1]}:"
+  service="${_services[${command[1]}]:-${command[1]}}"
+  eval "${__dirvana_native_function[${command[1]}]}"
+}
+
+# Registers the completion of aliases that run the given command, "" for none,
+# with the arguments they give it (gco=checkout), putting aside the ones commands of the same names have. All at once: calls
+# add up on each load.
 __dirvana_register_completion() {
-    local underlying_cmd="$1"
+    local tool="$1" name native=""
     shift
     # Without compinit there is nothing to register with
-    (( ${+functions[compdef]} )) || return 0
+    (( ${+functions[compdef]} && ${+_comps} )) || return 0
+    typeset -gA __dirvana_aside __dirvana_native __dirvana_native_function
+    # An alias that only gives a command its own name leaves it as it is
+    if [[ -n "$tool" ]] && (( ${@[(Ie)$tool]} )); then
+        __dirvana_restore_completion "$tool"
+        [[ -n "${_comps[$tool]-}" ]] && set -- "${@:#$tool}"
+        (( $# )) || return 0
+    fi
+    for name in "${@%%=*}"; do
+        [[ "${_comps[$name]-}" == __dirvana_* ]] || __dirvana_aside[$name]="${_comps[$name]-}"
+    done
     # The completion zsh has for the command, loaded or autoloadable. whence
     # would tell too, but searches all of $PATH when there is none.
-    if [[ -n "$underlying_cmd" ]] &&
-        { { (( ${+_comps} )) && (( ${+_comps[$underlying_cmd]} )) } || (( ${+functions[_${underlying_cmd}]} )) }; then
-        compdef "${@/%/=$underlying_cmd}" 2>/dev/null
-        return 0
+    if [[ -n "$tool" ]]; then
+        native="${_comps[$tool]-}"
+        [[ "$native" == __dirvana_* ]] && native="${__dirvana_aside[$tool]-}"
+        [[ -z "$native" ]] && (( ${+functions[_$tool]} )) && native="_$tool"
     fi
-    compdef __dirvana_complete_zsh "$@" 2>/dev/null || true
+    if [[ -n "$native" ]]; then
+        __dirvana_native_function[$tool]="$native"
+        for name in "$@"; do
+            __dirvana_native[${name%%=*}]="$tool"
+            [[ "$name" == *=* ]] && __dirvana_native[${name%%=*}]+=" ${name#*=}"
+        done
+        compdef __dirvana_complete_native "${@%%=*}" 2>/dev/null || true
+    else
+        compdef __dirvana_complete_zsh "${@%%=*}" 2>/dev/null || true
+    fi
+}
+
+# Gives commands back the completion they had before the aliases of the same
+# names, now removed
+__dirvana_restore_completion() {
+    local name
+    for name in "$@"; do
+        (( ${+__dirvana_aside} && ${+__dirvana_aside[$name]} )) || continue
+        if [[ -n "${__dirvana_aside[$name]}" ]]; then
+            _comps[$name]="${__dirvana_aside[$name]}"
+        else
+            unset "_comps[$name]"
+        fi
+        unset "__dirvana_aside[$name]"
+    done
 }

@@ -230,7 +230,7 @@ func TestEngine_Complete_AquaTool(t *testing.T) {
 		wd := enterTempDir(t)
 		require.NoError(t, os.WriteFile(filepath.Join(wd, "aqua.yaml"), nil, 0o644))
 		cacheDir := t.TempDir()
-		data, err := json.Marshal(map[string]CacheEntry{"faketool": {CompleterType: "Cobra", Timestamp: time.Now(), File: toolFile("faketool")}})
+		data, err := json.Marshal(map[string]CacheEntry{"faketool": {Version: detectionVersion, CompleterType: "Cobra", Timestamp: time.Now(), File: toolFile("faketool")}})
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(detectionCachePath(cacheDir), data, 0o600))
 
