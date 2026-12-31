@@ -270,3 +270,19 @@ func TestCobraCompleter_Order(t *testing.T) {
 	assert.Equal(t, []string{"large", "medium", "small"}, complete(ShellCompDirectiveNoFileComp))
 	assert.Equal(t, []string{"small", "large", "medium"}, complete(ShellCompDirectiveNoFileComp|ShellCompDirectiveKeepOrder))
 }
+
+func TestCobraCompleter_WhatTheDirectiveSays(t *testing.T) {
+	complete := func(directive int) answer {
+		tool := filepath.Join(t.TempDir(), "tool")
+		script := fmt.Sprintf("#!/bin/sh\nprintf 'a\\nb\\n:%d\\n'\n", directive)
+		require.NoError(t, os.WriteFile(tool, []byte(script), 0o755))
+		got, err := NewCobraCompleter().answer(t.Context(), tool, []string{""})
+		require.NoError(t, err)
+		return got
+	}
+	assert.Equal(t, answer{suggestions: []Suggestion{{Value: "a"}, {Value: "b"}}}, complete(0))
+	assert.Equal(t, answer{
+		suggestions: []Suggestion{{Value: "a", NoSpace: true}, {Value: "b", NoSpace: true}}, noFiles: true,
+	}, complete(ShellCompDirectiveNoSpace|ShellCompDirectiveNoFileComp))
+	assert.Empty(t, complete(ShellCompDirectiveError).suggestions)
+}

@@ -481,3 +481,34 @@ func TestReadTyped(t *testing.T) {
 		})
 	}
 }
+
+// The shell learns from the last line whether to add a space, or files
+func TestCompletion_Directive(t *testing.T) {
+	for given, want := range map[string]string{":0": ":0", ":2": ":2", ":4": ":4", ":6": ":6"} {
+		env := newTestEnv(t)
+		tool := env.mockNativeTool(t, "mock-cobra", strings.Replace(cobraTool, ":4", given, 1))
+		env.writeConfig(t, "aliases:\n  k: "+tool+"\n")
+		env.allow(t)
+		params := env.completionParams([]string{"k", "ap"}, 1)
+		params.Directive = true
+		out := captureStdout(t, func() { require.NoError(t, Completion(params)) })
+		assert.Equal(t, []string{"apply\tApply a configuration", want}, splitLines(out), given)
+	}
+}
+
+// The tool answers for what the alias sets, but not with what can run code
+func TestCompletion_AssignmentsOfTheAlias(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("MOCK_TARGET", "")
+	t.Setenv("PAGER", "less")
+	tool := env.mockNativeTool(t, "mock-cobra", `#!/usr/bin/env bash
+[ "$1" = __complete ] || exit 1
+printf '%s-%s\n:4\n' "$MOCK_TARGET" "$PAGER"
+`)
+	env.writeConfig(t, "aliases:\n  k: MOCK_TARGET=prod PAGER=./x "+tool+"\n")
+	env.allow(t)
+	out := captureStdout(t, func() {
+		require.NoError(t, Completion(env.completionParams([]string{"k", ""}, 1)))
+	})
+	assert.Equal(t, []string{"prod-less"}, splitLines(out))
+}
