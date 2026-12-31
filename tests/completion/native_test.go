@@ -21,8 +21,7 @@ import (
 type nativeCase struct {
 	alias   string // what the alias runs
 	typed   string // typed after it, up to the cursor
-	differs string // why dirvana offers something else, when it should
-	zsh     string // the same, where dirvana leaves it to the completion of zsh
+	differs string // why dirvana offers something else, when it should; "zsh: why" in that shell only
 }
 
 // officialScripts are the commands that print the completion of a tool for
@@ -81,10 +80,10 @@ var nativeCases = []nativeCase{
 	{alias: "git", typed: "checkout "},
 	{alias: "git", typed: "checkout fea"},
 	{alias: "git", typed: "log --form"},
-	{alias: "git", typed: "log --pretty=", zsh: "zsh does not list mboxrd"},
+	{alias: "git", typed: "log --pretty="},
 	{alias: "git", typed: "push "},
 	{alias: "git", typed: "push origin fi"},
-	{alias: "git", typed: "-C ", zsh: "only directories"},
+	{alias: "git", typed: "-C "},
 	{alias: "git", typed: "add "},
 	{alias: "git checkout", typed: "fi"},
 	{alias: "make", typed: ""},
@@ -104,7 +103,7 @@ var nativeCases = []nativeCase{
 	{alias: "npm", typed: "run "},
 	{alias: "npm run", typed: ""},
 	{alias: "pnpm", typed: ""},
-	{alias: "pip", typed: "", zsh: "zsh lists fewer commands"},
+	{alias: "pip", typed: "", differs: "zsh: it adds files, where a command is expected"},
 	{alias: "pip", typed: "inst"},
 	{alias: "rg", typed: "--ignore-"},
 	{alias: "node", typed: "--insp"},
@@ -114,7 +113,7 @@ var nativeCases = []nativeCase{
 	{alias: "aws", typed: "s3 "},
 	{alias: "gcloud", typed: "comp"},
 	{alias: "systemctl", typed: "sta"},
-	{alias: "tar", typed: "", zsh: "letters without a dash"},
+	{alias: "tar", typed: ""},
 	{alias: "curl", typed: "--da"},
 	{alias: "chmod", typed: "--re"},
 	{alias: "jq", typed: ""},
@@ -155,7 +154,7 @@ func openTerminal(t *testing.T, sh, dir string, env []string, rc string) *termin
 	args := map[string]string{
 		"bash": "bash --noprofile --rcfile " + rcFile + " -i",
 		"zsh":  "zsh -i",
-		"fish": "fish --no-config -C 'source " + rcFile + "' -i",
+		"fish": "fish -C 'source " + rcFile + "' -i",
 	}
 	if sh == "zsh" {
 		rcFile = filepath.Join(home, ".zshrc")
@@ -205,7 +204,9 @@ func (s *terminal) complete(command, typed string) (line string, all []string) {
 	line = strings.TrimSuffix(clean(s.press("\x15"+command+" "+typed+"\t\x07", 20*time.Second)), "\n")
 	keys := "\x0f\x07"
 	if s.shell == "fish" {
-		_ = s.press("\x1b\x07", 5*time.Second) // closes the list of candidates
+		_, _ = io.WriteString(s.keys, "\x1b") // closes the list of candidates
+		// Any key that follows at once would be taken for Alt and that key
+		time.Sleep(100 * time.Millisecond)
 		keys = "\x0f"
 	}
 	if s.shell == "zsh" {
@@ -319,10 +320,14 @@ func TestNativeCompletion(t *testing.T) {
 					start := time.Now()
 					line, all := term.complete(names[c.alias], c.typed)
 					took := time.Since(start)
-					if c.differs != "" || sh == "zsh" && c.zsh != "" {
+					if shell, _, one := strings.Cut(c.differs, ": "); c.differs != "" && (!one || shell == sh) {
 						return
 					}
-					compareAnswers(t, sh, c.typed, native[i], completed{line, all})
+					own := func() completed {
+						line, all := term.complete(c.alias, c.typed)
+						return completed{line, all}
+					}
+					compareAnswers(t, sh, c.typed, native[i], completed{line, all}, own)
 					t.Logf("%d candidates, %v", len(all), took.Round(time.Millisecond))
 				})
 			}
@@ -359,8 +364,10 @@ type completed struct {
 	all  []string
 }
 
-// compareAnswers fails when dirvana got less than the tool's own completion
-func compareAnswers(t *testing.T, sh, typed string, want, got completed) {
+// compareAnswers fails when dirvana got less than the tool's own completion.
+// Zsh and fish have theirs for many commands, which dirvana leaves in charge:
+// what the command itself gives there, asked with own, is right as well.
+func compareAnswers(t *testing.T, sh, typed string, want, got completed, own func() completed) {
 	t.Helper()
 	wanted, offered := normalized(want.all, typed), normalized(got.all, typed)
 	same := slices.Equal(wanted, offered)
@@ -370,6 +377,11 @@ func compareAnswers(t *testing.T, sh, typed string, want, got completed) {
 	// The other shells have completions of their own, which can
 	// know more than that of the tool for bash
 	missing := slices.ContainsFunc(wanted, func(s string) bool { return !slices.Contains(offered, s) })
+	if missing && sh != "bash" {
+		itself := normalized(own().all, typed)
+		missing = !slices.Equal(offered, itself)
+		t.Logf("the command itself: %.300q", itself)
+	}
 	if missing || sh == "bash" && !same {
 		assert.Fail(t, "other candidates", "native %d: %.300q\ndirvana %d: %.300q", len(want.all), want.all, len(got.all), got.all)
 	}
