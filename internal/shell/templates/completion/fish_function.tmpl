@@ -122,41 +122,45 @@ function __dirvana_register_completion -a tool
   set -l all "$argv"
   contains -- $all $__dirvana_fish_registered_all; and return 0
   set -g -a __dirvana_fish_registered_all $all
+  # All the names, then all the arguments, one for each: a command for each
+  # alias would take long with many
+  set -l aliases $argv[2..]
+  set -l names (string replace -r '=.*' '' -- $aliases)
+  set -l args (string replace -r '^[^=]*=?' '' -- $aliases)
+  set -l entries $aliases" $tool"
   set -l plain
-  set -l names
-  for alias in $argv[2..]
-    set -l parts (string split -m 1 = -- $alias)
-    set -l entry "$parts[1] $tool $parts[2]"
-    contains -- $entry $__dirvana_fish_registered; and continue
+  set -l known
+  for n in (seq (count $aliases))
+    set -l name $names[$n]
+    if contains -- $entries[$n] $__dirvana_fish_registered
+      set -a known $n
+      continue
+    end
     # Another project gave this alias another command: what that one wraps
     # would still be offered. Not for a program, whose own rules would go too.
-    if not command -q $parts[1]
-      set -l others
-      for other in $__dirvana_fish_registered
-        set -l had (string split -m 1 ' ' -- $other)
-        if test "$had[1]" = "$parts[1]"
-          complete -c $parts[1] -e -w (string trim -- "$had[2]")
-          set -g __dirvana_fish_registered_all $all
-        else
-          set -a others $other
-        end
-      end
-      set -g __dirvana_fish_registered $others
+    if contains -- $name $__dirvana_fish_names; and not command -q $name
+      set -l i (contains -i -- $name $__dirvana_fish_names)
+      set -l had (string split -r -m 1 ' ' -- $__dirvana_fish_registered[$i])
+      complete -c $name -e -w (string trim -- "$had[2] "(string replace -r '^[^=]*=?' '' -- $had[1]))
+      set -e __dirvana_fish_registered[$i]
+      set -e __dirvana_fish_names[$i]
+      set -g __dirvana_fish_registered_all $all
     end
-    set -g -a __dirvana_fish_registered $entry
-    set -a names $parts[1]
     # Wrapping gives an alias all that fish knows about its command, with the
     # arguments the alias gives it. A command wrapped in an alias of its own
     # name has that already.
-    if test -z "$tool"; or test "$parts[1]" = "$tool"
+    if test -z "$tool" -o "$name" = "$tool"
       continue
-    else if set -q parts[2]
-      complete -c $parts[1] -w "$tool $parts[2]"
+    else if test -n "$args[$n]"
+      complete -c $name -w "$tool $args[$n]"
     else
-      set -a plain $alias
+      set -a plain $name
     end
   end
+  set -q known[1]; and set -e names[$known] entries[$known]
   set -q names[1]; or return 0
+  set -g -a __dirvana_fish_registered $entries
+  set -g -a __dirvana_fish_names $names
   set -q plain[1]; and complete -c$plain -w $tool
   # The condition asks dirvana, once: with an answer, it is offered and file
   # names are not; without one, fish goes on as for any command.

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/NikitaCOEUR/dirvana/internal/fsutil"
 	"github.com/NikitaCOEUR/dirvana/internal/shell"
@@ -66,6 +67,10 @@ func lookUserPath(name string) (string, bool) {
 	return "", false
 }
 
+// retryAfter is when a tool that gave no script is asked again: it could have
+// failed for another reason than not having one
+const retryAfter = 24 * time.Hour
+
 // generatedScriptPath is where the script a tool gave is kept: another
 // version of the tool gives another one
 func generatedScriptPath(cacheDir, tool, file string) string {
@@ -104,10 +109,12 @@ func ownScript(ctx context.Context, cacheDir, tool string) string {
 
 	path := generatedScriptPath(cacheDir, tool, toolFile(program))
 	if info, err := os.Stat(path); err == nil {
-		if info.Size() == 0 {
+		if info.Size() > 0 {
+			return path
+		}
+		if time.Since(info.ModTime()) < retryAfter {
 			return "" // it was asked already, and has none
 		}
-		return path
 	}
 	script, err := printScript(ctx, own, program)
 	if err != nil {
