@@ -210,4 +210,9 @@ func TestAllow_PointsAtFilesOfTheProjectThatRunCode(t *testing.T) {
 	assert.Contains(t, out, "MAILPATH is left out")
 	assert.Contains(t, out, "TMOUT is left out")
 	assert.Equal(t, "can run code", note("~ env/KUBECONFIG"))
+
+	env.writeConfig(t, "env: {KUBECONFIG: {prepend: [kube.yml]}, HELM_PLUGINS: '/a::/b'}\n")
+	out = env.allowShown(t)
+	assert.Contains(t, out, "KUBECONFIG"+warning+env.Dir+"/kube.yml\n")
+	assert.NotContains(t, out, "HELM_PLUGINS has")
 }
