@@ -128,7 +128,9 @@ func TestEngine_Complete_PrefersTheFirstCompleter(t *testing.T) {
 }
 
 func TestOwnScript_BesideTheTool(t *testing.T) {
-	root := t.TempDir()
+	// The temporary directory is behind a link on macOS
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "sdk/bin"), 0o755))
 	require.NoError(t, os.Mkdir(filepath.Join(root, "links"), 0o755))
 	program := filepath.Join(root, "sdk/bin/gcloud")
