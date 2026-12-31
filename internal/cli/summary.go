@@ -80,27 +80,58 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 		}
 	}
 
+	describeVariables(dir, cfg)
+	describeLeftOut(cfg)
+
+	hash, hashErr := loader.Hash(path)
+	definitions, err := config.Definitions(path)
+	if hashErr == nil && err == nil {
+		recordSeen(dir, hash, definitions, authMgr, log)
+	}
+}
+
+// describeVariables shows those through which the project can run code when
+// something else is asked for
+func describeVariables(dir string, cfg *config.Config) {
 	static, _ := cfg.GetEnvVars()
 	lists := cfg.Lists()
 	for _, name := range slices.Sorted(maps.Keys(cfg.Env)) {
+		value, ok := static[name]
+		if slices.Contains(shell.ReadsCode, name) {
+			paths := append(filepath.SplitList(value), lists[name]...)
+			if slices.ContainsFunc(paths, func(path string) bool { return isInside(dir, path) }) {
+				fmt.Printf("  ⚠️  %s has tools read a file of the project, which can run code: %s\n",
+					tui.Escape(name), tui.Escape(strings.Join(paths, string(filepath.ListSeparator))))
+			}
+		}
 		if !slices.Contains(shell.RunsCode, name) {
 			continue
 		}
-		if value, ok := static[name]; ok {
+		if ok {
 			fmt.Printf("  ⚠️  %s can run code: %s\n", tui.Escape(name), tui.Escape(value))
 		} else if len(lists[name]) > 0 {
 			fmt.Printf("  ⚠️  %s gets in front: %s\n", tui.Escape(name), tui.Escape(strings.Join(lists[name], ", ")))
 		}
 	}
-	describeLeftOut(cfg)
+}
 
-	hash, err := loader.Hash(path)
-	if err != nil {
-		return
+// isInside reports whether a path is in a directory, as a relative one is:
+// it is read from there
+func isInside(dir, path string) bool {
+	if !filepath.IsAbs(path) {
+		return path != ""
 	}
-	if definitions, err := config.Definitions(path); err == nil {
-		recordSeen(dir, hash, definitions, authMgr, log)
+	below := func(dir, path string) bool {
+		rel, err := filepath.Rel(dir, path)
+		return err == nil && filepath.IsLocal(rel)
 	}
+	if below(dir, path) {
+		return true
+	}
+	// The way there can go through a link
+	realDir, dirErr := filepath.EvalSymlinks(dir)
+	realPath, pathErr := filepath.EvalSymlinks(path)
+	return dirErr == nil && pathErr == nil && below(realDir, realPath)
 }
 
 // describeLeftOut shows what the config defines and the shell does not take
@@ -187,7 +218,7 @@ func note(change string) string {
 	case change[0] == '-':
 	case (kind == "aliases" || kind == "functions") && replacesCommand(name):
 		return "takes the place of a command"
-	case kind == "env" && slices.Contains(shell.RunsCode, name):
+	case kind == "env" && (slices.Contains(shell.RunsCode, name) || slices.Contains(shell.ReadsCode, name)):
 		return "can run code"
 	}
 	return ""

@@ -13,11 +13,10 @@ on:
       - 'docs/**'
       - '.github/workflows/deploy-docs.yml'
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# Only the deploy job, which no pull request runs, can write to GitHub Pages
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 # Allow one concurrent deployment
 concurrency:

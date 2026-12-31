@@ -184,3 +184,35 @@ func TestAllow_PointsAtVariablesThatRunCode(t *testing.T) {
 	assert.Empty(t, note("- env/LD_PRELOAD"))
 	assert.Empty(t, note("+ env/OTHER"))
 }
+
+func TestAllow_PointsAtFilesOfTheProjectThatRunCode(t *testing.T) {
+	env := newTestEnv(t)
+	t.Setenv("DIRVANA_SHELL", "bash")
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(env.Dir, link))
+	require.NoError(t, os.WriteFile(filepath.Join(env.Dir, "docker"), nil, 0o600))
+	env.writeConfig(t, "env:\n"+
+		"  KUBECONFIG: '/elsewhere/config:{{ .DIRVANA_DIR }}/kube.yml'\n"+
+		"  STARSHIP_CONFIG: prompt.toml\n"+
+		"  DOCKER_CONFIG: "+link+"/docker\n"+
+		"  AWS_CONFIG_FILE: /home/me/.aws/config\n"+
+		"  HELM_PLUGINS: ''\n"+
+		"  XDG_DATA_HOME: data\n"+
+		"  MAILPATH: 'm?$(x)'\n  TMOUT: 1\n")
+	out := env.allowShown(t)
+	const warning = " has tools read a file of the project, which can run code: "
+	assert.Contains(t, out, "KUBECONFIG"+warning+"/elsewhere/config:"+env.Dir+"/kube.yml\n")
+	assert.Contains(t, out, "STARSHIP_CONFIG"+warning+"prompt.toml\n")
+	assert.Contains(t, out, "DOCKER_CONFIG"+warning)
+	assert.NotContains(t, out, "AWS_CONFIG_FILE has")
+	assert.NotContains(t, out, "HELM_PLUGINS has")
+	assert.Contains(t, out, "XDG_DATA_HOME can run code: data\n")
+	assert.Contains(t, out, "MAILPATH is left out")
+	assert.Contains(t, out, "TMOUT is left out")
+	assert.Equal(t, "can run code", note("~ env/KUBECONFIG"))
+
+	env.writeConfig(t, "env: {KUBECONFIG: {prepend: [kube.yml]}, HELM_PLUGINS: '/a::/b'}\n")
+	out = env.allowShown(t)
+	assert.Contains(t, out, "KUBECONFIG"+warning+env.Dir+"/kube.yml\n")
+	assert.NotContains(t, out, "HELM_PLUGINS has")
+}

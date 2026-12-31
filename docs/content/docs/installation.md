@@ -23,14 +23,14 @@ It puts the latest version in `~/.local/bin`, after checking it against the chec
 To choose the version or the directory:
 
 ```bash
-curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | DIRVANA_VERSION=0.13.0 DIRVANA_BIN_DIR=~/bin sh
+curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | DIRVANA_VERSION=0.14.0 DIRVANA_BIN_DIR=~/bin sh
 ```
 {{< /tab >}}
 {{< tab "Download" >}}
 Pick your platform: `Linux` or `Darwin` (macOS), then `x86_64` or `arm64` (Apple Silicon). The latest version is on the [releases page](https://github.com/NikitaCOEUR/dirvana/releases).
 
 ```bash
-VERSION=0.13.0
+VERSION=0.14.0
 PLATFORM=Linux_x86_64
 curl -fsSL "https://github.com/NikitaCOEUR/dirvana/releases/download/v${VERSION}/dirvana_${VERSION}_${PLATFORM}.tar.gz" |
   sudo tar -xz -C /usr/local/bin dirvana
@@ -50,7 +50,7 @@ In your [aqua](https://aquaproj.github.io/) config, with the version you want:
 
 ```yaml
 packages:
-  - name: NikitaCOEUR/dirvana@v0.13.0
+  - name: NikitaCOEUR/dirvana@v0.14.0
 ```
 
 ```bash

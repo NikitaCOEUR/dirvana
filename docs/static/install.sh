@@ -2,7 +2,7 @@
 # Installs dirvana, or updates it:
 #   curl -fsSL https://nikitacoeur.github.io/dirvana/install.sh | sh
 #
-# DIRVANA_VERSION=0.13.0  installs that version rather than the latest
+# DIRVANA_VERSION=0.14.0  installs that version rather than the latest
 # DIRVANA_BIN_DIR=/a/dir  installs there rather than in ~/.local/bin
 set -eu
 
