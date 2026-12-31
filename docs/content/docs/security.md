@@ -60,7 +60,7 @@ Templates cannot reach the network, and reading a file is limited to two seconds
 - **Names the shell uses.** What the shell calls or sets by itself is left out, and `dirvana allow` says so: functions such as `chpwd` or `precmd` and names starting with `_`, variables such as `UID`, `PS1` or `PROMPT_COMMAND`. A few variables, such as `RANDOM`, only take plain numbers.
 - **Dirvana's own files.** A project that sets `HOME` or `XDG_DATA_HOME` does not move the list of what you allowed.
 - **The global config** is yours and needs no permission.
-- **Completion.** To complete a command, dirvana may run it, but only a compiled program that contains the marks of a completion protocol. [How completion is found](../advanced/completion#where-suggestions-come-from).
+- **Completion.** To complete a command, dirvana may run it, but only a compiled program that contains the marks of a completion protocol, or a well-known tool such as `npm`, never one the project brings. Completion scripts installed on your machine run with your own `PATH`; some have the tool read the project, as that of `make` does. [How completion is found](../advanced/completion#where-suggestions-come-from).
 
 ## Turning it off
 

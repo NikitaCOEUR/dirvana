@@ -121,20 +121,15 @@ func (g *Generator) generateAliases(aliases map[string]config.AliasConfig, compl
 		parts = append(parts, g.Wrappers(keys)...)
 		for _, key := range keys {
 			if cmd, ok := completionMap[key]; ok {
-				aliasCommands[key] = baseCommand(cmd)
+				aliasCommands[key] = nativeCommand(cmd)
 			}
 		}
 	} else {
 		parts = append(parts, "\n# Aliases (using dirvana exec wrapper)")
-		if len(keys) > 0 {
-			// Clean up any existing completion before defining alias
-			// This prevents completion conflicts when reusing alias names
-			parts = append(parts, fmt.Sprintf("complete -r %s 2>/dev/null || true", strings.Join(keys, " ")))
-		}
 		for _, key := range keys {
 			parts = append(parts, fmt.Sprintf("alias %s=%s", key, quote(g.Shell, g.binary()+" exec "+key)))
 			if cmd, ok := completionMap[key]; ok {
-				aliasCommands[key] = baseCommand(cmd)
+				aliasCommands[key] = nativeCommand(cmd)
 			}
 		}
 	}
@@ -156,20 +151,6 @@ func aliasProofFunction(name, body string) string {
 // each redirection opens a file.
 func unalias(names ...string) string {
 	return fmt.Sprintf("unalias %s 2>/dev/null || true", strings.Join(names, " "))
-}
-
-// baseCommand returns the command whose native completion an alias can
-// borrow: the first word of cmd ("git status" -> "git"), or "" when that word
-// is not a plain command name - a subshell, a quoted path with a space, a
-// variable. Nothing native exists for those, and the name is written
-// unquoted into the generated code, where such a word broke the syntax of
-// everything that followed. "" leaves completion to dirvana alone.
-func baseCommand(cmd string) string {
-	fields := strings.Fields(cmd)
-	if len(fields) == 0 || !isCommandName(fields[0]) {
-		return ""
-	}
-	return fields[0]
 }
 
 // UnquoteWord reverses quote: a word wrapped in single quotes gives back the
@@ -357,7 +338,15 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 	}
 
 	// Generate smart completion function for bash, zsh, and fish
-	if len(aliasCommands) > 0 {
+	var without []string // in bash, a command of the same name could have one
+	if g.Shell == Bash {
+		for _, name := range definable(g.Shell, aliases) {
+			if _, ok := aliasCommands[name]; !ok {
+				without = append(without, name)
+			}
+		}
+	}
+	if len(aliasCommands)+len(without) > 0 {
 		parts = append(parts, "\n# Completions (via dirvana completion)")
 		// The completion functions are fixed text: they find the dirvana to
 		// call here, and fall back to $PATH when sourced on their own
@@ -374,7 +363,7 @@ func (g *Generator) Generate(aliases map[string]config.AliasConfig, functions, s
 			}
 		}
 		completionGen := NewCompletionGenerator(g.Shell)
-		parts = append(parts, completionGen.GenerateCompletionFunction(aliasCommands)...)
+		parts = append(parts, completionGen.GenerateCompletionFunction(aliasCommands, without...)...)
 	}
 
 	return strings.Join(parts, "\n") + "\n"

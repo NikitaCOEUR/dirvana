@@ -59,3 +59,16 @@ func Refuses(shell, name string) bool {
 	}
 	return slices.Contains(shellWords, name) || slices.Contains(calledByShell, name) || strings.HasPrefix(name, "TRAP")
 }
+
+// RunsCode has the variables through which the shell, the programs or the
+// dynamic linker run what the variable names
+var RunsCode = []string{
+	"BASH_ENV", "BASH_LOADABLES_PATH", "BROWSER", "CDPATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_ASKPASS",
+	"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_SYSTEM", "GIT_EDITOR", "GIT_EXEC_PATH",
+	"GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "IFS",
+	"HOME", "JAVA_TOOL_OPTIONS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSCLOSE", "LESSOPEN", "MANPAGER", "MODULE_PATH",
+	"NODE_OPTIONS", "NODE_PATH", "PAGER", "PATH", "PERL5LIB", "PERL5OPT", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "PROMPT_COMMAND", "PS0", "PS1",
+	"PS2", "PS3", "PS4", "PYTHONPATH", "PYTHONSTARTUP", "RPROMPT", "RPROMPT2", "RPS1", "RPS2", "RUBYLIB", "RUBYOPT", "RUSTC_WRAPPER", "SPROMPT", "SSH_ASKPASS",
+	"SUDO_EDITOR", "VISUAL", "XDG_CONFIG_HOME", "ZDOTDIR", "fish_complete_path", "fish_function_path", "fish_user_paths",
+	"prompt",
+}

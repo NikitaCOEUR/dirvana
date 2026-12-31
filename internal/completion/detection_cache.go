@@ -20,7 +20,13 @@ type CacheEntry struct {
 	// File is what the tool's name led to. The same name is another program
 	// in another project, maybe a script that must not be run on a TAB
 	File string `json:"file,omitempty"`
+	// Version is that of the detection. In use, an entry never expires: one
+	// made when another completer was preferred would stay
+	Version int `json:"version,omitempty"`
 }
+
+// detectionVersion changes when a tool can be given another completer
+const detectionVersion = 2
 
 // toolFile identifies the file a tool runs, "" when there is none
 func toolFile(tool string) string {
@@ -82,7 +88,7 @@ func (c *DetectionCache) Get(tool string) string {
 	}
 
 	// Check if entry is expired, or about another file
-	if time.Since(entry.Timestamp) > c.ttl || entry.File != toolFile(tool) {
+	if entry.Version != detectionVersion || time.Since(entry.Timestamp) > c.ttl || entry.File != toolFile(tool) {
 		return ""
 	}
 
@@ -98,7 +104,7 @@ func (c *DetectionCache) Set(tool string, completerType string) {
 	// in use never ages out - but only past half its TTL, which keeps it
 	// alive without writing the file on every completion
 	file := toolFile(tool)
-	if existing, ok := c.cache[tool]; ok && existing.CompleterType == completerType && existing.File == file &&
+	if existing, ok := c.cache[tool]; ok && existing.CompleterType == completerType && existing.File == file && existing.Version == detectionVersion &&
 		time.Since(existing.Timestamp) < c.ttl/2 {
 		return
 	}
@@ -107,6 +113,7 @@ func (c *DetectionCache) Set(tool string, completerType string) {
 		CompleterType: completerType,
 		Timestamp:     time.Now(),
 		File:          file,
+		Version:       detectionVersion,
 	}
 	c.modified = true
 }

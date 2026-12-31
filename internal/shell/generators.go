@@ -35,18 +35,28 @@ func (g *CompletionGenerator) Name() string {
 }
 
 // GenerateCompletionFunction emits the shell template followed by one
-// registration line per command, naming the aliases that run it.
+// registration line per command, naming the aliases that run it, with the
+// arguments they give it: gco=checkout.
 // aliasCommands maps alias name -> underlying command (empty string for
-// functions).
-func (g *CompletionGenerator) GenerateCompletionFunction(aliasCommands map[string]string) []string {
+// functions). without are the aliases that must have no completion.
+func (g *CompletionGenerator) GenerateCompletionFunction(aliasCommands map[string]string, without ...string) []string {
 	aliases := make(map[string][]string)
 	for _, alias := range sortedKeys(aliasCommands) {
-		cmd := aliasCommands[alias]
-		aliases[cmd] = append(aliases[cmd], alias)
+		tool, args, _ := strings.Cut(aliasCommands[alias], " ")
+		switch {
+		case g.shell == Bash:
+			tool = "" // which has no use for it
+		case args != "":
+			alias += "=" + quote(g.shell, args)
+		}
+		aliases[tool] = append(aliases[tool], alias)
 	}
 	lines := strings.Split(g.template, "\n")
 	for _, cmd := range sortedKeys(aliases) {
 		lines = append(lines, "__dirvana_register_completion "+quote(g.shell, cmd)+" "+strings.Join(aliases[cmd], " "))
+	}
+	if len(without) > 0 && g.shell == Bash {
+		lines = append(lines, "__dirvana_no_completion "+strings.Join(without, " "))
 	}
 	return lines
 }

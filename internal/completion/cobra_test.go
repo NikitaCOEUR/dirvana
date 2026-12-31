@@ -115,33 +115,29 @@ func TestCobraCompleter_Complete_WithDirectives(t *testing.T) {
 
 	t.Run("completeDirectories with empty args", func(t *testing.T) {
 		// Test with no args - should use current directory
-		suggestions, err := c.completeDirectories([]string{})
-		assert.NoError(t, err)
+		suggestions := c.completeDirectories([]string{})
 		// Should return a slice (may be empty if no directories in test directory)
 		assert.IsType(t, []Suggestion{}, suggestions)
 	})
 
 	t.Run("completeDirectories with directory prefix", func(t *testing.T) {
 		// Test with a prefix
-		suggestions, err := c.completeDirectories([]string{"d"})
-		assert.NoError(t, err)
+		suggestions := c.completeDirectories([]string{"d"})
 		assert.IsType(t, []Suggestion{}, suggestions)
 	})
 
 	t.Run("completeFilesWithExtensions with empty extensions", func(t *testing.T) {
 		// Test with no extension suggestions
-		suggestions, err := c.completeFilesWithExtensions([]Suggestion{}, []string{})
-		assert.NoError(t, err)
+		suggestions := c.completeFilesWithExtensions([]Suggestion{}, []string{})
 		assert.IsType(t, []Suggestion{}, suggestions)
 	})
 
 	t.Run("completeFilesWithExtensions with args containing slash", func(t *testing.T) {
 		// Test with path that ends with /
-		suggestions, err := c.completeFilesWithExtensions(
+		suggestions := c.completeFilesWithExtensions(
 			[]Suggestion{{Value: "go", Description: ""}},
 			[]string{"./"},
 		)
-		assert.NoError(t, err)
 		assert.IsType(t, []Suggestion{}, suggestions)
 	})
 }
@@ -273,4 +269,20 @@ func TestCobraCompleter_Order(t *testing.T) {
 	// Sorted, as shells do, unless the tool asks for its own order
 	assert.Equal(t, []string{"large", "medium", "small"}, complete(ShellCompDirectiveNoFileComp))
 	assert.Equal(t, []string{"small", "large", "medium"}, complete(ShellCompDirectiveNoFileComp|ShellCompDirectiveKeepOrder))
+}
+
+func TestCobraCompleter_WhatTheDirectiveSays(t *testing.T) {
+	complete := func(directive int) answer {
+		tool := filepath.Join(t.TempDir(), "tool")
+		script := fmt.Sprintf("#!/bin/sh\nprintf 'a\\nb\\n:%d\\n'\n", directive)
+		require.NoError(t, os.WriteFile(tool, []byte(script), 0o755))
+		got, err := NewCobraCompleter().answer(t.Context(), tool, []string{""})
+		require.NoError(t, err)
+		return got
+	}
+	assert.Equal(t, answer{suggestions: []Suggestion{{Value: "a"}, {Value: "b"}}}, complete(0))
+	assert.Equal(t, answer{
+		suggestions: []Suggestion{{Value: "a", NoSpace: true}, {Value: "b", NoSpace: true}}, noFiles: true,
+	}, complete(ShellCompDirectiveNoSpace|ShellCompDirectiveNoFileComp))
+	assert.Empty(t, complete(ShellCompDirectiveError).suggestions)
 }

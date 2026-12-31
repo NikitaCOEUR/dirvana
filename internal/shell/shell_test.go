@@ -264,11 +264,11 @@ func TestGenerator_CompletionDisabled_NoCompletionRegistered(t *testing.T) {
 	assert.NotContains(t, code, "complete -c noop")
 }
 
-func TestBaseCommand(t *testing.T) {
-	assert.Equal(t, "git", baseCommand("git status"))
-	assert.Equal(t, "terraform", baseCommand("terraform"))
-	assert.Equal(t, "task", baseCommand("task terraform --"))
-	assert.Equal(t, "", baseCommand(""))
+func TestNativeCommand(t *testing.T) {
+	assert.Equal(t, "git status", nativeCommand("git status"))
+	assert.Equal(t, "terraform", nativeCommand("terraform"))
+	assert.Equal(t, "task terraform --", nativeCommand("task terraform --"))
+	assert.Equal(t, "", nativeCommand(""))
 }
 
 // Helper function to find index of substring

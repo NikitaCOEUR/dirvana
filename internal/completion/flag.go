@@ -8,18 +8,25 @@ import (
 
 // FlagCompleter handles tools that use --generate-shell-completion flag
 // This is used by tools built with github.com/urfave/cli and similar frameworks
-type FlagCompleter struct{}
+type FlagCompleter struct {
+	flag string // the flag asking for suggestions
+}
 
-// NewFlagCompleter creates a new flag-based completer
+// NewFlagCompleter creates a new flag-based completer, for urfave/cli v3
 func NewFlagCompleter() *FlagCompleter {
-	return &FlagCompleter{}
+	return &FlagCompleter{flag: "--generate-shell-completion"}
+}
+
+// newFlagV2Completer is the same for urfave/cli v1 and v2
+func newFlagV2Completer() *FlagCompleter {
+	return &FlagCompleter{flag: "--generate-bash-completion"}
 }
 
 // Supports checks if the tool supports --generate-shell-completion
 // We verify by checking that it returns a simple list of words
 func (f *FlagCompleter) Supports(ctx context.Context, tool string, _ []string) bool {
 	// Test if tool accepts --generate-shell-completion (with timeout)
-	output, err := execWithTimeout(ctx, tool, "--generate-shell-completion")
+	output, err := execWithTimeout(ctx, tool, f.flag)
 
 	// If command failed or returned nothing, doesn't support
 	if err != nil || len(output) == 0 {
@@ -47,9 +54,8 @@ func parseFlagOutput(output []byte) []Suggestion {
 	return suggestions
 }
 
-// probeMarker is the flag urfave/cli v3 answers. v2 programs answer
-// --generate-bash-completion instead, which Supports does not try.
-func (f *FlagCompleter) probeMarker() string { return "generate-shell-completion" }
+// probeMarker is the flag, without the dashes the library adds to it
+func (f *FlagCompleter) probeMarker() string { return strings.TrimLeft(f.flag, "-") }
 
 // Complete uses --generate-shell-completion to get suggestions
 func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string) ([]Suggestion, error) {
@@ -60,7 +66,7 @@ func (f *FlagCompleter) Complete(ctx context.Context, tool string, args []string
 	if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
 		args = args[:len(args)-1]
 	}
-	cmdArgs := slices.Concat(args, []string{"--generate-shell-completion"})
+	cmdArgs := slices.Concat(args, []string{f.flag})
 
 	output, err := execWithTimeout(ctx, tool, cmdArgs...)
 	if err != nil {

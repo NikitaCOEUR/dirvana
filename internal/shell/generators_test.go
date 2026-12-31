@@ -40,9 +40,7 @@ func TestBashCodeGenerator_GenerateCompletionFunction(t *testing.T) {
 	assert.Contains(t, script, "__dirvana_register_completion")
 
 	// Should register completion for each alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion 'docker' d")
-	assert.Contains(t, script, "__dirvana_register_completion 'git' g")
-	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
+	assert.Contains(t, script, "__dirvana_register_completion '' d g k")
 
 	// Should have bash-specific features
 	assert.Contains(t, script, "COMPREPLY")
@@ -57,7 +55,7 @@ func TestBashCodeGenerator_GenerateCompletionFunction_SingleAlias(t *testing.T) 
 	script := strings.Join(lines, "\n")
 
 	// Should register completion for the single alias
-	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
+	assert.Contains(t, script, "__dirvana_register_completion '' k")
 }
 
 func TestBashCodeGenerator_GenerateCompletionFunction_NoAliases(t *testing.T) {
@@ -83,10 +81,8 @@ func TestBashCodeGenerator_GenerateCompletionFunction_FunctionFallback(t *testin
 	lines := gen.GenerateCompletionFunction(aliasCommands)
 	script := strings.Join(lines, "\n")
 
-	// Alias with underlying command
-	assert.Contains(t, script, "__dirvana_register_completion 'kubectl' k")
-	// Function with no underlying command (empty second arg = dirvana fallback)
-	assert.Contains(t, script, "__dirvana_register_completion '' myfunc")
+	// Bash asks dirvana for both: which command it is makes no difference
+	assert.Contains(t, script, "__dirvana_register_completion '' k myfunc")
 }
 
 func TestZshCodeGenerator_Name(t *testing.T) {
@@ -353,7 +349,7 @@ func TestFishCodeGenerator_GenerateCompletionFunction_DefersToFishWhenCovered(t 
 
 	// The wrapped command is handed to the completion function, which needs
 	// it to tell the two cases apart
-	assert.Contains(t, script, "__dirvana_fish_answers $cmd")
+	assert.Contains(t, script, "__dirvana_fish_answers $tool")
 	assert.Contains(t, script, "underlying_cmd")
 
 	// Asking dirvana costs a fork on every keypress, so it must stand down

@@ -8,26 +8,33 @@ __dirvana_complete() {
 
   # Let dirvana handle ALL completion logic (fuzzy matching, filtering, etc.)
   local IFS=$'\n'
-  local output line
+  local output line directive=0
   local suggestions=()
-  output=$(DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null)
+  output=$(DIRVANA_COMP_DIRECTIVE=1 DIRVANA_COMP_CWORD=$cword "${__dirvana_bin:-dirvana}" completion -- "${words[@]}" 2>/dev/null)
   # Read line by line: an unquoted substitution would expand a suggestion
   # holding a * or a [...] into file names
   while IFS= read -r line; do
     [ -n "$line" ] && suggestions+=("$line")
   done <<<"$output"
 
+  # The last line says what to do with the others: 2 for no space after a
+  # suggestion, 4 for no file names when there is none
+  if [[ ${#suggestions[@]} -gt 0 && "${suggestions[${#suggestions[@]}-1]}" == :[0-9] ]]; then
+    directive="${suggestions[${#suggestions[@]}-1]#:}"
+    unset "suggestions[${#suggestions[@]}-1]"
+  fi
+  ((directive & 2)) && compopt -o nospace 2>/dev/null
+
   if [ ${#suggestions[@]} -gt 0 ]; then
     COMPREPLY=("${suggestions[@]}")
 
-    # Format descriptions like kubectl does (only if multiple suggestions)
-    if [ ${#COMPREPLY[@]} -gt 1 ]; then
+    # Format descriptions like kubectl does, for a list to read. A single
+    # suggestion goes on the line, as they all do with menu-complete (37) and
+    # insert-completions (42).
+    if [[ ${#COMPREPLY[@]} -gt 1 && "${COMP_TYPE:-9}" != 37 && "${COMP_TYPE:-9}" != 42 ]]; then
       __dirvana_format_descriptions
     else
-      # Single suggestion: strip description directly without formatting overhead
-      local result="${COMPREPLY[0]}"
-      result="${result%%$'\t'*}"  # Remove tab and description
-      COMPREPLY[0]="$result"
+      COMPREPLY=("${COMPREPLY[@]%%$'\t'*}")
     fi
 
     __dirvana_strip_kept_part
@@ -37,7 +44,7 @@ __dirvana_complete() {
     case "${COMPREPLY[*]}" in
       */ | *=) compopt -o nospace 2>/dev/null ;;
     esac
-  else
+  elif ((!(directive & 4))); then
     # Fallback to file completion
     # Use -o filenames with compgen to add / to directories
     compopt -o filenames 2>/dev/null
@@ -138,14 +145,47 @@ __dirvana_format_descriptions() {
   done
 }
 
-# Registers the completion of aliases. The command they run, given first, is not
-# used: native completion wrapping (complete -p / sed) is unreliable with bash
+# Registers the completion of aliases, putting aside the ones commands of the
+# same names have. The command the aliases run, given first, is not used: native completion wrapping (complete -p / sed) is unreliable with bash
 # aliases, because completion functions run the command name in subshells where
 # aliases don't expand. Zsh and fish handle this natively.
 __dirvana_register_completion() {
     shift
+    __dirvana_put_aside "$@"
     # nosort keeps the tool's own order; bash before 4.4 (macOS ships 3.2)
     # rejects the option and would register nothing at all
     complete -o nosort -F __dirvana_complete "$@" 2>/dev/null ||
       complete -F __dirvana_complete "$@" 2>/dev/null || true
+}
+
+# An alias without completion must not have that of a command of its name
+__dirvana_no_completion() {
+    __dirvana_put_aside "$@"
+    complete -r "$@" 2>/dev/null || true
+}
+
+__dirvana_put_aside() {
+    local line
+    # One process for all the names: they are many, and few have one
+    while IFS= read -r line; do
+        [[ -z "$line" || "$line" == *" __dirvana_complete "* ]] ||
+            __dirvana_aside="${__dirvana_aside-}$line"$'\n'
+    done <<<"$(complete -p "$@" 2>/dev/null)"
+}
+
+# Gives commands back the completion they had before the aliases of the same
+# names, now removed
+__dirvana_restore_completion() {
+    local line kept="" names=" $* "
+    complete -r "$@" 2>/dev/null
+    while IFS= read -r line; do
+        if [[ -z "$line" ]]; then
+            continue
+        elif [[ "$names" == *" ${line##* } "* ]]; then
+            eval "$line"
+        else
+            kept+="$line"$'\n'
+        fi
+    done <<<"${__dirvana_aside-}"
+    __dirvana_aside="$kept"
 }

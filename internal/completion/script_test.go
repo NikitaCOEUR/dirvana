@@ -278,21 +278,21 @@ func TestScriptCompleter_EnsureScriptAvailable(t *testing.T) {
 	s := NewScriptCompleter(t.TempDir())
 	s.registry = newTestRegistry(s.cacheDir, server)
 
-	path, err := s.ensureScriptAvailable("some-tool")
+	path, err := s.ensureScriptAvailable(t.Context(), "some-tool")
 	require.NoError(t, err)
 	content, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, script, string(content))
 	assert.Equal(t, 2, requests, "the registry, then the script")
 
-	_, err = s.ensureScriptAvailable("another-tool")
+	_, err = s.ensureScriptAvailable(t.Context(), "another-tool")
 	assert.ErrorContains(t, err, "no completion script found")
 
 	// A script that is there needs no network, nor even a registry
 	requests = 0
 	require.NoError(t, os.Remove(getRegistryPath(s.cacheDir, DefaultRegistryVersion)))
 	s.registry = newTestRegistry(s.cacheDir, server)
-	again, err := s.ensureScriptAvailable("some-tool")
+	again, err := s.ensureScriptAvailable(t.Context(), "some-tool")
 	require.NoError(t, err)
 	assert.Equal(t, path, again)
 	assert.Zero(t, requests)

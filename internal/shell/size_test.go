@@ -23,7 +23,7 @@ func TestGenerated_SizeWithManyAliases(t *testing.T) {
 	}
 
 	// About a third above what it was when written, in bytes for each alias
-	for sh, limit := range map[string]int{Bash: 125, Zsh: 55, Fish: 130} {
+	for sh, limit := range map[string]int{Bash: 125, Zsh: 85, Fish: 130} {
 		code := NewGenerator().WithShell(sh).WithBinary("/usr/local/bin/dirvana").
 			Generate(aliases, nil, nil, nil, testCompletionMap(aliases))
 		assert.Less(t, len(code), limit*count, sh)

@@ -65,6 +65,7 @@ func newCompletionCmd(paths appPaths) *cli.Command {
 				LogLevel:  cmd.String("log-level"),
 				Words:     words,
 				CWord:     cword,
+				Directive: os.Getenv("DIRVANA_COMP_DIRECTIVE") != "",
 			})
 		},
 	}

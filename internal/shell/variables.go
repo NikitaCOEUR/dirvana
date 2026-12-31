@@ -4,6 +4,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/NikitaCOEUR/dirvana/internal/config"
 )
@@ -113,17 +114,41 @@ func (s State) Usable(shell string) State {
 // its own files must not depend on a project: one setting XDG_DATA_HOME would
 // otherwise bring its own list of allowed directories and approved commands.
 func UserEnv(name string) string {
+	return userEnv()(name)
+}
+
+// userEnv is UserEnv, reading the state once for any number of variables
+func userEnv() func(name string) string {
 	state, err := ParseState(os.Getenv(StateVar))
 	if err != nil {
-		return os.Getenv(name)
+		return os.Getenv
 	}
-	if origin, ok := state.Env[name]; ok {
-		if origin == nil {
-			return ""
+	return func(name string) string {
+		if origin, ok := state.Env[name]; ok {
+			if origin == nil {
+				return ""
+			}
+			return *origin
 		}
-		return *origin
+		return withoutEntries(os.Getenv(name), state.Lists[name])
 	}
-	return withoutEntries(os.Getenv(name), state.Lists[name])
+}
+
+// UserEnviron is the environment of this process where the variables that can
+// run code, PATH among them, are those of the user: what a TAB runs must not
+// bring in a program or an option of the project
+func UserEnviron() []string {
+	var own []string
+	value := userEnv()
+	for _, name := range RunsCode {
+		if value := value(name); value != "" {
+			own = append(own, name+"="+value)
+		}
+	}
+	return append(slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(RunsCode, name)
+	}), own...)
 }
 
 func init() { config.UserEnv = UserEnv }
