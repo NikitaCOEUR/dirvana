@@ -69,7 +69,7 @@ env:
 			run("allow", filepath.Join(root, "q"))
 
 			hook := run("hook", "--shell", sh)
-			withoutTest := strings.NewReplacer(`[[ ! -t 0 ]]`, "false", "not isatty stdin", "false").Replace(hook)
+			withoutTest := strings.NewReplacer(`[[ ! -t 0 ]]`, "false", "not isatty stdin", "false", "not test -t 0", "false").Replace(hook)
 			require.NotEqual(t, hook, withoutTest)
 			move := map[string]string{
 				"bash": "shopt -s expand_aliases\ngo() { cd \"$1\" && __dirvana_hook; }\n",
