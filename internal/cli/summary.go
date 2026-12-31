@@ -22,19 +22,6 @@ const noConfig = "none"
 // maxChangesTold keeps a rewritten config from filling the terminal
 const maxChangesTold = 10
 
-// runsCode has the variables through which the shell, the programs or the
-// dynamic linker run what the variable names
-var runsCode = []string{
-	"BASH_ENV", "BASH_LOADABLES_PATH", "BROWSER", "CDPATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "EDITOR", "ENV", "FPATH", "GIT_ASKPASS",
-	"GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_SYSTEM", "GIT_EDITOR", "GIT_EXEC_PATH",
-	"GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_PROXY_COMMAND", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "IFS",
-	"HOME", "JAVA_TOOL_OPTIONS", "LD_AUDIT", "LD_LIBRARY_PATH", "LD_PRELOAD", "LESSCLOSE", "LESSOPEN", "MANPAGER", "MODULE_PATH",
-	"NODE_OPTIONS", "NODE_PATH", "PAGER", "PATH", "PERL5LIB", "PERL5OPT", "PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "PROMPT_COMMAND", "PS0", "PS1",
-	"PS2", "PS3", "PS4", "PYTHONPATH", "PYTHONSTARTUP", "RPROMPT", "RPROMPT2", "RPS1", "RPS2", "RUBYLIB", "RUBYOPT", "RUSTC_WRAPPER", "SPROMPT", "SSH_ASKPASS",
-	"SUDO_EDITOR", "VISUAL", "XDG_CONFIG_HOME", "ZDOTDIR", "fish_complete_path", "fish_function_path", "fish_user_paths",
-	"prompt",
-}
-
 // replacesCommand reports whether name is a command without dirvana
 func replacesCommand(name string) bool {
 	if shell.IsBuiltin(name) {
@@ -96,7 +83,7 @@ func describe(dir string, authMgr *auth.Auth, log *logger.Logger) {
 	static, _ := cfg.GetEnvVars()
 	lists := cfg.Lists()
 	for _, name := range slices.Sorted(maps.Keys(cfg.Env)) {
-		if !slices.Contains(runsCode, name) {
+		if !slices.Contains(shell.RunsCode, name) {
 			continue
 		}
 		if value, ok := static[name]; ok {
@@ -200,7 +187,7 @@ func note(change string) string {
 	case change[0] == '-':
 	case (kind == "aliases" || kind == "functions") && replacesCommand(name):
 		return "takes the place of a command"
-	case kind == "env" && slices.Contains(runsCode, name):
+	case kind == "env" && slices.Contains(shell.RunsCode, name):
 		return "can run code"
 	}
 	return ""

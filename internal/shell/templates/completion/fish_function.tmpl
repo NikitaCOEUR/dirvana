@@ -125,9 +125,25 @@ function __dirvana_register_completion -a tool
   set -l plain
   set -l names
   for alias in $argv[2..]
-    contains -- "$alias $tool" $__dirvana_fish_registered; and continue
-    set -g -a __dirvana_fish_registered "$alias $tool"
     set -l parts (string split -m 1 = -- $alias)
+    set -l entry "$parts[1] $tool $parts[2]"
+    contains -- $entry $__dirvana_fish_registered; and continue
+    # Another project gave this alias another command: what that one wraps
+    # would still be offered. Not for a program, whose own rules would go too.
+    if not command -q $parts[1]
+      set -l others
+      for other in $__dirvana_fish_registered
+        set -l had (string split -m 1 ' ' -- $other)
+        if test "$had[1]" = "$parts[1]"
+          complete -c $parts[1] -e -w (string trim -- "$had[2]")
+          set -g __dirvana_fish_registered_all $all
+        else
+          set -a others $other
+        end
+      end
+      set -g __dirvana_fish_registered $others
+    end
+    set -g -a __dirvana_fish_registered $entry
     set -a names $parts[1]
     # Wrapping gives an alias all that fish knows about its command, with the
     # arguments the alias gives it. A command wrapped in an alias of its own

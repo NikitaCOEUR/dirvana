@@ -136,7 +136,7 @@ func (s *splitter) plain(i int) int {
 		}
 	case strings.IndexByte("()<>", c) >= 0, !s.started && strings.IndexByte("{}#", c) >= 0:
 		return 0
-	case c == '~' && !s.started && (rest == "" || strings.IndexByte("/ ", rest[0]) >= 0):
+	case c == '~' && (!s.started || assignment.FindString(s.word.String()) == s.word.String()) && (rest == "" || strings.IndexByte("/ ", rest[0]) >= 0):
 		s.add(os.Getenv("HOME"))
 	default:
 		s.add(s.line[i : i+1])

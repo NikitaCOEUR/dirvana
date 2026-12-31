@@ -387,8 +387,7 @@ func (s *ScriptCompleter) executeBashScript(ctx context.Context, bashScript, too
 
 	// The functions run programs, sed and the tool for a start: those of the
 	// user, not what a project puts in front of them in PATH
-	env := append(os.Environ(), "PATH="+shell.UserEnv("PATH"))
-	output, err := execWithTimeoutAndEnv(ctx, env, userBash(), "-c", bashScript)
+	output, err := execWithTimeoutAndEnv(ctx, shell.UserEnviron(), userBash(), "-c", bashScript)
 	if err != nil {
 		return nil, fmt.Errorf("completion script failed for %s: %w", tool, err)
 	}

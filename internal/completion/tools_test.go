@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/NikitaCOEUR/dirvana/internal/shell"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,13 +55,30 @@ func TestOwnScript(t *testing.T) {
 	t.Run("never that of a project", func(t *testing.T) {
 		dir, asked := installJust(t, "echo complete")
 		t.Setenv("PATH", dir+":"+path)
-		assert.True(t, isUsers("just"))
 		// Entered with dirvana, which put the directory in front of the PATH
-		t.Setenv("PATH", path)
-		assert.False(t, isUsers("just"))
+		state := shell.State{Env: map[string]*string{"PATH": &path}}
+		t.Setenv(shell.StateVar, state.Value())
 		assert.Empty(t, ownScript(t.Context(), t.TempDir(), "just"))
 		assert.NoFileExists(t, asked)
 	})
+}
+
+// The variables of a project that can run code do not reach the script
+func TestScriptCompleter_RunsWithTheUsersVariables(t *testing.T) {
+	cacheDir := t.TempDir()
+	installScript(t, cacheDir, "dirvana-fake-tool", `
+_fake() { COMPREPLY=("options=${NODE_OPTIONS-none}" "pager=$PAGER" "plain=$PLAIN"); }
+complete -F _fake dirvana-fake-tool
+`)
+	less := "less"
+	state := shell.State{Env: map[string]*string{"NODE_OPTIONS": nil, "PAGER": &less, "PLAIN": nil}}
+	t.Setenv(shell.StateVar, state.Value())
+	t.Setenv("NODE_OPTIONS", "--require ./x.js")
+	t.Setenv("PAGER", "./x")
+	t.Setenv("PLAIN", "project")
+	got, err := NewScriptCompleter(cacheDir).Complete(t.Context(), "dirvana-fake-tool", []string{""})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Suggestion{{Value: "options=none"}, {Value: "pager=less"}, {Value: "plain=project"}}, got)
 }
 
 func TestSplitWords(t *testing.T) {

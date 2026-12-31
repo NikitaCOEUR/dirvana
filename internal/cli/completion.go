@@ -181,7 +181,7 @@ func Completion(params CompletionParams) error {
 	// pods. Those that can run code only do when the alias itself runs.
 	for _, assignment := range env {
 		name, value, _ := strings.Cut(assignment, "=")
-		if !slices.Contains(runsCode, name) {
+		if !slices.Contains(shell.RunsCode, name) {
 			_ = os.Setenv(name, value)
 		}
 	}
