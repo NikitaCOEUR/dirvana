@@ -25,11 +25,20 @@ jobs:
       - name: Run tests
         run: go test -race ./...
 
+      # The notes of a version are .github/releases/<tag>.md, or the list of
+      # commits when there is no such file.
+      - name: Find the release notes
+        run: |
+          notes=".github/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then
+            echo "RELEASE_NOTES=$notes" >> "$GITHUB_ENV"
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser
           version: '~> v2'
-          args: release --clean
+          args: release --clean ${{ env.RELEASE_NOTES && format('--release-notes={0}', env.RELEASE_NOTES) }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
