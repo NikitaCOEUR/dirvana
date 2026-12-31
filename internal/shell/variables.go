@@ -14,14 +14,16 @@ import (
 // the rest is not loaded, and nothing can be unloaded any more.
 // Prompts are there too: the shell runs the commands they hold each time it
 // shows one, and as they are seldom exported, leaving the project could not
-// give the user theirs back, nor dirvana's hook in PROMPT_COMMAND.
+// give the user theirs back, nor dirvana's hook in PROMPT_COMMAND. So are
+// MAILPATH, whose messages run the commands they hold, and TMOUT, which
+// closes the shell.
 var ownVariables = map[string][]string{
 	Bash: {
-		"BASHOPTS", "BASH_VERSINFO", "EUID", "FUNCNEST", "HISTCMD", "PPID", "PROMPT_COMMAND", "PS0", "PS1",
-		"PS2", "PS4", "PWD", "SHELLOPTS", "UID",
+		"BASHOPTS", "BASH_VERSINFO", "EUID", "FUNCNEST", "HISTCMD", "MAILPATH", "PPID", "PROMPT_COMMAND", "PS0", "PS1",
+		"PS2", "PS4", "PWD", "SHELLOPTS", "TMOUT", "UID",
 	},
 	Zsh: {
-		"ARGC", "EGID", "ERRNO", "EUID", "FUNCNEST", "GID", "HISTCMD", "LINENO", "PPID", "PWD", "TRY_BLOCK_ERROR",
+		"ARGC", "EGID", "ERRNO", "EUID", "FUNCNEST", "GID", "HISTCMD", "LINENO", "MAILPATH", "PPID", "PWD", "TMOUT", "TRY_BLOCK_ERROR",
 		"TRY_BLOCK_INTERRUPT", "TTYIDLE", "UID", "USERNAME", "ZSH_EVAL_CONTEXT", "ZSH_SUBSHELL", "status",
 		"PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "PS1", "PS2", "PS3", "PS4", "RPROMPT", "RPROMPT2", "RPS1", "RPS2",
 		"SPROMPT", "prompt",
@@ -47,7 +49,7 @@ var numberVariables = map[string][]string{
 	Bash: {"OPTIND", "RANDOM", "SRANDOM"},
 	Zsh: {
 		"BAUD", "COLUMNS", "DIRSTACKSIZE", "HISTSIZE", "KEYTIMEOUT", "LINES", "LISTMAX", "LOGCHECK", "MAILCHECK",
-		"OPTIND", "PERIOD", "RANDOM", "REPORTMEMORY", "REPORTTIME", "SAVEHIST", "SECONDS", "SHLVL", "TMOUT",
+		"OPTIND", "PERIOD", "RANDOM", "REPORTMEMORY", "REPORTTIME", "SAVEHIST", "SECONDS", "SHLVL",
 	},
 }
 
